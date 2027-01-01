@@ -1154,6 +1154,43 @@ let x = 1
         shot("59-words")
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w900dp-h1500dp-xhdpi") fun todayFoldsNewMatchesAndOffersDecisions() {
+        Tracking(app.getSharedPreferences(TrackingAlarm.STORE, 0)).add("合成主题")
+        val now = System.currentTimeMillis() / 1000
+        val ids = (1..4).map { "3333333$it-1111-4111-8111-111111111111" }
+        for (id in ids) {
+            val folder = File(app.filesDir, "Library/Documents/$id").apply { mkdirs() }
+            File(folder, "entry.json").writeText("""{"id":"$id","title":"合成资料${id[7]}","rev":1,"created":$now,"updated":$now,"category":"剪藏","archived":true}""")
+            File(folder, "body-1.md").writeText("合成主题正文${id[7]}")
+        }
+        start()
+        waitFor("还没有关注项。可从「管理关注」恢复。")
+        val library = app.session.library!!
+        wait { File(library.root, "Brain/Noteworthy.json").isFile }
+        screen.runOnUiThread {
+            app.session.work {
+                for (id in ids) library.setArchived(id, false)
+                app.session.openLibrary()!!.refreshLists()
+            }
+        }
+        val reason = "关注的「合成主题」有新资料"
+        waitFor("全部4条")
+        screen.onAllNodesWithText("值得关注").assertCountEquals(1)
+        screen.onAllNodesWithText(reason).assertCountEquals(3)
+        screen.onNodeWithText("全部4条").performClick()
+        waitFor("收起")
+        screen.onAllNodesWithText(reason).assertCountEquals(4)
+        screen.onNodeWithText("收起").performClick()
+        screen.onAllNodesWithText(reason)[0].performTouchInput { longClick() }
+        screen.onNodeWithText("明天再看").performClick()
+        waitFor("全部4条", gone = true)
+        screen.onAllNodesWithText(reason)[0].performTouchInput { longClick() }
+        screen.onNodeWithText("已阅").performClick()
+        wait { screen.onAllNodesWithText(reason).fetchSemanticsNodes().size == 2 }
+        screen.onAllNodesWithText(reason)[0].performClick()
+        wait { library.watch.state.value.rows.size == 1 }
+    }
+
     @Test @Config(qualifiers = "zh-rCN-w900dp-h1200dp-xhdpi") fun todayChoosesAndTheShelfLeadsThrough() {
         val now = System.currentTimeMillis() / 1000
         val titles = listOf("播客" to "和一位灯塔看守人聊独处", "会议" to "从机柜到电网，重新计算 AI 的成本，以及数据中心怎样和城市共用电力", "信息" to "模型开始规划自己的推理过程", "信息" to "电网接入为什么要排队",

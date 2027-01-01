@@ -9,6 +9,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import dev.sparkcloud.spark2.core.ResourceKind
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,7 +96,7 @@ private fun Modifier.row() = widthIn(max = Blue.widest).fillMaxWidth()
 private fun sectionStyle() = if (Spark.colors.isCloudPalette) Spark.heading.copy(fontSize = 18.sp, lineHeight = 24.sp) else Spark.heading
 
 private fun LazyListScope.section(
-    rows: LazyListState, key: String, title: String, first: Boolean = false, end: @Composable () -> Unit = {},
+    rows: LazyListState, key: String, title: String, first: Boolean = false, count: Int? = null, end: @Composable () -> Unit = {},
 ) = item(key) {
     val gap = if (first) 20.dp else 14.dp
     val edge = if (LocalPinnedHeader.current > 0.dp) 0 else WindowInsets.statusBars.getTop(LocalDensity.current)
@@ -106,7 +111,10 @@ private fun LazyListScope.section(
     }
     Row(Modifier.row().padding(start = Blue.margin + Blue.opticalInset, end = Blue.margin)
         .padding(top = gap).then(wholeRow).heightIn(min = 40.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Text(title, Modifier.semantics { heading() }, style = sectionStyle())
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.semantics { heading() }, style = sectionStyle())
+            if (count != null) Text(count.toString(), color = Spark.colors.muted, style = Spark.status)
+        }
         end()
     }
 }
@@ -162,7 +170,7 @@ private fun <T> LazyListScope.cardRows(rows: List<T>, key: (T) -> Any, content: 
 
 // 今天
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun Today(connection: Connection, place: Place, covered: Boolean) {
     val session = session
@@ -205,7 +213,20 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
     val unread = facets.value?.lists?.unread
     // The unfolded menu leaves room for recommendations in the main list.
     val tracking = trackStore()
-    val chosen = if (hasInlinePicks) picks.orEmpty().filter { !brain || tracking.allows(it.item) } else emptyList()
+    val watch = if (connection.isLocal) session.library?.watch else null
+    val follows = tracking.topics.filterNot { tracking.flag("off/$it") }.toSet()
+    val watched = watch?.state?.collectAsStateWithLifecycle()?.value
+    LaunchedEffect(watch, changes, follows) { watch?.check(follows) }
+    var allFound by remember(connection) { mutableStateOf(false) }
+    val found = watched?.rows.orEmpty().filterNot { it.material == edition?.item?.id }
+    val watching = found.map { ShelfItem.Key(ResourceKind.DOC, it.material) }.toSet()
+    val resumes = begun.filterNot { it.key in watching }
+    val laterRows = later.items.filterNot { it.key in watching }.take(3)
+    val recommendations = if (hasInlinePicks) picks.orEmpty().filter { !brain || tracking.allows(it.item) } else emptyList()
+    val chosen = recommendations.filterNot { it.item.key in watching }
+    val swap: @Composable () -> Unit = {
+        if (recommendations.isNotEmpty() && (unread ?: 0) > 3) PlainLink("换一批") { scope.launch { connection.pick(others = true) } }
+    }
     val isDone = unread == 0 && (facets.value?.total ?: 0) > 0
     LaunchedEffect(isDone, stamp) { if (isDone) connection.list(LATER).let { if (!it.state.value.loaded || it.isStale) it.reload() } }
     val isEmpty = shown.loaded && shown.items.isEmpty()
@@ -213,7 +234,8 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
         (begun + listOfNotNull(edition?.item) + shown.items).distinctBy { it.key }.take(FOCUS_LIMIT)
     }
     // A library of its own is read at once. Its rows are not shown one by one first.
-    val news: List<Arrival> = arrived ?: if (connection.isLocal) emptyList() else shown.items.map { Arrival.Article(it) }
+    val news: List<Arrival> = (arrived ?: if (connection.isLocal) emptyList() else shown.items.map { Arrival.Article(it) })
+        .filterNot { it is Arrival.Article && it.item.key in watching }
     val asks = session.episodes != null && connection.isLocal
     val research = research
     RefreshResearch(research)
@@ -240,7 +262,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
             // Goes on by itself when the person leaves the page.
             session.work { session.subscriptions?.check() }
             scope.launch {
-                try { list.reload(); connection.refreshGuests(); research?.load(); arrived = connection.arrivals() } finally { pulled = false }
+                try { list.reload(); connection.refreshGuests(); research?.load(); arrived = connection.arrivals(); watch?.check(follows) } finally { pulled = false }
             }
         }, Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), place.todayRows, contentPadding = PaddingValues(bottom = if (picked == null) LocalRoom.current else 100.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -249,7 +271,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
                         BrainToday(place, edition, reviews.firstOrNull(), isEmpty, hasPlan) {
                             Status(connection, place, unread?.takeUnless { isEmpty }?.let { if (it > 0) "${it}篇未读" else "全部已读" }, hasBrief = edition?.kind == Edition.Kind.BRIEF, showDate = false)
                         }
-                        TrackingToday(place, session, tracking, shown.items, edition != null || reviews.isNotEmpty())
+                        TrackingToday(place, session, tracking, shown.items.filterNot { it.key in watching }, edition != null || reviews.isNotEmpty())
                         ReviewReminder(place)
                         RecentReceipt(place)
                         if (asks && !isEmpty) BrainBlock { PlainLink("提问，或交代一件事") { place.tidy() } }
@@ -281,24 +303,60 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
                     item("begin link") { Entry("粘贴链接", R.drawable.link, overview = true) { place.want = Place.Want.LINK; place.over = Place.Over.Add } }
                     item("begin note") { Entry("新建随手记", R.drawable.pen, overview = true) { place.want = Place.Want.NOTE; place.over = Place.Over.Add } }
                 }
-                if (begun.isNotEmpty()) {
+                if (resumes.isNotEmpty()) {
                     section(place.todayRows, "begun title", "继续阅读", first = true)
-                    cardRows(begun, { "begun ${it.key}" }) { item -> Resumed(connection, item) { place.today = item.key } }
+                    cardRows(resumes, { "begun ${it.key}" }) { item -> Resumed(connection, item) { place.today = item.key } }
                 }
+                val count = found.size + chosen.size
+                if (brain || found.isNotEmpty() || watched?.problem != null) {
+                    section(place.todayRows, "picks", "值得关注", count = count) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            swap()
+                            PlainLink("管理关注") { place.openTracking(TrackPage.FOLLOW) }
+                        }
+                    }
+                    if (shown.loaded && count == 0) item("watch empty") { Inset { Meta("还没有关注项。可从「管理关注」恢复。") } }
+                    if (watch != null) cardRows(if (allFound) found else found.take(3), { "watch ${it.id}" }) { row ->
+                        var menu by remember { mutableStateOf(false) }
+                        Column(Modifier.fillMaxWidth().combinedClickable(role = Role.Button, onLongClickLabel = "更多操作", onLongClick = { menu = true }) {
+                            session.work { watch.decide(row) }
+                            place.today = ShelfItem.Key(ResourceKind.DOC, row.material)
+                        }.padding(horizontal = LocalRowSurface.current.inset, vertical = 14.dp), Arrangement.spacedBy(6.dp)) {
+                            Meta(if (row.correction) "有更正" else "新资料")
+                            Text(row.title, style = Spark.strongRow)
+                            Meta(row.words)
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text("已阅") }, onClick = {
+                                    menu = false
+                                    session.work { watch.decide(row) }
+                                })
+                                DropdownMenuItem(text = { Text("明天再看") }, onClick = {
+                                    menu = false
+                                    val zone = java.time.ZoneId.systemDefault()
+                                    val until = java.time.LocalDate.now(zone).plusDays(1).atStartOfDay(zone).toEpochSecond()
+                                    session.work { watch.decide(row, until) }
+                                })
+                            }
+                        }
+                    }
+                    if (found.size > 3) item("watch more") {
+                        Inset { PlainLink(if (allFound) "收起" else "全部${found.size}条") { allFound = !allFound } }
+                    }
+                    watched?.problem?.let { item("watch problem") { Inset { Note(it) } } }
+                } else if (chosen.isNotEmpty()) section(place.todayRows, "picks", "推荐", end = swap)
                 if (chosen.isNotEmpty()) {
-                    section(place.todayRows, "picks", if (brain) "值得关注" else "推荐") { if ((unread ?: 0) > 3) PlainLink("换一批") { scope.launch { connection.pick(others = true) } } }
                     cardRows(chosen, { "pick ${it.item.key}" }) { pick -> ItemRow(connection, pick.item, Listed(reason = pick.reason), work, place) { place.today = pick.item.key } }
                 }
                 if ((brain || place.isRoomy) && reviews.isNotEmpty()) {
                     section(place.todayRows, "reviews", "研究复核")
                     cardRows(reviews, { "review ${it.first.id}" }) { (project, due) -> ReviewRow(project.name, due, project.reviews.size) { place.look(Side.Judgement(project.id, due.id)) } }
                 }
-                if (isDone && later.items.isNotEmpty()) {
-                    section(place.todayRows, "later title", "稍后再读", first = begun.isEmpty()) { PlainLink("全部") { place.open(LATER) } }
-                    cardRows(later.items.take(3), { "later ${it.key}" }) { ItemRow(connection, it, work = work, place = place) { place.today = it.key } }
+                if (isDone && laterRows.isNotEmpty()) {
+                    section(place.todayRows, "later title", "稍后再读", first = resumes.isEmpty()) { PlainLink("全部") { place.open(LATER) } }
+                    cardRows(laterRows, { "later ${it.key}" }) { ItemRow(connection, it, work = work, place = place) { place.today = it.key } }
                 }
                 if (news.isNotEmpty()) {
-                    section(place.todayRows, "new title", "新到", first = begun.isEmpty()) { PlainLink("全部") { place.open(ShelfFilter()) } }
+                    section(place.todayRows, "new title", "新到", first = resumes.isEmpty()) { PlainLink("全部") { place.open(ShelfFilter()) } }
                     cardRows(news, { "new ${it.id}" }) { one ->
                         when (one) {
                             is Arrival.Article -> if (folds && folded?.holds(one.item) == true) folded.rule(one.item).let { rule ->
@@ -311,7 +369,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
             }
         }
         if (picked != null) {
-            val rows = chosen.map { it.item } + later.items.take(3) + news.mapNotNull { (it as? Arrival.Article)?.item }
+            val rows = chosen.map { it.item } + laterRows + news.mapNotNull { (it as? Arrival.Article)?.item }
             Box(Modifier.align(Alignment.BottomCenter)) { PickedBar(connection, rows.distinctBy { it.key }.map(connection::merged), work, place) }
         }
     }
