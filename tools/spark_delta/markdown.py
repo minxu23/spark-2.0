@@ -240,6 +240,21 @@ class Legacy:
     caption: bytes = b""
 
 
+def native(path, kind, h, text):
+    """An episode that Spark 2.0 collected itself is one whole file already."""
+    meta = {k: h[k] for k in ("title", "source", "spark_id") if h.get(k)}
+    if not {"title", "source"} <= meta.keys():
+        raise ValueError("2.0 文稿缺少标题或来源")
+    meta["kind"] = kind
+    meta["published"] = str(h.get("published", ""))[:10]
+    if h.get("url"):
+        meta["url"] = str(h["url"])
+        link = normalized_url(meta["url"])
+        if link.startswith("yt:"):
+            meta["video_id"] = link[3:]
+    return Legacy(path, kind, "native", meta, parts(text)[1], aliases(meta))
+
+
 def legacy(path, text):
     """Format one old source. The planner joins notes, speech and subtitle files by ID."""
     p = Path(path)
@@ -250,6 +265,8 @@ def legacy(path, text):
     )
     h, _, raw = front(text.replace("\r\n", "\n"))
     role = p.parent.name if kind in ("播客", "会议") else "article"
+    if kind in ("播客", "会议") and h.get("spark_id") and h.get("spark_subscription_key"):
+        return native(path, kind, h, text)
     if dirs[0] == "Podcast":
         role = "transcripts" if "_transcripts" in dirs else "early"
     info = dict(re.findall(r"(?m)^- ([^：\n]{1,14})：([^\n]+)", raw[:2200].split("\n## ")[0]))

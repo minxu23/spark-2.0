@@ -96,6 +96,40 @@ class Migration(unittest.TestCase):
         with self.assertRaises(ValueError):
             links(self.state, self.new / "links.json")
 
+    def test_an_episode_of_2_0_comes_over_whole(self):
+        uid, folder = "bbbaf139-f366-4ba6-a2c1-770c9d079953", "Spark/播客/新节目/transcripts/"
+        text = (
+            f'---\nspark_subtitles: true\nspark_transcript: "attachments/abc.vtt"\nspark_edition: podcast-v1\n'
+            f'spark_subscription_key: {"a" * 64}\nspark_id: {uid}\npublished: "2027-01-01T16:00:13+00:00"\n'
+            'title: "合成一期"\nkind: "播客"\nsource: "新节目"\nurl: "https://www.youtube.com/watch?v=zbcdefghijk"\n---\n\n'
+            "# 合成一期\n\n## 合成要点\n\n- 一\n\n## 整理稿\n\n正文\n\n[原文](<https://www.youtube.com/watch?v=zbcdefghijk>)\n"
+        )
+        put(self.old, folder + "20270102 合成一期.md", text)
+        put(self.old, folder + "attachments/abc.vtt", "WEBVTT\n")
+        result = self.apply()
+        self.assertEqual((result["added"], result["attachments"]), (1, 1))
+        self.assertEqual(result.get("pending", 0), 0)
+        f = self.new / "播客/新节目/20270102 合成一期.md"
+        h, _, body = front(f.read_text())
+        before, _, old_body = front(text)
+        self.assertEqual(body, old_body)
+        self.assertEqual({k: h[k] for k in before}, before)
+        self.assertEqual((h["资料分类"], h["资料体检"]), ("播客节目", "可用"))
+        self.assertEqual((f.parent / h["spark_transcript"]).read_text(), "WEBVTT\n")
+        self.assertEqual(self.apply()["files_written"], 0)
+        out = self.state.parent / "library-links.json"
+        links(self.state, out)
+        self.assertEqual(json.loads(out.read_text())["numbers"][folder + "20270102 合成一期.md"], uid)
+        rollback(self.state, result["batch"])
+        self.assertFalse(f.exists())
+
+    def test_a_report_keeps_the_names_of_documents_outside(self):
+        put(self.old, "Spark/报告/合成/报告.md", "# 合成报告\n\n见[项目说明](../../../docs/说明.md#一)，以及正文。\n")
+        result = self.apply()
+        self.assertEqual((result["added"], result.get("pending", 0)), (1, 0))
+        (f,) = (self.new / "报告").rglob("*.md")
+        self.assertIn("见项目说明，以及正文。", f.read_text())
+
     def test_move_edit_add_caption_and_rollback(self):
         p = "播客/访谈/20260102 手工改名.md"
         f = self.new / p

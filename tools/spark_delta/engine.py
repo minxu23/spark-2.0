@@ -56,6 +56,7 @@ LINK = re.compile(
     r"(\]\(<?)([^<>()\n]+?\.(?:md|jpg|jpeg|gif|webp|png|pdf|mp4|mov|pptx|html))(?=[>#)])",
     re.IGNORECASE,
 )
+OUTSIDE = re.compile(r"(?<!!)\[([^\[\]\n]*)\]\(<?([^<>()\n]+?\.md)(?:#[^<>()\n]*)?>?\)", re.IGNORECASE)
 PROTECTED = {
     "@spark_id",
     "@kind",
@@ -78,6 +79,13 @@ PROTECTED = {
 def destination(item, programmes):
     m = item.meta
     kind = item.kind
+    if item.role == "native":
+        # Where its subscription goes on writing.
+        folders = Path(item.path).parts[2:-1]
+        if folders and folders[-1] in ("transcripts", "speech", "notes"):
+            folders = folders[:-1]
+        require(folders, "缺少节目或会议名称")
+        return "/".join((kind, *folders, Path(item.path).name))
     site = safe_name(m["source"])
     dp = str(m.get("published", ""))[:10]
     year = dp[:4] if re.fullmatch(r"\d{4}-\d\d-\d\d", dp) else "年份未详"
@@ -302,7 +310,7 @@ class Plan:
                 continue
             if z.kind not in CATEGORIES or (
                 z.kind in ("播客", "会议")
-                and z.role not in ("speech", "transcripts", "early", "notes")
+                and z.role not in ("speech", "transcripts", "early", "notes", "native")
             ):
                 self.hold(p, "综述或特殊格式需确认")
                 continue
@@ -331,6 +339,9 @@ class Plan:
                 if uid not in self.where and uid not in new_ids:
                     self.count["suppressed"] += 1
                     continue
+                if z.role == "native":
+                    self.hold(p, "新库已有同一期，2.0 的文稿需人工核对")
+                    continue
             else:
                 uid = str(z.meta.get("spark_id") or stable_id(p))
                 try:
@@ -348,6 +359,11 @@ class Plan:
             if uid not in new_ids:
                 continue
             rows = groups[uid]
+            if len(rows) > 1 and any(z.role == "native" for z in rows):
+                for z in rows:
+                    self.hold(z.path, "同一期有 2.0 文稿和旧版分稿，需人工核对")
+                del groups[uid]
+                continue
             rows.sort(
                 key=lambda x: {"notes": 0, "article": 0, "early": 0, "speech": 1}.get(x.role, 2)
             )
@@ -460,17 +476,7 @@ class Plan:
             if k in ("@pdf", "@cover", "@video_file"):
                 v = yaml_line(k[1:], self.attach(str(z.meta[k[1:]]), dest, z))
             elif not k.startswith("@"):
-                v = LINK.sub(
-                    lambda m: (
-                        m[1]
-                        + (
-                            m[2]
-                            if re.match(r"^[a-zA-Z]+:|^/", m[2])
-                            else quote(self.attach(m[2], dest, z), safe="/-_.~")
-                        )
-                    ),
-                    v,
-                )
+                v = self.relink(v, dest, z)
             if prior.strip() == v.strip():
                 continue
             if fresh and k == "#" and not prior.partition("\n")[2].strip():
@@ -548,7 +554,81 @@ class Plan:
             require("[逐字字幕]" not in fields, "已有手写字幕引用，保留原稿")
             add_field(fields, "[逐字字幕]", foot)
 
+    def native(self, uid, z):
+        """Everything stays as Spark wrote it. Only what the new library has in every file is added."""
+        dest = self.where[uid]
+        h, fields = parts(self.read_source(z.path).decode())
+        require(str(h["spark_id"]) == uid, "文稿 ID 已改变")
+        require(not any(k.startswith("@") and "~" in k for k in fields), "YAML 字段重复")
+        for k, v in promote_doc(uid, dest, z).items():
+            if k in ("@资料分类", "@资料体检", "@体检日期"):
+                add_field(fields, k, v)
+        caption = h.get("spark_transcript")
+        if caption:
+            source = nfc(posixpath.normpath(posixpath.join(posixpath.dirname(z.path), caption)))
+            require(source in self.upstream and "/attachments/" in source, "2.0 文稿的字幕未找到")
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(dest), caption))
+            require(target.startswith(posixpath.dirname(dest) + "/"), "字幕位置异常")
+            if target in self.current:
+                require(self.current[target] == self.upstream[source], "字幕同名文件内容不同")
+            else:
+                self.writes[target] = self.read_source(source)
+            self.db.execute(
+                "INSERT OR REPLACE INTO sources VALUES(?,?,NULL,NULL,0)",
+                (source, self.upstream[source]),
+            )
+            held = [row for row in self.review if row[0] == source]
+            self.review = [row for row in self.review if row[0] != source]
+            self.count["pending"] -= len(held)
+        for k, v in fields.items():
+            if not k.startswith("@"):
+                fields[k] = self.relink(v, dest, z)
+        self.db.execute(
+            "INSERT OR REPLACE INTO sources VALUES(?,?,?,?,0)",
+            (z.path, self.upstream[z.path], uid, source_marks(z)),
+        )
+        text = assemble(fields)
+        require(len(text.encode()) < 8388608 and "\x00" not in text, "超出原生文稿格式范围")
+        self.writes[dest] = text.encode()
+        self.count["added"] += 1
+        self.db.execute(
+            "INSERT OR REPLACE INTO docs VALUES(?,?,?,?,0)",
+            (uid, dest, compress(marks(fields)), pack(sorted(self.identities[uid]))),
+        )
+
+    def relink(self, text, dest, z):
+        return LINK.sub(
+            lambda m: (
+                m[1]
+                + (
+                    m[2]
+                    if re.match(r"^[a-zA-Z]+:|^/", m[2])
+                    else quote(self.attach(m[2], dest, z), safe="/-_.~")
+                )
+            ),
+            text,
+        )
+
+    def unlinked(self, z):
+        """A report may name documents of a project, which are in no library. Their names stay."""
+
+        def name(m):
+            key = nfc(
+                posixpath.normpath(posixpath.join(posixpath.dirname(z.path), unquote(m[2])))
+            )
+            if re.match(r"^[a-zA-Z][\w+.-]*:|^/", m[2]) or key in self.upstream or key in self.mapping:
+                return m[0]
+            self.count["unlinked"] += 1
+            return m[1]
+
+        for k, v in z.fields.items():
+            if not k.startswith("@"):
+                z.fields[k] = OUTSIDE.sub(name, v)
+
     def document(self, uid, items, fresh):
+        if items[0].role == "native":
+            self.native(uid, items[0])
+            return
         path = self.where[uid]
         kind = items[0].kind
         if fresh:
@@ -568,6 +648,8 @@ class Plan:
             if z.kind != kind and not (z.kind == "报告" and kind == "简报"):
                 self.hold(z.path, "跨类型同源，保留新库版本")
                 continue
+            if fresh and z.kind == "报告":
+                self.unlinked(z)
             self.merged(uid, z, fields, base, fresh)
         if fresh and kind in ("播客", "会议"):
             summary = "## 本期要点" if kind == "播客" else "## 内容摘要"
