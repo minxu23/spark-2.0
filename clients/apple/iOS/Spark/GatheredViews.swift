@@ -573,8 +573,9 @@ struct MeetingPage: View {
 
     /// In the order of the list of the meeting.
     @ViewBuilder private func numbered(_ talks: [Talk]) -> some View {
-        ForEach(Array(talks.prefix(shown).enumerated()), id: \.element.id) { place, talk in
-            TalkRow(connection: connection, talk: talk, work: work, number: place + 1, isLast: talk.id == talks.last?.id, chosen: marks && selection == talk.id, choice: choice) { open(talk) }
+        let visible = Array(talks.prefix(shown))
+        ForEach(Array(visible.enumerated()), id: \.element.id) { place, talk in
+            TalkRow(connection: connection, talk: talk, work: work, number: place + 1, isLast: talk.id == visible.last?.id, chosen: marks && selection == talk.id, choice: choice) { open(talk) }
         }
         if talks.count > shown { MoreRow(left: talks.count - shown, unit: "个") { shown += Gathered.page } }
     }
