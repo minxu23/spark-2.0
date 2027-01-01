@@ -41,13 +41,13 @@ extension ResearchPipeline {
                 do {
                     let values = try await request(.consistency, """
                         逐张判断本批 X 反证可能改变哪些 C 判断。包括共同前提、跨章推论、同源重复和适用条件。
-                        每个 X 恰好一行，可给多个相关 C。看似无关也选最接近的判断交给审阅者，不得自行结案。
+                        每个 X 恰好一行，可给多个相关 C。拿不准就列出，交给审阅者。确认与本批所有判断都无关时 claims 给空数组。
                         仅返回 {"routes":[{"cardID":"X1","claims":["C1.1"]}]}。
                         """,context,ask,progress,detail:"分配反证",counterIDs:packet.map(\.id),jsonSchema:schema) { raw in
                         let reply = try proseAnswer(CounterRouteReply.self,raw)
                         try Journal.checkTargets(reply.routes.map(\.cardID),expected:packet.map(\.id))
-                        guard reply.routes.allSatisfy({ !$0.claims.isEmpty && Set($0.claims).isSubset(of:permitted) }) else {
-                            throw ResearchFailure("反证必须关联本批非空判断编号。")
+                        guard reply.routes.allSatisfy({ Set($0.claims).isSubset(of:permitted) }) else {
+                            throw ResearchFailure("反证只能关联本批判断编号。")
                         }
                         return reply.routes
                     }
@@ -57,6 +57,9 @@ extension ResearchPipeline {
                 }
             }
         }
+        // A card that matched nothing anywhere is not closed by routing:
+        // every claim gets it.
+        for card in cards where routes[card.id]?.isEmpty != false { routes[card.id] = all }
         guard routes.count == cards.count, routes.values.allSatisfy({ !$0.isEmpty }) else {
             throw ResearchFailure("反证未全部分配，不能签发。")
         }

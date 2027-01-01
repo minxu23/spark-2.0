@@ -28,6 +28,28 @@ import Testing
         "{\"reviews\":["+["C1.1","C2.1"].map(row).joined(separator:",")+"]}"
     }
 
+    @Test func aCardNeedsNoMatchInEveryBlockButIsNeverDropped() async throws {
+        let corpus = try ResearchCorpus([.init(title:"质量",paragraphs:["失败条件待复验。"])])
+        let bank = P.SentenceBank(corpus.batches.flatMap { $0 })
+        let cards = (1...4).map { P.AtomicCounterCard(id:"X\($0)",passage:1,sentences:[1],relation:.bounds,summary:"边界") }
+        // Two claim blocks: each claim alone nearly fills one routing block.
+        let items = (1...4).map { P.Unit(id:"C1.\($0)",section:1,kind:"观点",text:String(repeating:"很长的记录。",count:800),evidence:[],dependencies:[],revision:1) }
+        let engine = P(question:"验收",corpus:corpus,limit:20,tracking:true,policy:.atomic)
+        var blocks = 0
+        let routes = try await engine.routeCounters(cards,to:items,bank:bank,ask:{ req in
+            blocks += 1
+            let first = req.context.contains("C1.1")
+            let rows = (1...4).map { n in
+                let claims = n == 1 && first ? #""C1.1""# : ""
+                return #"{"cardID":"X\#(n)","claims":[\#(claims)]}"#
+            }
+            return "{\"routes\":["+rows.joined(separator:",")+"]}"
+        },progress:{ _ in })
+        #expect(blocks > 1)
+        #expect(routes["X1"] == ["C1.1"])
+        #expect(["X2","X3","X4"].allSatisfy { routes[$0]?.count == 4 })
+    }
+
     @Test func clearedCountersMayShareOneReason() async throws {
         let (p,_) = try await run(rows { id in
             #"{"id":"\#(id)","observationsSupported":false,"reason":"依据不足","counterStatus":[{"cardID":"X1","status":"unclosed","reason":"条件不同"}],"irrelevant":["X2"],"irrelevantReason":"指标不同"}"#
