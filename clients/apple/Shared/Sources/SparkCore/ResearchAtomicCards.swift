@@ -140,6 +140,9 @@ extension ResearchPipeline {
             let cleaned = text.replacing(/⟦[^⟧]*⟧/, with: "")
                 .replacingOccurrences(of: ",", with: "")
                 .replacingOccurrences(of: "，", with: "")
+                // "资料8作者" and "假设H1" number a source or a hypothesis, not a quantity.
+                .replacing(/资料\s*[0-9]+(?=\s*的?(?:作者|《|称|主张))/, with: "资料")
+                .replacing(/(假设|猜想)\s*H[0-9](?![0-9])/, with: "假设")
             var values = Set<String>()
             for m in cleaned.matches(of: /[0-9]+(?:\.[0-9]+)?%?/) {
                 let raw = String(m.0)
@@ -168,7 +171,14 @@ extension ResearchPipeline {
         public static func ungroundedNumbers(in statement: String, against sources: [String]) -> [String] {
             let claimed = numericTokens(in: statement)
             guard !claimed.isEmpty else { return [] }
-            let available = numericTokens(in: sources.joined(separator: " "))
+            let original = sources.joined(separator: " ")
+            var available = numericTokens(in: original)
+            // A source may spell a count out: "four out of 11". "One" is left
+            // out because it rarely states a quantity.
+            let words = ["two","three","four","five","six","seven","eight","nine","ten","eleven","twelve"]
+            for word in original.lowercased().split(whereSeparator: { !($0.isASCII && $0.isLetter) }) {
+                if let i = words.firstIndex(of: String(word)) { available.insert(String(i+2)) }
+            }
             let strippedAvailable = Set(available.map { $0.hasSuffix("%") ? String($0.dropLast()) : $0 })
             return claimed.filter { token in
                 if available.contains(token) { return false }
