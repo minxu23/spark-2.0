@@ -96,11 +96,13 @@ import Observation
         phase = .finalCheck
         changes = journal.changes
     }
+    func reviewComplete() { milestones.mainReviewMS = elapsed }
     func stop() { phase = .paused }
     func finish(_ report: ResearchPipeline.Report) {
         guard let journal = report.versions else { return }
         milestones.completedMS = elapsed
         result = journal.current
+        if result?.status == .published, journal.signingComplete == true { milestones.publishedMS = milestones.completedMS }
         pending = report.unresolved
         changes = journal.changes
         phase = .finished

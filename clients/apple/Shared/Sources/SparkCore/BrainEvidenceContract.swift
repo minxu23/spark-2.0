@@ -10,7 +10,11 @@ public struct BrainEvidenceContract: Codable, Sendable, Equatable {
         public let sentences, counterSentences: [Int]
         public let observation, sample: String?
         public let access: Access
-        public var canOpen: Bool { access == .available }
+        public let canOpen: Bool
+    }
+    public struct Link: Codable, Equatable, Sendable {
+        public let left, right: String
+        public let relation: String
     }
     public struct Clause: Codable, Equatable, Sendable {
         public let part: Int
@@ -21,9 +25,10 @@ public struct BrainEvidenceContract: Codable, Sendable, Equatable {
     public let claim: String
     public let cards: [Card]
     public let clauses: [Clause]
+    public let links: [Link]
     public let complete: Bool
     public let requiresNewExternalConsent: Bool
-    public var canConfirm: Bool { complete && cards.allSatisfy(\.canOpen) }
+    public let canConfirm: Bool
 
     /// Excluding a document denies it. The caller reopens local materials after checking
     /// current permissions. External material must enter through a new approved snapshot.
@@ -35,13 +40,15 @@ public struct BrainEvidenceContract: Codable, Sendable, Equatable {
         requiresNewExternalConsent = true
         guard let graph = report.evidence, let subject = report.claims.first(where: { $0.id == key }),
               report.claims.filter({ $0.id == key }).count == 1 else {
-            cards = []; clauses = []; complete = false
+            cards = []; clauses = []; links = []; complete = false; canConfirm = false
             return
         }
         let unit = report.versions?.current?.items.first { $0.id == key && $0.line == subject.text }
         let rows = Dictionary(grouping: graph.anchors.filter { $0.claim == key }, by: \.evidence)
         var byID = [Int: Card]()
-        for n in subject.citations {
+        var origins = [(String, ResearchTrace.Origin)]()
+        let required = Set(subject.citations).union((unit?.counterAnchors ?? []).map(\.passage)).sorted()
+        for n in required {
             guard let matches = rows[n], matches.count == 1, let a = matches.first,
                   a.source > 0, a.source <= graph.sources.count else { continue }
             let source = graph.sources[a.source - 1]
@@ -61,12 +68,23 @@ public struct BrainEvidenceContract: Codable, Sendable, Equatable {
                 } else { access = .unlocated }
             }
             let visible = access == .available
+            if visible {
+                origins.append((id, .init(document:source.document, work:source.carrier, passage:a.digest,
+                                          observation:a.observation, sharedSample:a.sharedSample)))
+            }
             byID[n] = Card(id: id, document: source.document, revision: source.revision, passage: n,
                            paragraph: a.paragraph, offset: a.offset, length: a.length,
                            sentences: visible ? positive : [], counterSentences: visible ? negative : [],
-                           observation: visible ? a.observation : nil, sample: visible ? a.sharedSample : nil, access: access)
+                           observation: visible ? a.observation : nil, sample: visible ? a.sharedSample : nil, access: access, canOpen: visible)
         }
-        cards = subject.citations.compactMap { byID[$0] }
+        var pairs = [Link]()
+        for (offset, a) in origins.enumerated() {
+            for b in origins.dropFirst(offset + 1) {
+                pairs.append(Link(left:a.0, right:b.0, relation:a.1.relation(to:b.1).rawValue))
+            }
+        }
+        links = pairs
+        cards = required.compactMap { byID[$0] }
         let proof = unit.flatMap { item in
             ResearchTrace.checkedSupport(report.trace?.support ?? [], for: item) { rows[$0]?.first?.digest }
         }
@@ -78,8 +96,9 @@ public struct BrainEvidenceContract: Codable, Sendable, Equatable {
                 return valid.count == group.count ? valid.map(\.id) : nil
             })
         }
-        complete = !graph.unlocated.contains(key) && cards.count == subject.citations.count &&
+        complete = !graph.unlocated.contains(key) && cards.count == required.count &&
             !clauses.isEmpty && clauses.allSatisfy { !$0.alternatives.isEmpty }
+        canConfirm = complete && cards.allSatisfy(\.canOpen) && unit?.confidence != .contested && !subject.needsReview
     }
 
     /// Reject a stale or modified request even if a client retained a once valid card.

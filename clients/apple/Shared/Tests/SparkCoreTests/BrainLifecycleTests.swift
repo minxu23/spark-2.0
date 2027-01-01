@@ -169,7 +169,8 @@ struct BrainLifecycleTests {
         var decisions = Brain.Decisions(scope:scope,root:note.id)
         #expect(throws:ResearchFailure.self) { try decisions.decide(card,in:scope,permitted:[:],accepting:nil) }
         let permitted = [fresh.document:fresh.revision]
-        try decisions.decide(card,in:scope,permitted:permitted,accepting:nil)
+        try decisions.decide(card,in:scope,permitted:permitted,accepting:nil,reason:"适用对象不同")
+        #expect(decisions.entries.last?.reason == "适用对象不同")
         #expect(decisions.active == note.id)
         #expect(throws:ResearchFailure.self) { try decisions.decide(card,in:scope,permitted:permitted,accepting:nil) }
         #expect(note.markdown == "初始")

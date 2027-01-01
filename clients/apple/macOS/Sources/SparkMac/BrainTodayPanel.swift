@@ -32,7 +32,7 @@ struct BrainTodayPanel: View {
     private var visible:[Row] {
         rows.filter { row in
             !hidden.contains(row.source) && (prefs?.later[row.id] ?? .distantPast) <= .now &&
-                (row.proposal.changedCitation || prefs?.read.contains(row.id) != true)
+                prefs?.confirmed.contains(row.id) != true
         }
     }
 
@@ -157,11 +157,13 @@ struct BrainTodayPanel: View {
             let notes = try ResearchArchive.load(in:folder)
             let tracked = try BrainEditions.baselines(notes,folder:folder)
             guard !tracked.isEmpty else { return ([], 0, 0, 0, 0, false) }
-            let recent = input.compactMap { LocalLibrary.researchNote($0, at: location) }
-            let needed = Set(tracked.flatMap { $0.inputs?.ids ?? [] }).subtracting(input).subtracting(excluded)
-            let originals = needed.sorted().compactMap { LocalLibrary.researchNote($0, at: location) }
-            let missingDocs = Set(input).union(needed).subtracting((recent + originals).map(\.id))
             let index = BrainPersistentIndex(folder: folder)
+            let pending = try await index.pendingDocuments(scopeSpace: space, archiveIDs: Set(tracked.map(\.id)))
+            let window = Set(input).union(pending).subtracting(excluded)
+            let recent = window.sorted().compactMap { LocalLibrary.researchNote($0, at: location) }
+            let needed = Set(tracked.flatMap { $0.inputs?.ids ?? [] }).subtracting(window).subtracting(excluded)
+            let originals = needed.sorted().compactMap { LocalLibrary.researchNote($0, at: location) }
+            let missingDocs = window.union(needed).subtracting((recent + originals).map(\.id))
             let report = try await BrainAutoMonitor.run(scopeSpace: space, articles: recent, hidden: excluded, baselines: tracked, index: index, originals: originals, missing: missingDocs)
             let items = report.proposals.map { stored in
                 let proposal = SparkBrain.Proposal(
@@ -171,7 +173,7 @@ struct BrainTodayPanel: View {
                 )
                 return Row(source: stored.sourceID, proposal: proposal)
             }
-            return (items, report.scannedNew + report.skippedCached, report.trackedArchives, report.missingEvidenceIndex, report.silencedReposts, report.incomplete)
+            return (items, report.scannedDocuments.intersection(input).count, report.trackedArchives, report.missingEvidenceIndex, report.silencedReposts, report.incomplete)
         }
         do {
             let (items,scanned,count,missing,silenced,incomplete) = try await withTaskCancellationHandler {
@@ -179,7 +181,7 @@ struct BrainTodayPanel: View {
             } onCancel: { task.cancel() }
             guard !Task.isCancelled, run == epoch, workspace.local?.location == location, workspace.local?.generation == generation, excluded == hidden else { return }
             rows = items.sorted { $0.proposal.changedCitation && !$1.proposal.changedCitation }
-            if count == 0 {
+            if count == 0 && missing == 0 {
                 message = ""
             } else if items.isEmpty && missing == 0 && !incomplete {
                 message = "已自动核对最近收录，暂无影响现有判断的新证据" + (silenced > 0 ? "（已静默归并 \(silenced) 篇同源转载）" : "")

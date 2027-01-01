@@ -77,9 +77,19 @@ struct BrainAutoMonitorTests {
             hidden:[], baselines:[archive], index:index, originals:[baseDoc])
         #expect(challenge.silencedReposts == 0 && challenge.proposals.first?.direct == ["C1.1"])
         #expect(!challenge.incomplete)
+        let pending = try await index.pendingDocuments(scopeSpace:"personal",archiveIDs:[archive.id])
+        #expect(pending.contains("d4"))
+        #expect(try await index.pendingDocuments(scopeSpace:"other",archiveIDs:[archive.id]).isEmpty)
+        var denied = baseDoc
+        denied.documents[0].markdown = "---\n资料体检: 暂缓引用\n---\n原文"
+        let revoked = try await BrainAutoMonitor.run(scopeSpace:"personal", articles:[negative],
+            hidden:[], baselines:[archive], index:index, originals:[denied])
+        #expect(try await !index.documentIDs().contains("d1"))
+        #expect(revoked.incomplete && revoked.scannedNew == 1)
+        #expect(revoked.proposals.allSatisfy { !$0.changedCitation })
         let missing = try await BrainAutoMonitor.run(scopeSpace:"personal", articles:[negative],
             hidden:["d1"], baselines:[archive], index:index, missing:["d1"])
-        #expect(missing.incomplete && missing.scannedNew == 1)
+        #expect(missing.incomplete && missing.skippedCached == 1 && missing.proposals == revoked.proposals)
         #expect(missing.proposals.allSatisfy { !$0.changedCitation })
         // Day 5: Revoke/fold d3 -> proposal immediately disappears!
         let day5 = try await BrainAutoMonitor.run(

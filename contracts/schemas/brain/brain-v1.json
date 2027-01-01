@@ -1,0 +1,351 @@
+{
+  "allowed" : {
+    "archive" : "00000000-0000-4000-8000-000000000074",
+    "canConfirm" : true,
+    "cards" : [
+      {
+        "access" : "available",
+        "canOpen" : true,
+        "counterSentences" : [
+
+        ],
+        "document" : "834f62e371f6a34c206d5eb16a56fa268f2e017fa5a6098561d695c7bcef06f0",
+        "id" : "649ca620c318aeee19172bf50507016ce19e68c8a8a19db97317e236bcfd6cd4",
+        "length" : 8,
+        "observation" : "5055411ddcabacfcd6bbff311fb656bf1d37633e5e624688b4a42442abb4d0e8",
+        "offset" : 0,
+        "paragraph" : 1,
+        "passage" : 1,
+        "revision" : "d99aa173c83f43fa094973d41a886286d6fadd525d5e20a730d79704f1b18b98",
+        "sample" : "A",
+        "sentences" : [
+          1
+        ]
+      },
+      {
+        "access" : "available",
+        "canOpen" : true,
+        "counterSentences" : [
+
+        ],
+        "document" : "e0e67e251d7d18f8184e7b3e0bcb1680155f131436a9eacf79b7c9fa9986985c",
+        "id" : "7610d326ff5f04eed40e3c2b99559e689bbe02bbce72dfb8bdc5723b5d1fce4c",
+        "length" : 8,
+        "observation" : "5055411ddcabacfcd6bbff311fb656bf1d37633e5e624688b4a42442abb4d0e8",
+        "offset" : 0,
+        "paragraph" : 1,
+        "passage" : 2,
+        "revision" : "bb6454ac64e7c774d18006ea0b0e9319cb715c53e851551b956f5605c3fc8ae6",
+        "sample" : "A",
+        "sentences" : [
+          1
+        ]
+      },
+      {
+        "access" : "available",
+        "canOpen" : true,
+        "counterSentences" : [
+
+        ],
+        "document" : "5c5865def60b607ac6e4697d3d4345f357658655481865eb184694f333452536",
+        "id" : "0d53453cef97872c0cf05fb91ea35d21cf7a96ce5945548893fd19a3a244e387",
+        "length" : 8,
+        "observation" : "17fd783ce0e582d999c83f54d97cff8cd21d916866ee97488ee96a4617002f23",
+        "offset" : 0,
+        "paragraph" : 1,
+        "passage" : 3,
+        "revision" : "f130c3e7843144fc3080b347b3389d425c6538dcbeb63a66afbe73adb55665d4",
+        "sample" : "B",
+        "sentences" : [
+          1
+        ]
+      }
+    ],
+    "claim" : "C1.39",
+    "clauses" : [
+      {
+        "alternatives" : [
+          [
+            "649ca620c318aeee19172bf50507016ce19e68c8a8a19db97317e236bcfd6cd4",
+            "7610d326ff5f04eed40e3c2b99559e689bbe02bbce72dfb8bdc5723b5d1fce4c"
+          ],
+          [
+            "0d53453cef97872c0cf05fb91ea35d21cf7a96ce5945548893fd19a3a244e387"
+          ]
+        ],
+        "part" : 1
+      }
+    ],
+    "complete" : true,
+    "links" : [
+      {
+        "left" : "649ca620c318aeee19172bf50507016ce19e68c8a8a19db97317e236bcfd6cd4",
+        "relation" : "repeated",
+        "right" : "7610d326ff5f04eed40e3c2b99559e689bbe02bbce72dfb8bdc5723b5d1fce4c"
+      },
+      {
+        "left" : "649ca620c318aeee19172bf50507016ce19e68c8a8a19db97317e236bcfd6cd4",
+        "relation" : "separateObservation",
+        "right" : "0d53453cef97872c0cf05fb91ea35d21cf7a96ce5945548893fd19a3a244e387"
+      },
+      {
+        "left" : "7610d326ff5f04eed40e3c2b99559e689bbe02bbce72dfb8bdc5723b5d1fce4c",
+        "relation" : "separateObservation",
+        "right" : "0d53453cef97872c0cf05fb91ea35d21cf7a96ce5945548893fd19a3a244e387"
+      }
+    ],
+    "requiresNewExternalConsent" : true
+  },
+  "boundary" : "口径不同",
+  "changed" : {
+    "archive" : "00000000-0000-4000-8000-000000000074",
+    "canConfirm" : false,
+    "cards" : [
+      {
+        "access" : "changed",
+        "canOpen" : false,
+        "counterSentences" : [
+
+        ],
+        "document" : "834f62e371f6a34c206d5eb16a56fa268f2e017fa5a6098561d695c7bcef06f0",
+        "id" : "649ca620c318aeee19172bf50507016ce19e68c8a8a19db97317e236bcfd6cd4",
+        "length" : 8,
+        "offset" : 0,
+        "paragraph" : 1,
+        "passage" : 1,
+        "revision" : "d99aa173c83f43fa094973d41a886286d6fadd525d5e20a730d79704f1b18b98",
+        "sentences" : [
+
+        ]
+      },
+      {
+        "access" : "available",
+        "canOpen" : true,
+        "counterSentences" : [
+
+        ],
+        "document" : "e0e67e251d7d18f8184e7b3e0bcb1680155f131436a9eacf79b7c9fa9986985c",
+        "id" : "7610d326ff5f04eed40e3c2b99559e689bbe02bbce72dfb8bdc5723b5d1fce4c",
+        "length" : 8,
+        "observation" : "5055411ddcabacfcd6bbff311fb656bf1d37633e5e624688b4a42442abb4d0e8",
+        "offset" : 0,
+        "paragraph" : 1,
+        "passage" : 2,
+        "revision" : "bb6454ac64e7c774d18006ea0b0e9319cb715c53e851551b956f5605c3fc8ae6",
+        "sample" : "A",
+        "sentences" : [
+          1
+        ]
+      },
+      {
+        "access" : "available",
+        "canOpen" : true,
+        "counterSentences" : [
+
+        ],
+        "document" : "5c5865def60b607ac6e4697d3d4345f357658655481865eb184694f333452536",
+        "id" : "0d53453cef97872c0cf05fb91ea35d21cf7a96ce5945548893fd19a3a244e387",
+        "length" : 8,
+        "observation" : "17fd783ce0e582d999c83f54d97cff8cd21d916866ee97488ee96a4617002f23",
+        "offset" : 0,
+        "paragraph" : 1,
+        "passage" : 3,
+        "revision" : "f130c3e7843144fc3080b347b3389d425c6538dcbeb63a66afbe73adb55665d4",
+        "sample" : "B",
+        "sentences" : [
+          1
+        ]
+      }
+    ],
+    "claim" : "C1.39",
+    "clauses" : [
+      {
+        "alternatives" : [
+          [
+            "0d53453cef97872c0cf05fb91ea35d21cf7a96ce5945548893fd19a3a244e387"
+          ]
+        ],
+        "part" : 1
+      }
+    ],
+    "complete" : true,
+    "links" : [
+      {
+        "left" : "7610d326ff5f04eed40e3c2b99559e689bbe02bbce72dfb8bdc5723b5d1fce4c",
+        "relation" : "separateObservation",
+        "right" : "0d53453cef97872c0cf05fb91ea35d21cf7a96ce5945548893fd19a3a244e387"
+      }
+    ],
+    "requiresNewExternalConsent" : true
+  },
+  "denied" : {
+    "archive" : "00000000-0000-4000-8000-000000000074",
+    "canConfirm" : false,
+    "cards" : [
+      {
+        "access" : "denied",
+        "canOpen" : false,
+        "counterSentences" : [
+
+        ],
+        "document" : "834f62e371f6a34c206d5eb16a56fa268f2e017fa5a6098561d695c7bcef06f0",
+        "id" : "649ca620c318aeee19172bf50507016ce19e68c8a8a19db97317e236bcfd6cd4",
+        "length" : 8,
+        "offset" : 0,
+        "paragraph" : 1,
+        "passage" : 1,
+        "revision" : "d99aa173c83f43fa094973d41a886286d6fadd525d5e20a730d79704f1b18b98",
+        "sentences" : [
+
+        ]
+      },
+      {
+        "access" : "available",
+        "canOpen" : true,
+        "counterSentences" : [
+
+        ],
+        "document" : "e0e67e251d7d18f8184e7b3e0bcb1680155f131436a9eacf79b7c9fa9986985c",
+        "id" : "7610d326ff5f04eed40e3c2b99559e689bbe02bbce72dfb8bdc5723b5d1fce4c",
+        "length" : 8,
+        "observation" : "5055411ddcabacfcd6bbff311fb656bf1d37633e5e624688b4a42442abb4d0e8",
+        "offset" : 0,
+        "paragraph" : 1,
+        "passage" : 2,
+        "revision" : "bb6454ac64e7c774d18006ea0b0e9319cb715c53e851551b956f5605c3fc8ae6",
+        "sample" : "A",
+        "sentences" : [
+          1
+        ]
+      },
+      {
+        "access" : "available",
+        "canOpen" : true,
+        "counterSentences" : [
+
+        ],
+        "document" : "5c5865def60b607ac6e4697d3d4345f357658655481865eb184694f333452536",
+        "id" : "0d53453cef97872c0cf05fb91ea35d21cf7a96ce5945548893fd19a3a244e387",
+        "length" : 8,
+        "observation" : "17fd783ce0e582d999c83f54d97cff8cd21d916866ee97488ee96a4617002f23",
+        "offset" : 0,
+        "paragraph" : 1,
+        "passage" : 3,
+        "revision" : "f130c3e7843144fc3080b347b3389d425c6538dcbeb63a66afbe73adb55665d4",
+        "sample" : "B",
+        "sentences" : [
+          1
+        ]
+      }
+    ],
+    "claim" : "C1.39",
+    "clauses" : [
+      {
+        "alternatives" : [
+          [
+            "0d53453cef97872c0cf05fb91ea35d21cf7a96ce5945548893fd19a3a244e387"
+          ]
+        ],
+        "part" : 1
+      }
+    ],
+    "complete" : true,
+    "links" : [
+      {
+        "left" : "7610d326ff5f04eed40e3c2b99559e689bbe02bbce72dfb8bdc5723b5d1fce4c",
+        "relation" : "separateObservation",
+        "right" : "0d53453cef97872c0cf05fb91ea35d21cf7a96ce5945548893fd19a3a244e387"
+      }
+    ],
+    "requiresNewExternalConsent" : true
+  },
+  "edition" : {
+    "affected" : [
+      "C1.25",
+      "C1.26",
+      "C1.27",
+      "C1.28",
+      "C1.29",
+      "C1.30",
+      "C1.31",
+      "C1.32"
+    ],
+    "archive" : "00000000-0000-4000-8000-000000000074",
+    "changes" : [
+
+    ],
+    "direct" : [
+      "C1.1",
+      "C1.10",
+      "C1.11",
+      "C1.12",
+      "C1.13",
+      "C1.14",
+      "C1.15",
+      "C1.16",
+      "C1.17",
+      "C1.18",
+      "C1.19",
+      "C1.2",
+      "C1.20",
+      "C1.21",
+      "C1.22",
+      "C1.23",
+      "C1.24",
+      "C1.3",
+      "C1.4",
+      "C1.5",
+      "C1.6",
+      "C1.7",
+      "C1.8",
+      "C1.9"
+    ],
+    "id" : "a340767b2feaadc74fd71c2ddbf45883907fa792248bf42c4732fdd34ab521db",
+    "parent" : "6abfa3f2e4bfc762c298af3544edc8e63057eb891f709c2cea8233b7f6b6bc52",
+    "state" : "partial",
+    "supported" : [
+      "C1.33",
+      "C1.34",
+      "C1.35",
+      "C1.36",
+      "C1.37",
+      "C1.38",
+      "C1.39"
+    ],
+    "task" : "sample-task",
+    "topic" : "sample-topic"
+  },
+  "resumed" : {
+    "checked" : 0,
+    "latest" : "6abfa3f2e4bfc762c298af3544edc8e63057eb891f709c2cea8233b7f6b6bc52",
+    "needsNewAuthorization" : true,
+    "phase" : "paused",
+    "resumed" : true,
+    "selected" : 0,
+    "task" : "sample-task",
+    "topic" : "sample-topic",
+    "waiting" : [
+
+    ],
+    "written" : 0
+  },
+  "schema" : 1,
+  "waiting" : {
+    "checked" : 0,
+    "latest" : "6abfa3f2e4bfc762c298af3544edc8e63057eb891f709c2cea8233b7f6b6bc52",
+    "needsNewAuthorization" : false,
+    "phase" : "review",
+    "resumed" : false,
+    "selected" : 0,
+    "task" : "sample-task",
+    "topic" : "sample-topic",
+    "waiting" : [
+      {
+        "attempt" : 1,
+        "sinceMS" : 1700000000000,
+        "stage" : "核验原文和推论"
+      }
+    ],
+    "written" : 0
+  }
+}

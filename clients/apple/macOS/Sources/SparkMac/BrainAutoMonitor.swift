@@ -27,6 +27,7 @@ enum BrainAutoMonitor {
         let trackedArchives: Int
         let missingEvidenceIndex: Int
         let incomplete: Bool
+        let scannedDocuments: Set<String>
     }
 
     static func run(
@@ -38,7 +39,10 @@ enum BrainAutoMonitor {
         originals: [Article] = [],
         missing: Set<String> = []
     ) async throws -> EvaluationResult {
-        _ = try await index.sync(articles: articles, hidden: hidden.union(missing), mode: .delta)
+        let counts = Dictionary(grouping: articles + originals, by: \.id)
+        let rejected = Set(counts.compactMap { $0.value.count == 1 ? nil : $0.key })
+        let hidden = hidden.union(rejected)
+        _ = try await index.sync(articles: articles + originals, hidden: hidden.union(missing), mode: .delta)
         let eligible = articles.filter {
             !hidden.contains($0.id) && !missing.contains($0.id)
                 && TopicSearch.eligible($0, includingGuides: false)
@@ -64,6 +68,7 @@ enum BrainAutoMonitor {
         }
         let byID = Dictionary(approved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var origins = [UUID: [String: [Article]]]()
+        var covered = Set<String>()
         var scopes = [UUID: String]()
         var incomplete = missingCount != 0 || !missing.isEmpty || eligible.count != articles.count
         for archive in indexedArchives {
@@ -77,7 +82,7 @@ enum BrainAutoMonitor {
                 inputs += [old.document, old.revision, prov.originKey ?? ""]
             }
             let keys = archive.claims.map { $0.id + $0.text } + archive.reviews.map { $0.id.uuidString }
-            scopes[archive.id] = ResearchArchive.fingerprint("monitor-v2", [scopeSpace, archive.id.uuidString] + keys + inputs)
+            scopes[archive.id] = ResearchArchive.fingerprint("scope", [scopeSpace]) + "/" + ResearchArchive.fingerprint("monitor-v2", [scopeSpace, archive.id.uuidString] + keys + inputs)
         }
         var active = [StoredProposal]()
         var seen = Set<String>()
@@ -85,7 +90,8 @@ enum BrainAutoMonitor {
         for article in eligible {
             try Task.checkCancellation()
             let material = ReviewScope.Material(article, localLibrary: true)
-            guard !material.withheld, !material.restricted, material.permission == .modelAllowed else { continue }
+            guard !material.withheld, !material.restricted, material.permission == .modelAllowed else { incomplete = true; continue }
+            if !indexedArchives.isEmpty { covered.insert(article.id) }
             let prov = BrainDocumentProvenance.extract(from: article)
             let docRev = material.evidenceSource.revision
 
@@ -175,7 +181,7 @@ enum BrainAutoMonitor {
             skippedCached: skippedCached,
             silencedReposts: silencedReposts,
             trackedArchives: indexedArchives.count,
-            missingEvidenceIndex: missingCount, incomplete: incomplete
+            missingEvidenceIndex: missingCount, incomplete: incomplete, scannedDocuments: covered
         )
     }
 

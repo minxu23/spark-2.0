@@ -6,7 +6,7 @@ public struct BrainTaskEvent: Codable, Equatable, Sendable {
     public struct Wait: Codable, Equatable, Sendable {
         public let attempt: Int
         public let stage: String
-        public let since: Date
+        public let sinceMS: Int64
     }
     public let topic, task: String
     public let phase: ResearchStream.Phase
@@ -24,7 +24,7 @@ public struct BrainTaskEvent: Codable, Equatable, Sendable {
         selected = stream.selected.count
         written = stream.chapters.count
         checked = stream.reviewed.count
-        waiting = stream.waiting.map { Wait(attempt: $0.id, stage: $0.stage, since: $0.start) }
+        waiting = stream.waiting.map { Wait(attempt: $0.id, stage: $0.stage, sinceMS: Int64($0.start.timeIntervalSince1970 * 1000)) }
         latest = stream.latestComplete.map { BrainEditionContract.versionID(task: key, version: $0) }
         resumed = stream.milestones.resumed
         needsNewAuthorization = phase == .paused || phase == .finished
@@ -38,6 +38,7 @@ public struct BrainEditionContract: Codable, Sendable, Equatable {
         public let reason: String?
     }
     public let id: String
+    public let task, topic: String?
     public let parent: String?
     public let archive: UUID
     public let parentArchive: UUID?
@@ -84,6 +85,8 @@ public struct BrainEditionContract: Codable, Sendable, Equatable {
     public init(_ report: ResearchArchive, permitted: BrainEvidenceContract.Materials) {
         archive = report.id
         parentArchive = report.inputs?.parent
+        task = report.versions?.taskKey
+        topic = report.versions?.topicKey
         guard let journal = report.versions, let current = journal.current else {
             id = report.id.uuidString; parent = nil; state = .legacy
             changes = []; direct = report.claims.map(\.id).sorted(); affected = []; supported = []
@@ -110,10 +113,22 @@ public struct BrainEditionContract: Codable, Sendable, Equatable {
         switch current.status {
         case .draft: state = .draft
         case .partial: state = .partial
-        case .published: state = safe && journal.signingComplete == true ? .published : .legacy
+        case .published: state = journal.signingComplete == nil ? .legacy : (safe && journal.signingComplete == true ? .published : .partial)
         }
         let prior = journal.versions.dropLast().last
         let delta = prior.map { journal.compare(from: $0.items, to: current.items, signed: safe && current.status == .published) } ?? []
-        changes = delta.map { Change(id: $0.id, reason: $0.reason.isEmpty || !unresolved.isEmpty ? nil : $0.reason) }
+        // Review prose can contain literal quotes, even from a now withdrawn counter.
+        // Publish only engine-defined reasons. Full notes require a separate local read.
+        changes = delta.map { change in
+            let action = journal.issues.last { $0.target.id == change.id }?.decision.action
+            let reason: String
+            switch action {
+            case .narrow: reason = "根据复核收窄判断范围"
+            case .remove: reason = "撤下未获支持的判断"
+            case .investigate: reason = "补充证据后重新核对"
+            default: reason = change.before == nil ? "新增判断" : (change.evidenceOnly ? "引用依据发生变化" : "判断或适用条件发生变化")
+            }
+            return Change(id: change.id, reason: reason)
+        }
     }
 }

@@ -6,7 +6,7 @@ import Testing
     typealias P = ResearchPipeline
     enum Fault: CaseIterable {
         case clean, empty, omitted, duplicate, unknown, wrongNumber, unauthorizedEdit
-        case repair, failedRecheck, missingSign, refusedSign, schema
+        case repair, failedRecheck, missingSign, refusedSign, schema, reversal, title, limit, reserve
     }
 
     @Test func signedOnlyAfterExactReviewAndCheckedRepair() async throws {
@@ -15,13 +15,16 @@ import Testing
                 .init(title:"压测", paragraphs:["单机吞吐提升 18%。"]),
                 .init(title:"复验", paragraphs:["集群吞吐未提升。"])
             ])
-            let p = P(question:"压测",corpus:corpus,limit:16,chapterLimit:2,tracking:true,policy:.atomic)
+            let p = P(question:"压测",corpus:corpus,limit:fault == .limit ? 4 : 16,chapterLimit:2,tracking:true,policy:.atomic)
             var stages = [P.Stage]()
             let repair = [.repair,.failedRecheck,.unauthorizedEdit].contains(fault)
-            let report = try await p.runTeam(.init(research:"r",author:"a",critic:"c",editor:"e"),send:{ _, request in
+            let report: P.Report
+            do {
+            report = try await p.runTeam(.init(research:"r",author:"a",critic:"c",editor:"e", reserve:fault == .reserve ? "b" : nil),send:{ _, request in
                 stages.append(request.stage)
                 switch request.stage {
                 case .read:
+                    if fault == .reserve && stages.count == 1 { throw P.Unavailable(429) }
                     if fault == .schema {
                         if stages.count == 1 { throw P.SchemaRejected() }
                         #expect(request.jsonSchema == nil)
@@ -30,7 +33,7 @@ import Testing
                 case .challenge: return #"{"counters":[]}"#
                 case .write:
                     if request.prompt.contains("只写第1章") {
-                        let text = fault == .wrongNumber ? "单机吞吐提升 28%。" : (repair ? "单机吞吐下降 18%。" : "单机吞吐提升 18%。")
+                        let text = fault == .wrongNumber ? "单机吞吐提升 28%。" : (repair || fault == .reversal ? "单机吞吐下降 18%。" : "单机吞吐提升 18%。")
                         return #"{"chapter":1,"title":"单机吞吐变化","paragraphs":[{"kind":"事实","observations":[{"text":"\#(text)","cardIDs":["F1"]}],"analysis":null}]}"#
                     }
                     return #"{"chapter":2,"title":"集群吞吐未提升","paragraphs":[{"kind":"事实","observations":[{"text":"集群吞吐未提升。","cardIDs":["F2"]}],"analysis":null}]}"#
@@ -47,14 +50,15 @@ import Testing
                     }
                     return "{\"reviews\":[" + values.joined(separator:",") + "]}"
                 case .revise:
-                    if fault == .wrongNumber { return #"{"edits":[]}"# }
+                    if fault == .wrongNumber || fault == .reversal { return #"{"edits":[]}"# }
                     let target = fault == .unauthorizedEdit ? "C2.1" : "C1.1"
                     return #"{"edits":[{"id":"\#(target)","kind":"事实","observations":[{"text":"单机吞吐提升 18%。","cardIDs":["F1"]}],"analysis":null}]}"#
                 case .recheck:
                     #expect(request.context.contains("下降") && request.context.contains("提升"))
                     return #"{"reviews":[{"id":"C1.1","observationsSupported":\#(fault != .failedRecheck),"reason":"复核方向","counterStatus":[]}]}"#
                 case .summary:
-                    return #"{"titles":["单机吞吐提升","集群吞吐未提升"],"summary":[{"kind":"观点","text":"两次测试有差异。","claims":["C1.1","C2.1"]}],"insights":[{"title":"单机收益未在集群复现","kind":"观点","text":"需要区分部署条件。","claims":["C1.1","C2.1"]}]}"#
+                    let heading = fault == .title ? "提升 999% [E999]" : "单机收益未在集群复现"
+                    return #"{"titles":["单机吞吐提升","集群吞吐未提升"],"summary":[{"kind":"观点","text":"两次测试有差异。","claims":["C1.1","C2.1"]}],"insights":[{"title":"\#(heading)","kind":"观点","text":"需要区分部署条件。","claims":["C1.1","C2.1"]}]}"#
                 case .crossCheck:
                     if fault == .missingSign { return #"{"checks":[]}"# }
                     let checks = ["H1","H2","S1","I1"].map { id in
@@ -64,12 +68,19 @@ import Testing
                 default: throw ResearchFailure("意外阶段")
                 }
             })
+            } catch is ResearchFailure where fault == .limit {
+                #expect(p.calls == 4 && p.stream.event?.phase == .paused)
+                #expect(p.savedDraft != nil && p.stream.event?.latest != nil)
+                continue
+            }
             let final = try #require(report.versions?.current)
-            let accepted = [Fault.clean,.repair,.schema].contains(fault)
+            let accepted = [Fault.clean,.repair,.schema,.reserve].contains(fault)
             #expect((final.status == .published) == accepted, "\(fault)")
             #expect(final.sections.count == 2 && final.sections[1].items[0].text == "集群吞吐未提升。")
             #expect(p.calls == stages.count && p.trace.deliveries.count == p.calls)
             #expect(p.stream.milestones.draftMS != nil && p.stream.event?.phase == .finished)
+            #expect((p.trace.milestones?.publishedMS != nil) == accepted)
+            if accepted { #expect(p.trace.milestones?.mainReviewMS != nil) }
             if repair && fault != .unauthorizedEdit {
                 #expect(stages.filter { $0 == .recheck }.count == 1)
                 #expect(report.versions?.issues.first?.closed == (fault == .repair))

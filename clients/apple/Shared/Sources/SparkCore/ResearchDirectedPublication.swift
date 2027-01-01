@@ -208,7 +208,7 @@ extension ResearchPipeline {
                 working = corrected
             }
             try await prepareEdition()
-            if !signed, !unresolved.isEmpty {
+            if policy == .directed, !signed, !unresolved.isEmpty {
                 let complete = Self.assemble(parts,front:lead,status:.partial,pending:pending,previous:draft)
                 if let released = try await reducedEdition(complete,problems:unresolved,protected:protected,
                     sources:sources,decisions:decisions,objections:objections,ledger:ledger,

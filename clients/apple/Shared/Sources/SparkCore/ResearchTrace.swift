@@ -55,7 +55,7 @@ public struct ResearchTrace: Codable, Sendable, Equatable {
     /// A replay's timings measure reconstruction only, never model latency.
     public struct Milestones: Codable, Sendable, Equatable {
         public internal(set) var resumed = false
-        public internal(set) var firstNotesMS, firstChapterMS, draftMS, completedMS: Int?
+        public internal(set) var firstNotesMS, firstChapterMS, draftMS, mainReviewMS, completedMS, publishedMS: Int?
     }
     public internal(set) var milestones: Milestones?
     public enum Inclusion: String, Codable, Sendable { case full, partial, reference, absent }

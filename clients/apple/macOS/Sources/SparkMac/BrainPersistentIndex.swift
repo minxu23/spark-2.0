@@ -14,14 +14,28 @@ protocol BrainEmbedder: Sendable {
 
 /// Offline hybrid embedder: uses Apple's `NLEmbedding` when available and falls back to
 /// deterministic concept-hashed bag vectors so cross-lingual concept aliases share dimensions.
-struct LocalBrainEmbedder: BrainEmbedder {
+actor LocalBrainEmbedder: BrainEmbedder {
+    private var models = [NLLanguage:NLEmbedding]()
+    private var unavailable = Set<NLLanguage>()
+
+    private func model(_ language: NLLanguage) -> NLEmbedding? {
+        if let existing = models[language] { return existing }
+        guard !unavailable.contains(language) else { return nil }
+        guard let loaded = NLEmbedding.sentenceEmbedding(for:language) else {
+            unavailable.insert(language)
+            return nil
+        }
+        models[language] = loaded
+        return loaded
+    }
+
     let modelKey = "local-concept-v1"
     static let conceptDim = 128
 
     func embed(_ text: String, language: NLLanguage) async -> [Float]? {
         var vector = [Float](repeating: 0, count: Self.conceptDim)
         let concepts = ResearchConcept.matches(text)
-        for key in concepts.keys {
+        for key in concepts.keys.sorted() {
             let h = Self.bucket("concept:" + key, mod: Self.conceptDim)
             vector[h] += 2.5
         }
@@ -32,7 +46,7 @@ struct LocalBrainEmbedder: BrainEmbedder {
             vector[h] += 1.0
             tokenCount += 1
         }
-        if let sentence = NLEmbedding.sentenceEmbedding(for: language),
+        if let sentence = model(language),
            let dense = sentence.vector(for: String(text.prefix(240))), !dense.isEmpty {
             // Project system sentence vector deterministically into the same bucket width so
             // all stored vectors remain comparable with `vDSP_dotpr`.
@@ -664,6 +678,25 @@ actor BrainPersistentIndex {
                 sqlite3_bind_double(stmt, 6, date.timeIntervalSince1970)
                 guard sqlite3_step(stmt) == SQLITE_DONE else { throw ResearchFailure("记录增量核对回执失败。") }
             }
+        }
+    }
+
+    /// IDs only. Reopen and reauthorize before returning any persisted proposal.
+    func pendingDocuments(scopeSpace: String, archiveIDs: Set<UUID>) throws -> Set<String> {
+        try open { db in
+            var ids = Set<String>()
+            try Self.prepare(db, "SELECT scope_space, archive_id, doc_id FROM checked_events WHERE proposal_json IS NOT NULL AND scope_space LIKE ?") { stmt in
+                let prefix = ResearchArchive.fingerprint("scope", [scopeSpace]) + "/"
+                Self.bind(stmt, index: 1, text: prefix + "%")
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    guard let owner = sqlite3_column_text(stmt, 0).map({ String(cString:$0) }),
+                          owner.hasPrefix(prefix),
+                          let uuid = sqlite3_column_text(stmt, 1).flatMap({ UUID(uuidString:String(cString:$0)) }),
+                          archiveIDs.contains(uuid), let value = sqlite3_column_text(stmt, 2) else { continue }
+                    ids.insert(String(cString:value))
+                }
+            }
+            return ids
         }
     }
 

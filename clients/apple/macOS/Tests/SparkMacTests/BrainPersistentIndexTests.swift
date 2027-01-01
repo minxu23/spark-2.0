@@ -108,6 +108,29 @@ struct BrainPersistentIndexTests {
         #expect(try await index.documentIDs().isEmpty)
     }
 
+    @Test func independentBilingualControlsAndReorderedRefresh() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let index = BrainPersistentIndex(folder: dir)
+        let pairs = [("持久化执行","durable execution"),("技能评估","skill evaluations"),
+                     ("灾难性遗忘","catastrophic forgetting"),("定理证明","theorem proving"),
+                     ("隐性知识","tacit knowledge"),("内存带宽","memory bandwidth"),
+                     ("数据中心","data center"),("自动验证","automated verification")]
+        let docs = pairs.enumerated().map { article("sample-\($0.offset)", $0.element.1, "Evidence for \($0.element.1).") }
+        var scores = [Int](repeating: 0, count: 4)
+        for input in [docs,Array(docs.reversed())] {
+            _ = try await index.sync(articles: input)
+            for (n,pair) in pairs.enumerated() {
+                for (i,lane) in [BrainPersistentIndex.Recall.literal,.expanded,.vector,.hybrid].enumerated() {
+                    let hits = try await index.hybridSearch(pair.0, limit: 3, recall: lane)
+                    if hits.first?.docID == docs[n].id { scores[i] += 1 }
+                    if lane == .hybrid || lane == .expanded { #expect(hits.first?.docID == docs[n].id) }
+                }
+            }
+        }
+        print("BRAIN_BILINGUAL n=16 order=literal,expanded,vector,hybrid rank1=\(scores)")
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INDEX_BENCH"] == "1"))
     func sixThousandDocumentHybridSearchBenchmark() async throws {
         let dir = try tempDir()

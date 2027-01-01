@@ -134,6 +134,7 @@ extension ResearchPipeline {
             let role: Role = editorChecksSelfReview && request.stage == .crossCheck ? .editor : request.stage.role
             guard let primary = team.models[role] else { throw ResearchFailure("尚未配置研究角色。") }
             let target = snapshot.switched == role ? (team.reserve ?? primary) : primary
+            let start = ContinuousClock.now
             do { return try await send(target,request) }
             catch let failure as Unavailable where failure.retryable {
                 try Task.checkCancellation()
@@ -146,6 +147,13 @@ extension ResearchPipeline {
                     snapshot.trace.append(line)
                     progress(line)
                 }
+                var failed = ResearchTrace.Delivery(stage:request.stage.rawValue, target:"HTTP " + String(failure.status),
+                                                     context:request.context, passages:tracePassages)
+                failed.attemptMS = ResearchStream.elapsedMS(since:start)
+                failed.answered = false
+                failed.outcome = .interrupted
+                trace.deliveries.append(failed)
+                snapshot.deliveries = trace.deliveries
                 try charge()
                 return try await send(reserve,request)
             }

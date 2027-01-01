@@ -212,6 +212,7 @@ extension ResearchPipeline {
                 allSourceTexts += boundTexts
                 let bad = SentenceBank.ungroundedNumbers(in: entry.text, against: boundTexts)
                 ungrounded += bad
+                if SentenceBank.reversesDirection(entry.text, against: boundTexts) { ungrounded.append("方向相反") }
                 obsTexts.append(entry.text)
                 appendProof(entry.text, Set(entry.cards.map(\.passage)).sorted())
                 for card in entry.cards {
@@ -262,7 +263,7 @@ extension ResearchPipeline {
                 let renderedCards = packet.map { $0.rendered(using: bank) }.joined(separator: "\n")
                 let renderedCounters = counterCards.map { $0.rendered(using: bank) }.joined(separator: "\n")
                 let context = "原子证据卡\n" + renderedCards + (renderedCounters.isEmpty || renderedCounters.count > 4300 ? "" : "\n盲读反证卡（须纳入适用边界）\n" + renderedCounters)
-                let reply: AtomicChapterReply = try await request(
+                let reply: (title:String, units:[Unit]) = try await request(
                     .write,
                     """
                     \(direction)
@@ -280,27 +281,33 @@ extension ResearchPipeline {
                     let parsed = try proseAnswer(AtomicChapterReply.self, raw)
                     guard parsed.chapter == number, !parsed.paragraphs.isEmpty else { throw ResearchFailure("章节段落不可为空。") }
                     try Self.checkHeadings([parsed.title])
-                    return parsed
-                }
-                let offset = parts.last?.number == number ? parts.last?.items.count ?? 0 : 0
-                var units = [Unit]()
-                for (j, para) in reply.paragraphs.enumerated() {
-                    let id = "C\(number).\(offset + j + 1)"
-                    let parents = para.kind == "事实" ? [] : (para.dependsOn ?? [])
-                    guard parents.allSatisfy({ $0 > 0 && $0 <= j }),
-                          let built = buildUnit(id: id, section: number, revision: 1, allowed: allowed,
-                                dependencies: Set(parents).sorted().map { "C\(number).\(offset + $0)" },
-                                input: (para.kind, para.observations, para.analysis)) else {
-                        throw ResearchFailure("判断含无效依据或依赖，禁止静默删段。")
+                    var newBindings = [String:[[Int]]](), newIssues = [String:[String]]()
+                    var newCards = [String:[AtomicFactCard]]()
+                    let offset = parts.last?.number == number ? parts.last?.items.count ?? 0 : 0
+                    var units = [Unit]()
+                    for (j, para) in parsed.paragraphs.enumerated() {
+                        let id = "C\(number).\(offset + j + 1)"
+                        let parents = para.kind == "事实" ? [] : (para.dependsOn ?? [])
+                        guard parents.allSatisfy({ $0 > 0 && $0 <= j }),
+                              let built = buildUnit(id: id, section: number, revision: 1, allowed: allowed,
+                                    dependencies: Set(parents).sorted().map { "C\(number).\(offset + $0)" },
+                                    input: (para.kind, para.observations, para.analysis)) else {
+                            throw ResearchFailure("判断含无效依据或依赖，禁止静默删段。")
+                        }
+                        newBindings[id] = built.proof
+                        units.append(built.unit)
+                        if !built.ungrounded.isEmpty { newIssues[id] = built.ungrounded }
+                        let cardIDs = Set(para.observations.flatMap(\.cardIDs))
+                        newCards[id] = cardIDs.sorted().compactMap { cardMap[$0] }
                     }
-                    bindings[id] = built.proof
-                    units.append(built.unit)
-                    if !built.ungrounded.isEmpty { numericIssues[id] = built.ungrounded }
-                    let cardIDs = Set(para.observations.flatMap(\.cardIDs))
-                    claimCards[id] = cardIDs.compactMap { cardMap[$0] }
+                    guard !units.isEmpty else { throw ResearchFailure("第\(number)章未引用有效的原子证据卡。") }
+                    bindings.merge(newBindings) { _, new in new }
+                    claimCards.merge(newCards) { _, new in new }
+                    numericIssues.merge(newIssues) { _, new in new }
+                    return (parsed.title, units)
                 }
-                guard !units.isEmpty else { throw ResearchFailure("第\(number)章未引用有效的原子证据卡。") }
-                if offset > 0 { parts[parts.count - 1].items += units }
+                let units = reply.units
+                if parts.last?.number == number { parts[parts.count - 1].items += units }
                 else { parts.append(Part(number: number, task: task, title: reply.title, items: units)) }
             }
             stream.written(parts)
@@ -366,7 +373,6 @@ extension ResearchPipeline {
         }
 
         var decisions = [String: Verdict]()
-        var interrupted = false
         func reviewBatches(_ items: [Unit], stage: Stage, old: [String:String] = [:]) async throws {
             for group in try Self.packets(items, room: 12500, render: { render($0) + (old[$0.id] ?? "") }) {
                 do {
@@ -420,7 +426,7 @@ extension ResearchPipeline {
                     let item = parts[index].items[position]
                     let allowed = Set((claimCards[item.id] ?? []).map(\.id))
                     guard let rebuilt = buildUnit(id: item.id, section: item.section, revision: item.revision + 1,
-                                                 allowed: allowed, dependencies: item.dependencies,
+                                                 allowed: allowed, dependencies: edit.kind == "事实" ? [] : item.dependencies,
                                                  input: (edit.kind, edit.observations, edit.analysis)),
                           rebuilt.ungrounded.isEmpty, Self.substance(rebuilt.unit.text) != Self.substance(item.text) else { continue }
                     prior[item.id] = issue(item)
@@ -437,8 +443,7 @@ extension ResearchPipeline {
             try await reviewBatches(recheck, stage: .recheck, old: prior)
         } catch is EndOfPreview { throw EndOfPreview() }
           catch is CancellationError { throw CancellationError() }
-          catch let failure as ResearchFailure {
-            interrupted = true
+          catch let failure as ResearchFailure where failure.invalidResponse {
             journal.log.append("核查中止，未签发。" + (failure.invalidResponse ? "结构异常。" : "需要续研。"))
         }
         try Task.checkCancellation()
@@ -453,7 +458,7 @@ extension ResearchPipeline {
                 let cards = claimCards[item.id] ?? []
                 let isDirect = !cards.isEmpty && cards.allSatisfy { ["实测","一手陈述"].contains($0.evidenceKind) }
                 let open = (verdict?.counterStatus ?? []).filter { $0.status == "unclosed" }
-                let counters = open.compactMap { counterMap[$0.cardID] }
+                let counters = (verdict?.counterStatus ?? []).filter { $0.status != "irrelevant" }.compactMap { counterMap[$0.cardID] }
                 let unsupported = verdict?.observationsSupported != true || numericIssues[item.id] != nil ||
                     (item.kind == "事实" && (!isDirect || ResearchArchive.Claim(id: item.id, chapter: "", paragraph: item.line, pending: false).needsReview))
                 if unsupported || !open.isEmpty { direct.insert(item.id) }
@@ -472,9 +477,9 @@ extension ResearchPipeline {
                     resolutions.append(.init(evidence: card.passage, claim: item.id, outcome: outcome, reason: decision.reason,
                         basis: bank.text(for: card.anchors), chapter: item.section, issue: card.summary))
                 }
-                if let before = prior[item.id], let target = allItems.first(where: { $0.id == item.id }) {
-                    journal.issues.append(.init(target: target, objection: before,
-                        decision: .init(id: item.id, action: .narrow, reason: verdict?.reason ?? "修后未复核"),
+                if prior[item.id] != nil, let target = allItems.first(where: { $0.id == item.id }) {
+                    journal.issues.append(.init(target: target, objection: "核对观测、数值和反证边界",
+                        decision: .init(id: item.id, action: .narrow, reason: direct.contains(item.id) ? "修订未通过复核" : "修订已逐项复核"),
                         result: item.text, closed: !direct.contains(item.id)))
                 }
                 journal.log.append(item.id + " · " + (verdict?.reason ?? "未收到完整核查"))
@@ -502,11 +507,11 @@ extension ResearchPipeline {
         journal.scannedClaims = decisions.keys.sorted()
         contestedNotes = pending.sorted().map { id in
             if !direct.contains(id) { return id + " 受待核前提影响" }
-            if numericIssues[id] != nil { return id + " 数值未获原文支持" }
+            if numericIssues[id] != nil { return id + " 数值或方向未获原文支持" }
             if decisions[id]?.counterStatus.contains(where: { $0.status == "unclosed" }) == true { return id + " 存在未决反证" }
             return id + " 原文或审阅依据不足"
         }
-        if interrupted { contestedNotes.append("审阅中断，保留阶段稿。") }
+        if decisions.count == allItems.count { stream.reviewComplete() }
         stream.revised(parts, journal: journal)
         var finalParts = parts
         var lead = Front(title: question, summary: [], insights: [])
@@ -516,10 +521,10 @@ extension ResearchPipeline {
                 let edition = try await atomicEdition(parts, note: "保持证据边界，逐项关联正文。", ask: ask, progress: progress)
                 let candidate = Self.assemble(edition.parts, front: edition.lead, status: .partial, pending: [], previous: draft)
                 stream.signing(journal)
-                signed = try await signAtomic(candidate, ask: ask, progress: progress)
+                signed = try await signAtomic(candidate, front: edition.lead, ask: ask, progress: progress)
                 if signed { finalParts = edition.parts; lead = edition.lead }
-            } catch let failure as ResearchFailure {
-                journal.log.append(failure.invalidResponse ? "导读或终审结果缺项。" : "终审未完成。")
+            } catch let failure as ResearchFailure where failure.invalidResponse {
+                journal.log.append("导读或终审结果缺项。")
             }
             if !signed { contestedNotes.append("标题或导读未通过交叉审阅，保留正文。") }
         }
@@ -529,7 +534,7 @@ extension ResearchPipeline {
         journal.signingComplete = signed
         journal.versions.append(final)
 
-        let cited = Set(final.items.flatMap(\.evidence))
+        let cited = Set(final.items.flatMap(\.evidence)).union(final.items.flatMap { ($0.counterAnchors ?? []).map(\.passage) })
         let used = Set(cited.compactMap { sources.originals[$0]?.source })
         var markdown = final.markdown + "\n\n## 引用索引\n"
         for n in used.sorted() {
@@ -547,35 +552,75 @@ extension ResearchPipeline {
         return Report(markdown: markdown, citedSources: used, unresolved: contestedNotes, claims: claims, notebook: notes, versions: journal)
     }
 
-    /// Accountant for the final editorial claims. Include headings, which are not
+    /// Verify final editorial claims. Include headings, which are not
     /// body claims themselves, and supply the exact premise set for every lead.
-    private func signAtomic(_ edition: Journal.Version, ask: @escaping Ask, progress: @escaping Progress) async throws -> Bool {
+    private func signAtomic(_ edition: Journal.Version, front: Front, ask: @escaping Ask, progress: @escaping Progress) async throws -> Bool {
         struct Result: Decodable {
             struct Check: Decodable { let id: String; let pass: Bool; let reason: String }
             let checks: [Check]
         }
         let items = edition.sections.flatMap(\.items)
-        let headers = edition.sections.map { ("H\($0.number)", $0.title, $0.items) }
-        let leads = edition.lead.map { row in
-            (row.id, row.line, items.filter { row.dependencies.contains($0.id) })
+        typealias Target = (id:String, text:String, parents:[Unit])
+        var targets = [Target]()
+        for section in edition.sections {
+            targets.append(("H\(section.number)",section.title,section.items))
         }
-        let targets = headers + leads
-        guard !headers.isEmpty, !leads.isEmpty, targets.allSatisfy({ !$0.2.isEmpty }) else { return false }
-        let context = targets.map { id, text, parents in
-            id + " " + text + " ← " + parents.map(\.id).joined(separator: ",")
-        }.joined(separator:"\n") + "\n" + items.map(\.proof).joined(separator:"\n") + "\n" + edition.markdown
-        return try await request(.crossCheck, """
-            核对每项 H 章名、S 摘要、I 洞见及标题是否忠于列出的正文前提，检查跨章矛盾、数值、方向、适用范围和推论升级。
-            每个目标恰好返回一次，发现任一问题请拒签并说明理由。只输出 {"checks":[{"id":"H1","pass":true,"reason":"具体理由"}]}。
-            """, context, ask, progress, detail:"整稿签发核验", jsonSchema: AtomicSchemas.sign) { raw in
-            let result = try proseAnswer(Result.self, raw)
-            try Journal.checkTargets(result.checks.map(\.id), expected: targets.map(\.0))
-            return result.checks.allSatisfy { $0.pass && !$0.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let lines = front.summary + front.insights
+        guard !edition.lead.isEmpty, lines.count == edition.lead.count else { return false }
+        for (row,line) in zip(edition.lead,lines) {
+            targets.append((row.id,(line.title ?? "") + " " + row.line,items.filter { row.dependencies.contains($0.id) }))
         }
+        guard targets.allSatisfy({ !$0.parents.isEmpty }) else { return false }
+        func label(_ target: Target) -> String {
+            target.id + " " + target.text + " ← " + target.parents.map(\.id).joined(separator:",")
+        }
+        func material(_ batch: [Target]) -> String {
+            var seen = Set<String>()
+            let parents = batch.flatMap(\.parents).filter { seen.insert($0.id).inserted }
+            return (batch.map(label) + parents.map(\.proof)).joined(separator:"\n")
+        }
+        let batches = material(targets).count <= 22000 ? [targets] :
+            try Self.packets(targets, room:22000) { material([$0]) }
+        for batch in batches {
+            let context = material(batch)
+            let accepted: Bool = try await request(.crossCheck, """
+                核对每项 H 章名、S 摘要、I 洞见及标题是否忠于列出的正文前提，检查跨章矛盾、数值、方向、适用范围和推论升级。
+                每个目标恰好返回一次，发现任一问题请拒签并说明理由。只输出 {"checks":[{"id":"H1","pass":true,"reason":"具体理由"}]}。
+                """, context, ask, progress, detail:"整稿签发核验", jsonSchema: AtomicSchemas.sign) { raw in
+                let result = try proseAnswer(Result.self, raw)
+                try Journal.checkTargets(result.checks.map(\.id), expected: batch.map(\.id))
+                return result.checks.allSatisfy { $0.pass && !$0.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            }
+            if !accepted { return false }
+        }
+        return true
+
     }
 
 
+    /// Keep the ordinary one-call path. Long reports are divided along whole
+    /// claims, then each lead is checked against its own cited premises.
     private func atomicEdition(_ body: [Part], note: String, ask: @escaping Ask, progress: @escaping Progress) async throws -> (parts: [Part], lead: Front) {
+        let packets = try Self.packets(body.flatMap(\.items), room: 20000) { $0.proof + " [有条件推论]" }
+        if packets.count == 1 { return try await atomicEditionPacket(body,note:note,ask:ask,progress:progress) }
+        var summary = [Front.Line](), insights = [Front.Line]()
+        var parts = body, seen = Set<Int>()
+        for packet in packets {
+            let local = body.compactMap { section -> Part? in
+                let rows = packet.filter { $0.section == section.number }
+                return rows.isEmpty ? nil : Part(number:section.number,task:section.task,title:section.title,items:rows)
+            }
+            let result = try await atomicEditionPacket(local,note:note,ask:ask,progress:progress)
+            for section in result.parts where seen.insert(section.number).inserted {
+                if let i = parts.firstIndex(where: { $0.number == section.number }) { parts[i].title = section.title }
+            }
+            summary += result.lead.summary
+            insights += result.lead.insights
+        }
+        return (parts,Front(title:question,summary:summary,insights:insights))
+    }
+
+    private func atomicEditionPacket(_ body: [Part], note: String, ask: @escaping Ask, progress: @escaping Progress) async throws -> (parts: [Part], lead: Front) {
         struct EditionMap: Decodable {
             let titles: [String]
             let summary, insights: [Front.Line]
@@ -603,10 +648,18 @@ extension ResearchPipeline {
             guard f.titles.count == body.count, !f.summary.isEmpty, !f.insights.isEmpty else {
                 throw ResearchFailure("请按章序给出\(body.count)个章名和完整导读。")
             }
-            try Self.checkHeadings(f.titles)
+            try Self.checkHeadings(f.titles + f.insights.map { $0.title ?? "" })
+            for (section,title) in zip(body,f.titles) {
+                guard !SentenceBank.reversesDirection(title, against: section.items.map(\.text)),
+                      SentenceBank.ungroundedNumbers(in: title, against: section.items.map(\.text)).isEmpty else {
+                    throw ResearchFailure("章名含正文没有的数字。")
+                }
+            }
             for line in f.summary + f.insights {
                 let parents = body.flatMap(\.items).filter { line.claims.contains($0.id) }
-                guard !line.text.contains("[E"), SentenceBank.ungroundedNumbers(in: line.text, against: parents.map(\.text)).isEmpty,
+                let statement = (line.title ?? "") + "\n" + line.text
+                guard !statement.contains("[E"), SentenceBank.ungroundedNumbers(in: statement, against: parents.map(\.text)).isEmpty,
+                      !SentenceBank.reversesDirection(statement, against: parents.map(\.text)),
                       line.kind != "事实" || parents.allSatisfy({ $0.confidence == .verified }) else {
                     throw ResearchFailure("导读含正文无依据的数字、引文或升级判断。")
                 }

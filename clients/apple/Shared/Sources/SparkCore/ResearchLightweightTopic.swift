@@ -140,8 +140,10 @@ extension ResearchPipeline {
                           return !keys.isEmpty && keys.count == quoted.count && keys.count == Set(keys).count
                               && ["事实","观点","假设"].contains(card.kind)
                               && (card.kind != "事实" || quoted.allSatisfy { ["实测","一手陈述"].contains($0.evidenceKind) })
+                              && !card.statement.contains("[E") && !card.falsification.contains("[E")
                               && !card.statement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                               && !card.falsification.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              && !SentenceBank.reversesDirection(card.statement, against: source)
                               && SentenceBank.ungroundedNumbers(in: card.statement, against: source).isEmpty
                       }) else {
                     throw ResearchFailure("判断卡必须引用有效的证据卡编号。")
@@ -191,7 +193,7 @@ extension ResearchPipeline {
 
         var pending = ["轻量判断尚未逐条审阅。"]
         if items.count < 5 { pending.append("仅形成 \(items.count) 条不同判断，需补充材料。") }
-        let title = titles.count == 1 ? titles[0] : question
+        let title = titles.count == 1 && !titles[0].contains("[E") ? titles[0] : question
         let part = Part(number: 1, task: question, title: title, items: items)
         let front = Front(title: title, summary: [], insights: [])
         let version = Self.assemble([part], front: front, status: .partial, pending: pending, previous: nil)

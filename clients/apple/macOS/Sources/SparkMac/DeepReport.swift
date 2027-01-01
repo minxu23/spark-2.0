@@ -174,7 +174,7 @@ struct DeepReportScope: Equatable {
                 corpus:pipeline.corpus,
                 sources:scope.materials.map(\.evidenceSource) + scope.references.map {
                     ResearchEvidence.Source(id:$0.id, carrier:nil, paragraphs:$0.source.paragraphs, external:true)
-                }, claims:report.claims)
+                }, claims:report.claims, versions:report.versions)
             var archive = ResearchArchive(question:scope.question,markdown:result,claims:report.claims,baseline:base,notebook:notes,inputs:inputs,versions:report.versions,evidence:evidence)
             if let previous { archive.inheritReviews(from:[previous]) }
             archive.trace = pipeline.trace
@@ -292,6 +292,9 @@ struct DeepReportSheet: View {
         let query = question.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !query.isEmpty else { return }
         let hidden = Set(jobs.organization.entries.compactMap { $0.value.folded ? $0.key : nil })
+        let denied = Set(workspace.articles.filter {
+            ReviewPermission.forArticle($0, localLibrary: true) != .modelAllowed || ResearchInspection.access($0) != .normal
+        }.map(\.id))
         let pool = workspace.articles.filter {
             $0.kind != "报告" && !hidden.contains($0.id) && ReviewPermission.forArticle($0, localLibrary: true) == .modelAllowed
         }
@@ -333,9 +336,9 @@ struct DeepReportSheet: View {
                     var hybridBoost = [Article]()
                     if let library, let dbFolder = try? ResearchFiles.folder(library.location) {
                         let persistent = BrainPersistentIndex(folder: dbFolder)
-                        let usable = index.persistentCandidates
+                        let usable = index.persistentCandidates.filter { !denied.contains($0.id) }
                         let excluded = Set(candidates.map(\.id)).subtracting(usable.map(\.id))
-                        if (try? await persistent.sync(articles: usable, hidden: hidden.union(excluded),
+                        if (try? await persistent.sync(articles: usable, hidden: hidden.union(excluded).union(denied),
                                                       mode: coverage == nil ? .delta : .snapshot)) != nil,
                            let hits = try? await persistent.hybridSearch(query, limit: 12) {
                             let byID = Dictionary(usable.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })

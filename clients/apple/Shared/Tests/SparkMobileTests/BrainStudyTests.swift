@@ -114,6 +114,8 @@ extension BrainStudyTests {
         #expect(await run.readable(in:episodes))
         let requestCount = world.asked.count
         let restored = try await episodes.previewStudy(plan,samples:samples,model:choice,limit:16,grouped:false)
+        let second = try await episodes.previewStudy(plan,samples:samples,model:choice,limit:16,grouped:false)
+        #expect(restored === run && second === restored)
         #expect(restored.stream?.draft?.markdown == run.stream?.draft?.markdown)
         #expect(world.asked.count == requestCount && !restored.running)
         try await library.setArchived("source",true)

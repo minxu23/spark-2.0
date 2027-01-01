@@ -187,7 +187,7 @@ extension Episodes {
             previous = try await sameTopic(parent,question:frame.question)
             try await validate(samples,client)
         }
-        let graph = try ResearchEvidence(corpus:engine.corpus,sources:samples.map(\.source),claims:report.claims)
+        let graph = try ResearchEvidence(corpus:engine.corpus,sources:samples.map(\.source),claims:report.claims, versions:report.versions)
         var archive = ResearchArchive(question:frame.brief,markdown:report.markdown,claims:report.claims,
             baseline:Set(samples.map { ResearchArchive.fingerprint($0.id,$0.paragraphs) }),notebook:report.notebook,
             inputs:.init(ids:ids,references:[],chapters:9,separate:false,parent:parent,tracking:true),
@@ -196,7 +196,14 @@ extension Episodes {
         if let previous { archive.inheritReviews(from:[previous]) }
         archive.trace = engine.trace
         try Task.checkCancellation()
-        try archive.save(in:library.root.appending(path:"Brain/Archives"))
+        let folder = library.root.appending(path:"Brain/Archives")
+        if let task = report.versions?.taskKey,
+           let saved = try ResearchArchive.load(in:folder).first(where: { $0.versions?.taskKey == task }) {
+            try engine.discardCheckpoint()
+            return saved
+        }
+        try archive.save(in:folder)
+        try engine.discardCheckpoint()
         return archive
     }
 }

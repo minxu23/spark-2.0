@@ -148,6 +148,23 @@ extension ResearchPipeline {
             return values
         }
 
+        /// Narrow deterministic veto for an unambiguous change of direction.
+        /// Mixed effects or a paraphrase still require semantic review.
+        static func reversesDirection(_ statement: String, against sources: [String]) -> Bool {
+            func directions(_ text: String) -> Set<String> {
+                var result = Set<String>()
+                for m in text.lowercased().matches(of: /(并未|没有|未曾|未|不|无|not )?(提升|增加|提高|上升|升高|增长|上涨|下降|缩短|减少|降低|下滑|下跌|increased|decreased)/) {
+                    let up = ["提升","增加","提高","上升","升高","增长","上涨","increased"].contains(String(m.2))
+                    result.insert((m.1 == nil ? "" : "not-") + (up ? "up" : "down"))
+                }
+                return result
+            }
+            let original = directions(sources.joined(separator: "\n"))
+            let current = directions(statement)
+            guard original.count == 1, current.count == 1, let a = original.first, let b = current.first else { return false }
+            return a != b && (a.hasSuffix(b) || b.hasSuffix(a) || (!a.hasPrefix("not-") && !b.hasPrefix("not-")))
+        }
+
         public static func ungroundedNumbers(in statement: String, against sources: [String]) -> [String] {
             let claimed = numericTokens(in: statement)
             guard !claimed.isEmpty else { return [] }
