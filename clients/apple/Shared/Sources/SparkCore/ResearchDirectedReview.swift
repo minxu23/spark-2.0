@@ -136,9 +136,11 @@ extension ResearchPipeline {
             let basis = item.kind == "事实" ? "，pass 时 basis 共 \(count) 项" : ""
             let checks = orders[item.id]?.reviewerConditions ?? []
             let receipt = checks.count > 1 ? "。通过需逐项确认并填 resolved 数组，条件编号 \(checks)。异议另裁。" : ""
-            return "\(item.id) 需 \(count) 组，全部 E 号 \(item.evidence)"+basis+receipt
+            let comparison = (orders[item.id]?.requiredEvidence ?? []).filter { !item.evidence.contains($0) }
+            let limit = comparison.isEmpty ? "" : "。仅供对照 \(comparison)，禁止填入本条 support"
+            return "\(item.id) 需 \(count) 组，全部 E 号 \(item.evidence)"+basis+receipt+limit
         }.joined(separator:"\n")
-        let context = "原文\n"+sources.text(ids)+"\n本次仅核查以下判断\n"+lines+"\n逐项返回\n"+manifest
+        let context = "原文\n"+sources.reviewText(ids)+"\n本次仅核查以下判断\n"+lines+"\n逐项返回\n"+manifest
         func splitBatch(retrying:Bool) async throws -> [CheckRow] {
             let mid = batch.count/2
             var result = [CheckRow]()
@@ -160,7 +162,7 @@ extension ResearchPipeline {
             \(direction) 独立审阅每条判断及标出的每个分句。\(typedRules) \(rule)
             对有上一轮意见的判断，须核实实际改稿已消除问题。逐条核对条件，比较原句与改后句的范围、因果强度、数字、归属，理由指明具体实质变化。仅换措辞不得通过。旧引文和异议依据用于检查边界，support 只能引用本版该判断自己的原文。引文不足、张冠李戴、条件遗漏、无关引文或实质逻辑跳跃须 revise，指出可执行修改。措辞偏好不退。
             【事实】若判 pass，另填 basis 数组，逐句独立选择「原文」「推断」「缺证」。原文指直接陈述或忠实转述，含归因、条件和范围。合理的推断仍是推断。任一句含推断或缺证都应 revise，不能因整体可信而放行。观点和假设按各自标准核查，无需 basis。
-            理由凝练为一至两句（约40字），不复述整段。只输出 JSON 数组，每个待审 C 编号一项，id 不带句号后缀。pass 的 support 是按句顺序的二维整数数组，一句对应一组共同依据，组内用本条引文的 E 整数号，不重复，各组并集等于本条全部引用。两句可用相同证据。revise 填 []。
+            理由凝练为一至两句（约40字），不复述整段。只输出 JSON 数组，每个待审 C 编号一项，id 不带句号后缀。pass 的 support 是按句顺序的二维整数数组，一句对应一组共同依据，组内用本条引文的 E 整数号，不重复，各组并集等于本条全部引用。两句可用相同证据。退修也必须返回一项，例如 {"id":"\(targets[0])","status":"revise","reason":"缺少直接依据","support":[]}。不可返回空数组。
             [{"id":"\(targets[0])","status":"pass","reason":"两句均有原文直接依据","basis":["原文","原文"],"support":[[2,4],[2]]}]。status 仅 pass 或 revise。例子里的数字不能照抄。即使全部通过也必须逐项回答。没有多余引文的前提下逐句核对，两句同用原段 8 则写 [[8],[8]]。每条的组数和范围以文末为准。
             \(repair ? "上次有未通过格式复核的条目。只复核本批，缺少依据、存在多余引文、仅部分语句成立或混合事实与推断时，直接列为 revise 并解释，不能省略。" : "")
             """,context,ask,progress,detail:"分型 "+targets.joined(separator:" ")) { raw in

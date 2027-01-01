@@ -14,6 +14,14 @@ extension ResearchPipeline {
         func text(_ ids: [Int]) -> String {
             ids.compactMap { originals[$0]?.citation }.joined(separator:"\n")
         }
+        /// A searcher's triage label is not part of a source's testimony.
+        func reviewText(_ ids:[Int]) -> String {
+            ids.compactMap { id -> String? in
+                guard var row = originals[id] else { return nil }
+                row.assessment = nil
+                return row.citation
+            }.joined(separator:"\n")
+        }
         func fit(required: [Int], extra: [Int], room: Int) throws -> [Int] {
             var left = room, ids = [Int](), seen = Set<Int>()
             for n in required + extra where seen.insert(n).inserted {

@@ -102,6 +102,11 @@ extension ResearchPipeline {
             guard let issue = row.issue, !issue.isEmpty else { throw ResearchFailure("复裁缺少原始异议。") }
             objection = .init(evidence:row.evidence,basis:row.basis,issue:issue)
             prior = row
+            supplements = row.supplements ?? []
+        }
+        mutating func include(_ extra:[Int]) {
+            var seen = Set(supplements)
+            supplements += extra.filter { seen.insert($0).inserted }
         }
     }
 
@@ -123,7 +128,10 @@ extension ResearchPipeline {
                 }
                 required.formUnion(rulingClaims(old).filter { allowed[$0] != nil })
                 text += "\n固定判断 \(old.claim) · 上轮 \(old.outcome.rawValue) · "+old.reason
-                if !ticket.supplements.isEmpty { text += "\n对应补证 \(ticket.supplements)，需核实是否足以解决异议。" }
+                guard ticket.supplements.allSatisfy({ sources.originals[$0] != nil }) else {
+                    throw ResearchFailure("复裁缺少此前提供的补证，须核对原段。")
+                }
+                text += ticket.supplements.isEmpty ? "\n本条无补证。" : "\n对应补证 \(ticket.supplements)，需核实是否足以解决异议。"
                 if let appeal = ticket.rebuttal { text += "\n作者异议（待核）"+appeal }
             }
             return text
@@ -135,7 +143,7 @@ extension ResearchPipeline {
         }
         let article = body.filter { first || required.contains($0.id) }.map(\.proof).joined(separator:"\n")
         let refs = Set(batch.flatMap { [$0.objection.evidence] + $0.supplements }).sorted()
-        return "待审正文\n"+article+"\n待裁异议\n"+tasks+originGuide(refs,sources:sources)+"\n原段\n"+sources.text(refs)
+        return "待审正文\n"+article+"\n待裁异议\n"+tasks+originGuide(refs,sources:sources)+"\n原段\n"+sources.reviewText(refs)
     }
 
     /// Validate by ticket number, never by array position or E number.
@@ -152,7 +160,8 @@ extension ResearchPipeline {
                   ticket.prior == nil || ticket.prior?.claim == id else { return nil }
             let entry = ticket.objection
             return Resolution(evidence:entry.evidence,claim:item.id,outcome:answer.outcome,reason:answer.reason,
-                              basis:entry.basis,chapter:item.section,issue:entry.issue)
+                              basis:entry.basis,chapter:item.section,issue:entry.issue,
+                              supplements:ticket.supplements.isEmpty ? nil : ticket.supplements)
         }
         guard matches.contains(where:{ $0 != nil }) else {
             throw ResearchFailure("必须逐项答复，复裁只可针对指定的原判断，不能更换对象。")
@@ -167,7 +176,7 @@ extension ResearchPipeline {
         let first = challenges[0].prior == nil
         let instruction = first
             ? "就每条异议定位最受影响的正文 C 判断。与核心机制或可核验性有关的重要遗漏也须退修。"
-            : "逐条核对固定判断是否符合上轮要求。判断编号由系统绑定，答复只填异议序号、裁决和理由，省略 claim。对已处理的疑点，只有本版或前提出现实质冲突才退修，说明哪句仍与原段冲突。不借复裁更换对象或扩大范围。若上下文不足选 pending。"
+            : "逐条核对固定判断是否符合上轮要求。判断编号由系统绑定，答复只填异议序号、裁决和理由，省略 claim。对已处理的疑点，只有本版或前提出现实质冲突才退修，说明哪句仍与原段冲突。不借复裁更换对象或扩大范围。只用本条原段与对应补证，不得借用同批其他判断的补证。若上下文不足选 pending。"
         let example = first
             ? #"{"number":1,"claim":"C1.1","outcome":"addressed","reason":"具体依据"}"#
             : #"{"number":1,"outcome":"addressed","reason":"指出本次已满足的条件"}"#

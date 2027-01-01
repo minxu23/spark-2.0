@@ -23,6 +23,8 @@ extension ResearchPipeline {
         public let basis: String
         public var chapter: Int? = nil
         public var issue: String? = nil
+        // Evidence sent with this ruling. Older journals predate supplemental lookup.
+        public var supplements: [Int]? = nil
     }
     /// Register before the first review. A draft or interruption must not make
     /// unexamined objections disappear, or inherit a verdict on different prose.

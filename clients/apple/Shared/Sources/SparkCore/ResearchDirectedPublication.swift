@@ -14,6 +14,18 @@ extension ResearchPipeline {
         return (keep,revisit)
     }
 
+    /// Include indirect blockers in the reader's list. A passing sentence
+    /// cannot be counted as settled while its premise is still disputed.
+    static func pendingBody(_ version:Journal.Version, reasons:[String], stale:Set<String>) -> [String] {
+        let listed = Set(reasons.compactMap { $0.split(whereSeparator:\.isWhitespace).first.map(String.init) })
+        return reasons + version.sections.flatMap(\.items).compactMap { item in
+            guard stale.contains(item.id), !listed.contains(item.id) else { return nil }
+            let parents = item.dependencies.filter(stale.contains)
+            return parents.isEmpty ? item.id+" 本版缺少可沿用的完整复核。"
+                : item.id+" 前提 "+parents.joined(separator:"、")+" 尚未核定，结论随之暂缓。"
+        }
+    }
+
     static func ready(_ version:Journal.Version, sources:Sources, ledger:ProofLedger,
                       resolutions:[Resolution], challenges:[BlindObjection]) -> Bool {
         var proof = ledger
@@ -89,7 +101,7 @@ extension ResearchPipeline {
                 for i in check.indices {
                     if let id = check[i].prior?.claim {
                         check[i].rebuttal = desk.assigned[id]?.challenge
-                        check[i].supplements = desk.assigned[id]?.retrieved ?? []
+                        check[i].include(enquiry.newest[id] ?? [])
                     }
                 }
                 journal.log.append("第\(pass+1)轮 · 送裁 \(check.count) · 沿用裁决 \(held.count)")
@@ -111,7 +123,7 @@ extension ResearchPipeline {
                     let indices = decisions.indices.filter { decisions[$0].outcome == .pending && updated.contains(decisions[$0].claim) }
                     let reopened = try indices.map { n -> Dispute in
                         var ticket = try Dispute(reopening:decisions[n])
-                        ticket.supplements = enquiry.newest[decisions[n].claim] ?? []
+                        ticket.include(enquiry.newest[decisions[n].claim] ?? [])
                         return ticket
                     }
                     let rulings = try await weigh(reopened,body:items,sources:sources,ask:ask,progress:progress)
@@ -210,10 +222,18 @@ extension ResearchPipeline {
             journal.log.append("复核中断，保留可读稿并禁止签发。")
         }
         try Task.checkCancellation()
+        let finalBody = Journal.Version(status:.draft,markdown:"",sections:parts,lead:[],pending:[])
+        var stale = ledger.invalidated(finalBody,sources:sources)
+        if !signed {
+            stale.formUnion(desk.deferred.keys)
+            stale.formUnion(unresolved.keys)
+            stale.formUnion(decisions.filter { [.pending,.revise].contains($0.outcome) }.map(\.claim))
+            stale = finalBody.affected(by:stale)
+            pending = Self.pendingBody(finalBody,reasons:pending,stale:stale)
+        }
         let final = Self.assemble(parts,front:lead,status:signed ? .published : .partial,pending:pending,previous:draft)
         journal.versions.append(final)
         journal.scannedClaims = needsEdition ? [] : parts.flatMap(\.items).map(\.id).filter { stream.reviewed.contains($0) }
-        let stale = ledger.invalidated(final,sources:sources).union(desk.deferred.keys).union(signed ? [] : Set(unresolved.keys))
         journal.propositions = Self.propositions(final,ledger:ledger,decisions:decisions,stale:stale)
         trace.support = parts.flatMap(\.items).filter { !stale.contains($0.id) }.flatMap { ledger.proofs[$0.id] ?? [] }
         journal.log.append("实核 \(ledger.checked) · 沿用 \(ledger.reused)")

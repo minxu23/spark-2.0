@@ -190,4 +190,46 @@ import Testing
         #expect(journal.current?.items == original.items && journal.omissions == nil && journal.issues.isEmpty)
     }
 
+
+    @Test func aDeferredRehearingKeepsItsOwnEvidenceWithoutAnAuthorTask() throws {
+        let a = unit(), b = unit("C1.2")
+        let corpus = try ResearchCorpus([.init(title:"样本",paragraphs:["原文。","新段。","无关。"],assessments:[1:"选材标签"])])
+        let src = P.Sources(originals:Dictionary(uniqueKeysWithValues:corpus.batches.flatMap{$0}.map { ($0.id,$0) }),bank:[1,2,3])
+        var ticket = try P.Dispute(reopening:.init(evidence:1,claim:a.id,outcome:.pending,reason:"需补证",basis:"原文",issue:"边界"))
+        ticket.supplements = [2]
+        let row = P.ChallengeRow(number:1,claim:nil,reason:"新段已解释，仍依赖 C1.2",outcome:.addressed)
+        let answers = try P.matchVerdicts([row],jobs:[ticket],allowed:[a.id:a,b.id:b])
+        let encoded = try JSONEncoder().encode(try #require(answers[0]))
+        let prior = try JSONDecoder().decode(P.Resolution.self,from:encoded)
+        let (_,jobs) = try P.carryObjections([prior],current:[a,b],changed:[b.id])
+        let context = try P.disputeContext(jobs,body:[a,b],sources:src)
+        #expect(jobs.first?.supplements == [2])
+        #expect(context.contains("[E2] 资料1") && context.contains("新段。"))
+        #expect(!context.contains("选材标签") && !context.contains("无关。"))
+        let missing = P.Sources(originals:[1:corpus.batches[0][0]],bank:[1])
+        #expect(throws:ResearchFailure.self) { _ = try P.disputeContext(jobs,body:[a,b],sources:missing) }
+    }
+
+    @Test func aComparisonCiteIsVisibleButNeverAdmissibleAsCurrentSupport() async throws {
+        let corpus = try ResearchCorpus([.init(title:"试验",paragraphs:["新证据。","仅供回顾。"],assessments:[1:"选材标签"])])
+        let p = P(question:"核对变化",corpus:corpus,limit:5,tracking:true,policy:.directed)
+        p.traceStart(corpus.batches.flatMap { $0 })
+        let order = P.EditorialOrder(target:unit("C1.1","上一版。",[2]),findings:[.revision("核对来源")])
+        let result = try await p.examine([unit()],sources:.init(originals:p.tracePassages,bank:[1,2]),
+            pass:1,orders:["C1.1":order],ask:{ req in
+                #expect(!req.context.contains("选材标签"))
+                #expect(req.context.contains("仅供回顾。") && req.context.contains("仅供对照 [2]"))
+                return #"[{"id":"C1.1","status":"pass","reason":"沿用旧文","support":[[2]]}]"#
+            },progress:{ _ in })
+        #expect(result.first?.status == "unverified")
+    }
+
+    @Test func dependenciesMissingFromTheEditorialListRemainVisible() {
+        let draft = version([unit(),unit("C1.10",parents:["C1.1"]),unit("C2.1",parents:["C1.10"]),unit("C3.2")])
+        let blocked = draft.affected(by:["C1.1"])
+        let reasons = P.pendingBody(draft,reasons:["C1.1 原始意见"],stale:blocked)
+        #expect(reasons.count == 3 && reasons.first == "C1.1 原始意见")
+        #expect(reasons[1].contains("C1.10 前提 C1.1") && reasons[2].contains("C2.1 前提 C1.10"))
+        #expect(P.pendingBody(draft,reasons:reasons,stale:blocked) == reasons)
+    }
 }
