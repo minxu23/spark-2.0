@@ -116,7 +116,9 @@ import Foundation
     }
 
     public init(question: String, corpus: ResearchCorpus, limit: Int, chapterLimit: Int = 9, tracking: Bool = false, policy:ReviewPolicy = .baseline, followUp:ResearchFollowUp? = nil) {
-        self.followUp = tracking && policy == .directed ? followUp : nil
+        // Atomic reports need the authorized snapshot for source binding and
+        // checkpoint scope. Only directed reports run a gap lookup.
+        self.followUp = tracking && (policy == .directed || policy == .atomic) ? followUp : nil
         self.policy = tracking ? policy : .baseline
         self.tracking = tracking
         self.chapterLimit = min(9, max(2, chapterLimit))

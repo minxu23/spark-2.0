@@ -144,6 +144,13 @@ extension ResearchPipeline {
     /// 4. One review + at most one targeted repair pass.
     /// 5. Deterministic `ConfidenceGrade` inline assignment — never loops or deletes disputed items.
     func atomicReport(_ passages: [ResearchCorpus.Passage], ask: @escaping Ask, progress: @escaping Progress) async throws -> Report {
+        if let followUp {
+            // The archive uses the same source order as the frozen corpus, even
+            // when this run never needed a follow-up search.
+            try validateScope(sourceIdentities)
+            effectiveSourceIDs = sourceIdentities
+            trace.origins = Self.originMap(corpus,ids:sourceIdentities,works:followUp.works,prior:prior)
+        }
         let bank = SentenceBank(passages)
         let tasks = chapterLimit >= 3
             ? ["研究对象的工作流、闭环成立条件与可复用的基础能力",
@@ -625,13 +632,27 @@ extension ResearchPipeline {
                           let position = parts[index].items.firstIndex(where: { $0.id == edit.id }) else { continue }
                     let item = parts[index].items[position]
                     let correction = edit.paragraph
-                    guard let kind = correction.classification else { continue }
                     let allowed = Set((claimCards[item.id] ?? []).map(\.id))
-                    guard defect(correction,allowed:allowed,number:1) == nil,
+                    let rejected = item.id + " 退修未采纳，保留原判断。"
+                    if let issue = defect(correction,allowed:allowed,number:1) {
+                        journal.log.append(rejected + issue)
+                        continue
+                    }
+                    guard let kind = correction.classification,
                           let rebuilt = buildUnit(id: item.id, section: item.section, revision: item.revision + 1,
                                                  allowed: allowed, dependencies: kind == "事实" ? [] : item.dependencies,
-                                                 input: (kind, correction.observations, correction.analysis)),
-                          rebuilt.ungrounded.isEmpty, Self.substance(rebuilt.unit.text) != Self.substance(item.text) else { continue }
+                                                 input: (kind, correction.observations, correction.analysis)) else {
+                        journal.log.append(rejected + "修订后的分句与原文依据无法对应。")
+                        continue
+                    }
+                    guard rebuilt.ungrounded.isEmpty else {
+                        journal.log.append(rejected + "原句未核实数值或方向（" + rebuilt.ungrounded.joined(separator:"、") + "）。")
+                        continue
+                    }
+                    guard Self.substance(rebuilt.unit.text) != Self.substance(item.text) else {
+                        journal.log.append(rejected + "内容没有实质变化。")
+                        continue
+                    }
                     if prior[item.id] == nil { prior[item.id] = issue(item) }
                     decisions[item.id] = nil
                     numericIssues[item.id] = nil

@@ -6,7 +6,7 @@ import Testing
     typealias P = ResearchPipeline
     enum Fault: CaseIterable {
         case clean, empty, omitted, duplicate, unknown, wrongNumber, unauthorizedEdit
-        case repair, failedRecheck, missingSign, refusedSign, schema, reversal, title, limit, reserve
+        case repair, ungroundedEdit, failedRecheck, missingSign, refusedSign, schema, reversal, title, limit, reserve
     }
 
     @Test func signedOnlyAfterExactReviewAndCheckedRepair() async throws {
@@ -17,7 +17,7 @@ import Testing
             ])
             let p = P(question:"压测",corpus:corpus,limit:fault == .limit ? 4 : 16,chapterLimit:2,tracking:true,policy:.atomic)
             var stages = [P.Stage]()
-            let repair = [.repair,.failedRecheck,.unauthorizedEdit].contains(fault)
+            let repair = [.repair,.failedRecheck,.ungroundedEdit,.unauthorizedEdit].contains(fault)
             let report: P.Report
             do {
             report = try await p.runTeam(.init(research:"r",author:"a",critic:"c",editor:"e", reserve:fault == .reserve ? "b" : nil),send:{ _, request in
@@ -51,6 +51,9 @@ import Testing
                     return "{\"reviews\":[" + values.joined(separator:",") + "]}"
                 case .revise:
                     if fault == .wrongNumber || fault == .reversal { return #"{"edits":[]}"# }
+                    if fault == .ungroundedEdit {
+                        return #"{"edits":[{"id":"C1.1","kind":"事实","observations":[{"text":"单机吞吐提升 36%。","cardIDs":["F1"]}]}]}"#
+                    }
                     let target = fault == .unauthorizedEdit ? "C2.1" : "C1.1"
                     return #"{"edits":[{"id":"\#(target)","kind":"事实","observations":[{"text":"单机吞吐提升 18%。","cardIDs":["F1"]}],"analysis":null}]}"#
                 case .recheck:
@@ -81,7 +84,11 @@ import Testing
             #expect(p.stream.milestones.draftMS != nil && p.stream.event?.phase == .finished)
             #expect((p.trace.milestones?.publishedMS != nil) == accepted)
             if accepted { #expect(p.trace.milestones?.mainReviewMS != nil) }
-            if repair && fault != .unauthorizedEdit {
+            if fault == .ungroundedEdit {
+                #expect(final.sections[0].items[0].revision == 1 && !stages.contains(.recheck))
+                #expect(report.versions?.log.contains(where: { $0.contains("C1.1 退修未采纳") && $0.contains("36%") }) == true)
+            }
+            if fault == .repair || fault == .failedRecheck {
                 #expect(stages.filter { $0 == .recheck }.count == 1)
                 #expect(report.versions?.issues.first?.closed == (fault == .repair))
             }

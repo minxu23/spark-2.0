@@ -141,6 +141,28 @@ import Testing
     }
 
 
+    @Test func atomicArchiveRequiresTheValidatedSourceOrder() async throws {
+        let corpus = try ResearchCorpus([.init(title:"同题",paragraphs:["样本甲。"]),.init(title:"同题",paragraphs:["样本乙。"])])
+        let scope = ResearchFollowUp(snapshot:"snapshot",permits:["b","a"],works:["b":"work"]) { _ in [] }
+        func run(_ ids:[String]) async throws -> P {
+            let p = P(question:"来源",corpus:corpus,limit:2,chapterLimit:2,tracking:true,policy:.atomic,followUp:scope)
+            do {
+                _ = try await p.runTeam(team,sourceIDs:ids,send:{ _,_ in throw Stop.verified })
+                Issue.record("不应得到完整报告")
+            } catch Stop.verified {}
+            return p
+        }
+        let p = try await run(["b","a"])
+        let claim = ResearchArchive.Claim(id:"C1.1",chapter:"出处",paragraph:"样本甲。[E1]",pending:true)
+        let graph = try p.expandedEvidence(for:[claim])
+        #expect(graph.sources.first == ResearchEvidence.Source(id:"b",carrier:"work",paragraphs:["样本甲。"]))
+        #expect(graph.anchors.first?.source == 1 && graph.unlocated.isEmpty)
+        #expect(p.trace.origins?[1]?.document == graph.sources.first?.document)
+        for invalid in [["b"],["b","b"],["a","forbidden"]] {
+            await #expect(throws:ResearchFailure.self) { _ = try await run(invalid) }
+        }
+    }
+
     @Test func aNeighbourObjectionSurvivesRebatchAfterRepair() async throws {
         let corpus = try ResearchCorpus([.init(title:"实验",paragraphs:["单机节能。","集群节能。","跨场未知。","不同负载无效。"])])
         let p = P(question:"耗电",corpus:corpus,limit:30,chapterLimit:2,tracking:true,policy:.atomic)
