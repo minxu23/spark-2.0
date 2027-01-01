@@ -52,7 +52,7 @@ open class SparkApp : Application() {
         MobileSession(devices, transport, scope, notes = File(filesDir, "Reading"),
                       standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root, relatedBoundaries = ::chineseBoundaries), capture, Pictures, keys, listener(this, { capture.isOffline }) { isInFront }, SiteBrowser(this) { capture.isOffline }, feedReader) { capture.isOffline } }, macStore = macDevices,
                       personalTransport = dev.sparkcloud.spark2.core.PersonalTransport(transport) { usb.port })
-            .also { it.subscriptions?.requireSelection(); WorkService.follow(this, it); tidy(it) }
+            .also { WorkService.follow(this, it); tidy(it) }
     }
 
     /** Files that another app was given, and those that stayed behind when the system ended Spark. */

@@ -110,17 +110,13 @@ struct InlineHeader: ViewModifier {
             .onAppear {
                 let active = tab ?? place.tab
                 registered = active
-                chrome.headers[active] = inline ? .inline(owner) : .native
+                chrome.setHeader(owner, inline: inline, on: active)
             }
             .onChange(of: inline) {
-                if let registered, registered == place.tab {
-                    chrome.headers[registered] = inline ? .inline(owner) : .native
-                }
+                if let registered { chrome.setHeader(owner, inline: inline, on: registered) }
             }
             .onDisappear {
-                if let registered, chrome.headers[registered] == .inline(owner) {
-                    chrome.headers[registered] = .native
-                }
+                if let registered { chrome.setHeader(owner, inline: false, on: registered) }
                 registered = nil
             }
     }
@@ -234,8 +230,16 @@ extension EnvironmentValues {
     var shelfFocusing = false
     var shelfPanel = false
     var form: SparkForm = .phone
-    enum Header: Equatable { case inline(UUID), native }
-    var headers: [Place.Tab: Header] = [:]
+    /// The pages of each tab that draw their own top. A sheet over a page may hold one too, so one page that goes
+    /// must not speak for those that stay.
+    private var headers: [Place.Tab: Set<UUID>] = [:]
+    func setHeader(_ page: UUID, inline: Bool, on tab: Place.Tab) {
+        var pages = headers[tab] ?? []
+        if inline { pages.insert(page) } else { pages.remove(page) }
+        if headers[tab] != pages { headers[tab] = pages }
+    }
+    /// Whether the page in front needs the bar of the system. Before the first page has come, nothing is known.
+    func hasSystemBar(_ tab: Place.Tab) -> Bool { headers[tab]?.isEmpty == true }
 
     private(set) var pendingSources: SubscriptionPendingSources?
 
@@ -394,7 +398,8 @@ struct SparkTools: View {
                 Spacer(minLength: 0)
             }
         }
-        .frame(height: 136, alignment: .top)
+        // Room for two tools. The rail begins low enough for the dial with the location arrow above it.
+        .frame(height: 106, alignment: .top)
         .padding(.bottom, 23)
         .overlay(alignment: .bottom) {
             Color.tone(.rule).frame(width: 24, height: 1).padding(.bottom, 11)

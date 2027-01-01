@@ -85,7 +85,7 @@ data class SparkColors(
     /** A switch that is off. */ val track: Color, /** The words of a search. */ val hit: Color, /** What stands below a row that is moved aside. */ val swipe: Color,
     /** The chosen one of a few that stand in a row. */ val segment: Color = Color.White,
     /** Levels show by their colours and not by shadows. */ val isDark: Boolean = false,
-    /** A highlight of the person. */ val mark: Color = if (isDark) Color(0xFF63512D) else Color(0xFFF4DFAD), val warm: Color = if (isDark) Color(0xFFF3B48C) else Color(0xFF914B29),
+    /** A highlight of the person. */ val mark: Color = if (isDark) Color(0xFF63512D) else Color(0xFFF4DFAD), /** Marked words that have a note. */ val noted: Color = if (isDark) Color(0xFF7A6233) else Color(0xFFEBCB85), val warm: Color = if (isDark) Color(0xFFF3B48C) else Color(0xFF914B29),
 ) {
     /** On what opens over a page. */
     val onSheet get() = copy(paper = sheet)

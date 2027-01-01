@@ -33,9 +33,9 @@ struct InboxView: View {
         .pageList()
         .sparkDetailColumn(.plainRows)
         .smallTitle("待提交")
-        .toolbar {
+        .pageTools {
             if !waiting.isEmpty || !here.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
+                Group {
                     ShareLink("导出全部文字", item: (waiting + here).map(\.exported).joined(separator: "\n---\n\n"))
                 }
             }

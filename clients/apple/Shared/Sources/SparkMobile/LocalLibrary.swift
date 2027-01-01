@@ -736,6 +736,23 @@ public actor LocalLibrary {
         return .written(title: changed.title, rev: changed.rev)
     }
 
+    /// Puts translations below the paragraphs that they belong to, named by marker and words. What changed in the article meanwhile,
+    /// such as a picture that arrived, stays. Nil when the article is gone.
+    func translate(_ id: String, _ translations: [String: String]) throws -> (placed: Int, missing: Int, title: String, rev: Int)? {
+        try load()
+        guard let entry = entries[id], !entry.archived else { return nil }
+        var body = try text(entry)
+        let old = FollowUp.before(try parts(entry).rest)
+        guard !old.isEmpty, let range = body.range(of: old, options: [.backwards, .literal]) else { return (0, 0, entry.title, entry.rev) }
+        let pieces = ArticleTranslation.pieces(old), wanted = pieces.indices.filter { pieces[$0].wants }
+        var placed = [Int: String]()
+        for place in wanted { placed[place] = translations[pieces[place].marker + pieces[place].source] }
+        guard !placed.isEmpty else { return (0, wanted.count, entry.title, entry.rev) }
+        body.replaceSubrange(range, with: ArticleTranslation.joined(pieces, placed))
+        let changed = try replace(entry, title: entry.title, body: body) { ($0.updated, $0.summary, $0.request) = (entry.updated, entry.summary, Self.worked(entry)) }
+        return (placed.count, wanted.count - placed.count, changed.title, changed.rev)
+    }
+
     /// The text below the facts and the summary. Nil while there is none.
     func rest(_ id: String) throws -> (text: String, rev: Int)? {
         try load()

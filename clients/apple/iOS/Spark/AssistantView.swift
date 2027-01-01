@@ -108,9 +108,7 @@ struct AssistantView: View {
         .formPage(appearance.palette)
         .sparkDetailColumn(.form)
         .smallTitle("助手与模型")
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) { Button("保存", action: save).disabled(isSame) }
-        }
+        .pageTools(.confirmationAction) { Button("保存", action: save).disabled(isSame) }
         .onAppear {
             guard !ready else { return }
             ready = true

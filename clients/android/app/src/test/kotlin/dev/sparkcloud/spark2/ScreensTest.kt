@@ -164,6 +164,8 @@ class ScreensTest {
         if (view is TextView) listOf(view) else if (view is ViewGroup) (0 until view.childCount).flatMap { texts(view.getChildAt(it)) } else emptyList()
 
     private fun start() {
+        // Done by androidx.startup on a phone. Without it nothing can tell whose site an address is.
+        Class.forName("okhttp3.OkHttp").run { getMethod("initialize", android.content.Context::class.java).invoke(getField("INSTANCE").get(null), app) }
         screen.onNodeWithText("直接使用").performClick()
         waitFor("书架")
     }
@@ -1632,7 +1634,7 @@ let x = 1
                 fun reads(words: androidx.compose.ui.graphics.Color, ground: androidx.compose.ui.graphics.Color) =
                     assertTrue("$palette $look", androidx.core.graphics.ColorUtils.calculateContrast(words.toArgb(), ground.toArgb()) >= 4.5)
                 for (ground in listOf(colors.paper, colors.soft, colors.bar, colors.sheet)) for (words in listOf(colors.ink, colors.muted, colors.accent)) reads(words, ground)
-                for (ground in listOf(colors.side, colors.mark, colors.hit)) reads(colors.ink, ground)
+                for (ground in listOf(colors.side, colors.mark, colors.noted, colors.hit)) reads(colors.ink, ground)
                 for (ground in listOf(colors.swipe, colors.beside, colors.grave)) reads(androidx.compose.ui.graphics.Color.White, ground)
                 reads(colors.accent, colors.side)
                 shot("c-$name-${palette.ordinal}${if (look == DayNight.DARK) "n" else "d"}")
@@ -3326,14 +3328,14 @@ let x = 1
         screen.onNodeWithText("管理订阅").performClick()
         waitFor("暂停订阅")
         back()
-        waitFor("待选 1 项")
+        // What a subscription brings stands in the library at once.
+        fun title(number: Int) = kotlinx.coroutines.runBlocking { host.known("https://audio.example.org/$number") }?.title
+        assertEquals("复测记录第1期", title(1))
         (app as TrialApp).feedRound = 2
         screen.onNodeWithContentDescription("刷新全部").performClick()
-        waitFor("待选 2 项")
+        wait { title(2) == "复测记录第2期" && subs.state.value.progress == null }
+        waitFor("待选", gone = true)
         captureThemePair(mode, "subChecked")
-        screen.onNodeWithText("待选 2 项").performClick()
-        waitFor("复测记录第2期")
-        back()
         screen.onNodeWithContentDescription("「试验手记」的设置").performClick()
         screen.onNodeWithText("退订").performScrollTo().performClick()
         waitFor("已经收到的文章")
@@ -3352,9 +3354,8 @@ let x = 1
         screen.onNodeWithText("确认订阅").performScrollTo().performClick()
         waitFor("管理订阅")
         waitFor("最近的内容", gone = true)
-        val pending = subs.candidates(subs.state.value.feeds.single())
-        assertEquals(2, pending.size)
-        assertTrue(pending.none { it.title == "独立收录的访谈" })
+        assertTrue(subs.candidates(subs.state.value.feeds.single()).isEmpty())
+        assertEquals("复测记录第1期" to "复测记录第2期", title(1) to title(2))
         assertEquals(id, kotlinx.coroutines.runBlocking { host.known("https://audio.example.org/b") }?.id)
         back()
         waitFor("1 期单集")
@@ -3508,6 +3509,8 @@ let x = 1
         lay("year2023", "往年实验的等待时间", "剪藏", "往年实验室", 1687000000L, "记录了排队和验收的时间。")
         val single = File(app.filesDir, "Library/Documents/sample3/entry.json")
         single.writeText(org.json.JSONObject(single.readText()).put("singleEpisode", true).put("summary", "单集摘要：比较排队与实际运行时间。").toString())
+        // The queue stays for what could not be put away.
+        app.session.subscriptions!!.requireSelection()
         start()
         val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
         fun goto(name: String) {

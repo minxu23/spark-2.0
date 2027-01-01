@@ -439,6 +439,7 @@ extension View {
             .scrollContentBackground(.hidden).contentMargins(.top, 0, for: .scrollContent)
             // The keyboard has round corners, so the page colour reaches behind it.
             .background(PageGround())
+            .modifier(NoIndicatorByTheRail())
     }
 
     /// A list that begins with a `BlueTop`, on a main page. `tools` are for the bar of the wider windows.
@@ -500,5 +501,14 @@ private struct Scrolled: ViewModifier {
         } else {
             content.onAppear { action(true) }
         }
+    }
+}
+
+/// On an open Duo a list reaches under the rail at the edge, and its scroll indicator is drawn over the tools there.
+struct NoIndicatorByTheRail: ViewModifier {
+    @Environment(\.sparkForm) private var form
+
+    func body(content: Content) -> some View {
+        content.scrollIndicators(form == .duo ? .hidden : .automatic)
     }
 }

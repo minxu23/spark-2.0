@@ -26,12 +26,10 @@ private struct BesidePages: ViewModifier {
         content
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if pages.isEmpty { SmallTitle(title: title) } else {
-                    ToolbarItem(placement: .principal) { Siblings(pages: pages, current: current) { place.review = $0 } }
-                }
-                if let action, !isSearchAside { ToolbarItem(placement: .topBarTrailing) { Button(search, image: .search, action: action).tint(Color.tone(.ink)) } }
+            .pageMiddle {
+                if pages.isEmpty { SmallTitle.words(title) } else { Siblings(pages: pages, current: current) { place.review = $0 } }
             }
+            .pageTools { if let action, !isSearchAside { Button(search, image: .search, action: action).tint(Color.tone(.ink)) } }
             .subPage()
     }
 }
@@ -231,8 +229,8 @@ struct ReportsPage: View {
         .refreshable { await load() }
         .modifier(RowQuestions(connection: connection, work: work, items: reports.items))
         .besidePages(.reports, search: "搜索复盘报告") { place.search(ShelfFilter(category: "报告"), isPhone: width == .compact) }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+        .pageTools {
+            Group {
                 Menu {
                     ForEach([Review.Kind.reading, .clips, .topic, .claims], id: \.self) { one in
                         Button { kind = one } label: { Label(one.name, systemImage: one.icon) }
@@ -243,10 +241,10 @@ struct ReportsPage: View {
         }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
         .navigationDestination(item: $talk) { id in
-            if let service { SessionView(connection: service, id: id, review: service.review(id)).countsAsReading() }
+            if let service { SessionView(connection: service, id: id, review: service.review(id)).countsAsReading().pageBar() }
         }
         .navigationDestination(item: $kind) { kind in
-            ReviewSheet(wish: ReviewWish(kind: kind), episodes: episodes, history: reports, reader: { connection.page($0) })
+            ReviewSheet(wish: ReviewWish(kind: kind), episodes: episodes, history: reports, reader: { connection.page($0) }).pageBar()
         }
         .onChange(of: service?.id) { talk = nil }
         .task(id: connection.stamp) {

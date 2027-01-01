@@ -253,6 +253,53 @@ class ReviewTest {
         assertEquals(0, ArticleTranslation.missing(session.body(id)))
     }
 
+    /** One paragraph alone comes back without its number, or with a footnote that looks like one. */
+    @Test fun whatIsLeftIsTranslatedAlsoWithoutANumber() = runTest {
+        model = { prompt -> TRANSLATED(prompt.lines().filter { "nobody has to finish" !in it }.joinToString("\n")) }
+        val session = session()
+        val id = session.add("a", "A quiet morning", ENGLISH)
+        session.translate(id)
+        assertEquals(1, ArticleTranslation.missing(session.body(id)))
+        model = { "很抱歉，我无法翻译。" }
+        assertEquals(Episodes.Job.Step.DONE to "其余译文都在，有1段模型没有译出", session.translate(id).run { step to words })
+        model = { "最后一段说，中午之前什么都不必做完。" }
+        assertEquals(Episodes.Job.Step.DONE to "已配上中文译文", session.translate(id).run { step to words })
+        assertEquals(0, ArticleTranslation.missing(session.body(id)))
+        val (found, _) = SpeechScript.translated(listOf("See this line\n[2] and its footnote"), "英文") { _, _, _ -> "[1] 看这一行\n[2] 和它的脚注" }
+        assertEquals("看这一行\n[2] 和它的脚注", found[1])
+    }
+
+    /** A name stays as it is, a heading may end with a full stop, and a note for the stage is no paragraph. Nothing of it may fail for ever. */
+    @Test fun namesAndHeadingsDoNotStayOpenForEver() {
+        fun piece(text: String) = ArticleTranslation.pieces(text)[0]
+        assertEquals("安静的早晨", ArticleTranslation.usable("安静的早晨。", piece("## A quiet morning")))
+        assertEquals("先停。再想", ArticleTranslation.usable("先停。再想。", piece("## Stop first. Then think.")))
+        assertEquals(null, ArticleTranslation.usable("GPT-5", piece("## Introducing GPT-5")))
+        assertEquals("Introducing GPT-5", ArticleTranslation.usable("GPT-5", piece("## Introducing GPT-5"), settles = true))
+        assertEquals(null, ArticleTranslation.usable("Words that go on", piece("Words that go on ".repeat(8) + "and on"), settles = true))
+        assertEquals(0, ArticleTranslation.missing("[applause]\n\n**Host**: [music]"))
+    }
+
+    /** A picture arrives, or the Mac sends its version, while the model is at work. */
+    @Test fun aTextThatChangesMeanwhileKeepsTheChangeAndGetsItsTranslation() = runTest {
+        val session = session()
+        val id = session.add("a", "A quiet morning", ENGLISH)
+        model = { prompt ->
+            val rest = session.library!!.rest(id)!!
+            session.library!!.amend(id, rest.rev, rest.text.replace("https://example.com/a.png", "attachments/a.png")) { it }
+            TRANSLATED(prompt)
+        }
+        assertEquals(Episodes.Job.Step.DONE to "已配上中文译文", session.translate(id).run { step to words })
+        assertTrue(session.body(id), "attachments/a.png" in session.body(id))
+        assertEquals(0, ArticleTranslation.missing(session.body(id)))
+    }
+
+    /** Lines with nothing but a word joiner, as X keeps them. The numbers of the paragraphs stay. */
+    @Test fun anUnseenLineTakesNoRoom() {
+        assertEquals(listOf(0, 2), ArticleBlock.parse("一段\n\n\u2060\n\n二段").map { it.paragraph })
+        assertEquals(listOf(0, 2), ArticleBlock.parse("一段\n\n>\n\n二段").map { it.paragraph })
+    }
+
     @Test fun aRefusalCostsOneQuestionAndChangesNothing() = runTest {
         model = { throw Refusing() }
         val session = session()

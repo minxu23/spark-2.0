@@ -353,7 +353,7 @@ private struct ReadingScreen: View {
             }
             .navigationDestination(isPresented: $pdf) {
                 ReadingPDFEntry(page: page)
-                    .toolbar(.visible, for: .navigationBar)
+                    .pageBar()
                     .modifier(Followed(page: page))
                     .onAppear {
                         if form == .duo { chrome.readerPanelOpen = false }
@@ -496,7 +496,8 @@ private struct ReadingScreen: View {
                 }
             }
             .frame(minWidth: hinge?.start, maxWidth: hinge?.start ?? .infinity)
-            .clipped()
+            // On the Duo the text runs on under the home indicator, to the edge of the screen.
+            .clipShape(ClipOpenBelow(room: form == .duo ? 120 : 0))
             if inline {
                 Color.tone(.rule).frame(width: 1)
                 if let hinge { Color.clear.frame(width: max(0, hinge.end - hinge.start - 1)) }
@@ -905,7 +906,10 @@ private struct ReadingScreen: View {
         .onChange(of: spoken) { stay() }
         // On its way to its place a page may pass the end. Who only jumped there has not read what is above.
         .onChange(of: placed && ending && !pdf && active && position.landing == landing) { if $1 { if !position.skipped { page.reachedEnd() } } else if placed, !whereabouts.isAtEnd { position.skipped = false } }
-        .task(id: page.document?.rev) { await page.loadPictures() }
+        .task(id: page.document?.rev) {
+            await page.loadPictures()
+            if page.hasWebPictures { await page.clipper?.completePictures(page.item.id) }
+        }
     }
 
     private func fold() {
@@ -1360,4 +1364,11 @@ struct Written: ViewModifier {
     func body(content: Content) -> some View {
         content.onChange(of: isWriting, initial: true) { page.setWriting($1, in: id) }.onDisappear { page.setWriting(false, in: id) }
     }
+}
+
+/// Like `clipped()`, which would also cut what a list draws below the safe area.
+private nonisolated struct ClipOpenBelow: Shape {
+    let room: CGFloat
+
+    func path(in rect: CGRect) -> Path { Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + room)) }
 }

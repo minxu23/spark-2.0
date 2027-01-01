@@ -299,10 +299,8 @@ struct Drawing: Equatable {
             result.enumerateAttribute(.link, in: range) { link, part, _ in
                 if link != nil { result.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: part) }
             }
-            result.addAttributes([.backgroundColor: look.color(.mark), .foregroundColor: color], range: range)
-            if mark.noted {
-                result.addAttributes([.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: look.color(.warm)], range: range)
-            }
+            // One sign is enough: words with a note stand on a deeper ground, without a line.
+            result.addAttributes([.backgroundColor: look.color(mark.noted ? .noted : .mark), .foregroundColor: color], range: range)
             // A web address inside a highlight still opens.
             result.enumerateAttribute(.link, in: range) { link, part, _ in
                 if link == nil, let own = Self.link("mark", mark.id.uuidString) { result.addAttribute(.link, value: own, range: part) }

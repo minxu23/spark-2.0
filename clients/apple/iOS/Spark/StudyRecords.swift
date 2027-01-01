@@ -248,13 +248,13 @@ struct StudyRecord: View {
         .foregroundStyle(Color.tone(.ink)).background(Color.tone(.paper).ignoresSafeArea())
         .navigationTitle(detail == .history ? t("报告生成记录", "Report drafts") : detail == .proofs ? t("逐条核对", "Check passages") : t("复核判断", "Review claims"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(standalone ? .visible : .hidden, for: .navigationBar)
+        .modifier(InlineHeader(tab: nil, inline: !standalone))
         .safeAreaInset(edge: .top, spacing: 0) {
             if !standalone {
                 StudyBar(back: backText, title: detail == .proofs ? t("逐条核对", "Check passages") : t("复核判断", "Review claims"), goBack: goBack) { EmptyView() }
             }
         }
-        .navigationDestination(item: $desk.detailSource) { ReaderView(page: $0).toolbar(.visible, for: .navigationBar) }
+        .navigationDestination(item: $desk.detailSource) { ReaderView(page: $0).systemBar() }
         .task(id: available) { await verify() }
         .onChange(of: desk.archive?.id) { _, id in
             if id == nil { verified = false }

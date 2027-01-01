@@ -65,7 +65,8 @@ struct StudyHeading: View {
 
 struct StudyLine: View {
     let label: String
-    var tone: Tone = .accent
+    /// A label says what something is. Blue is for what can be tapped.
+    var tone: Tone = .muted
     let title: String
     var detail = ""
     var passageDetail = false

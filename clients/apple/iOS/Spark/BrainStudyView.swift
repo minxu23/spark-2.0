@@ -123,7 +123,7 @@ struct StudyWorkspace: View {
                 StudySelectionBar(desk: desk).padding(.horizontal, margin).background(Color.tone(.paper))
             } else { status }
         }
-        .toolbar(standalone ? .visible : .hidden, for: .navigationBar)
+        .modifier(InlineHeader(tab: nil, inline: !standalone))
         .toolbar {
             if standalone {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -143,7 +143,7 @@ struct StudyWorkspace: View {
                 }
             }
         }
-        .navigationDestination(item: $desk.source) { ReaderView(page: $0).toolbar(.visible, for: .navigationBar) }
+        .navigationDestination(item: $desk.source) { ReaderView(page: $0).systemBar() }
         .onChange(of: desk.invalidSample) {
             if let id = desk.invalidSample {
                 if let live { live.pause(); verifiedStudy = nil }

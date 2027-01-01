@@ -36,6 +36,7 @@ extension Tone {
             case .signal: value = (0x1265D8, 0x6EAAFF)
             case .accent: value = (0x1758BB, 0x81B7FF)
             case .mark: value = (0xF4DFAD, 0x63512D)
+            case .noted: value = (0xEBCB85, 0x7A6233)
             case .warm: value = (0xAC4427, 0xFFB89D)
             default: return UIColor(hex: hex(palette, dark: dark))
             }

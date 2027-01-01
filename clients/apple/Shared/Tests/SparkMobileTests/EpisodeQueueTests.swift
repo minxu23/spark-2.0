@@ -60,6 +60,34 @@ import Testing
         #expect(reopened.pending().isEmpty)
     }
 
+    /// An older version kept new items back until they were chosen.
+    @Test func whatWaitedGoesToTheShelfOnce() async throws {
+        let old = try await feed(library: LocalLibrary(root))
+        #expect(old.pending().count == 3)
+        let source = try #require(old.feeds.first)
+        old.setPaused(source.id, true)
+        old.isAutomatic = false
+        // Also without network, when nothing is checked by itself, and for a source that is paused.
+        let library = LocalLibrary(root)
+        let subs = Subscriptions(library: library, load: { _ in
+            Issue.record("Paused feed contacted network")
+            throw URLError(.notConnectedToInternet)
+        })
+        await subs.checkIfDue()
+        #expect(await Set(library.entries.values.map(\.title)) == ["第1期", "第2期", "第3期"])
+        #expect(subs.pending().isEmpty)
+        #expect(subs.result == "收到3篇新内容。")
+        let again = Subscriptions(library: library, load: { request in
+            let items = ["4", "3", "2", "1"].map { "<item><title>第\($0)期</title><guid>\($0)</guid><enclosure url=\"https://cdn.example/\($0).mp3\" type=\"audio/mpeg\"/></item>" }.joined()
+            return .init(Data("<rss><channel><title>播客</title>\(items)</channel></rss>".utf8), request.url!)
+        })
+        try #require(again.open())
+        again.setPaused(source.id, false)
+        await again.check()
+        #expect(await library.entries.count == 4)
+        #expect(again.pending().isEmpty)
+    }
+
     @Test func staleAndResubscribed() async throws {
         let library = LocalLibrary(root)
         let subs = try await feed(library: library)

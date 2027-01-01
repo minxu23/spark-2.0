@@ -60,8 +60,8 @@ struct DiscussionView: View {
         .background(Color.tone(.paper).ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { entry }
         .smallTitle(topic.map { "讨论：" + $0 } ?? (isLibrary ? "讨论" : "追问")).solidTop()
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+        .pageTools {
+            Group {
                 if !discussion.turns.isEmpty {
                     Button(isLibrary ? "存成复盘" : "存进本文") { Task {
                         await discussion.keep()

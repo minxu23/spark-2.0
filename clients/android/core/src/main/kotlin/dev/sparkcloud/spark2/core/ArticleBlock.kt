@@ -14,6 +14,9 @@ object SparkText {
 
     fun hasVisibleText(text: String) = !text.all(::isEdge)
 
+    /** Nothing but spaces and marks without a shape, such as the word joiner. */
+    fun isUnseen(text: String) = text.all { isEdge(it) || it in '\u200B'..'\u200D' || it == '\u2060' || it == '\u00AD' }
+
     fun normalizeLineEndings(text: String) = text.replace("\r\n", "\n").replace('\r', '\n')
 
     /** Composed, as every client counts and compares characters. */
@@ -107,7 +110,11 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
         private val indents = mutableListOf<Int>()
         private var comment = false
 
-        private fun add(kind: Kind, at: Int) { blocks += ArticleBlock(at, kind) }
+        private fun add(kind: Kind, at: Int) {
+            // Some editors keep an empty line with a mark that nobody sees. It still counts as a paragraph, but it takes no room.
+            if (kind is Kind.Paragraph && SparkText.isUnseen(kind.text) || kind is Kind.Quote && kind.blocks.isEmpty()) return
+            blocks += ArticleBlock(at, kind)
+        }
 
         private fun flush() {
             item?.let { add(it.copy(text = (listOf(it.text) + more).joinToString("\n")), start) }

@@ -122,6 +122,31 @@ class SubscriptionTest {
         assertFalse(restored.candidates(restored.now.feeds.single()).any { it.title == "b" })
     }
 
+    /** An older version kept new items back until they were chosen. */
+    @Test fun whatWaitedGoesToTheShelfOnce() = runTest {
+        val first = opened()
+        first.feeds.requireSelection()
+        val feeds = first.subscribed()
+        val source = feeds.now.feeds.single()
+        assertEquals(2, feeds.candidates(source).size)
+        // Also without network, when nothing is checked by itself, and for a source that is paused.
+        feeds.setAutomatic(false)
+        feeds.change(source.id, source.title, source.kind, "", false, paused = true)
+        val before = visits.size
+        val session = opened()
+        session.feeds.checkIfDue()
+        assertEquals(listOf("c", "b"), session.titles())
+        assertEquals(before, visits.size)
+        assertTrue(session.feeds.candidates(session.feeds.now.feeds.single()).isEmpty())
+        assertEquals("收到2篇新内容。", session.feeds.now.result)
+        // Nothing comes twice, and what is new comes at once.
+        session.feeds.change(source.id, source.title, source.kind, "", false, paused = false)
+        web[FEED] = rss(listOf("d" to 4, "c" to 3, "b" to 2, "a" to 1))
+        session.feeds.check()
+        assertEquals(listOf("d", "c", "b"), session.titles())
+        assertTrue(session.feeds.candidates(session.feeds.now.feeds.single()).isEmpty())
+    }
+
     @Test fun theLatestComeFirstAndOnlyNewOnesAfterwards() = runTest {
         val session = opened()
         val feeds = session.subscribed()

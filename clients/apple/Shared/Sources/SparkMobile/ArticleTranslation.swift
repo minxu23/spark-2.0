@@ -49,6 +49,20 @@ public enum ArticleTranslation {
             && fits(translation, piece)
     }
 
+    /// The answer of a model as it goes into the article, or nil. With `settles`, a name or another short line that
+    /// the model leaves in its own language stands for itself. Otherwise every later try would end at the same line.
+    static func usable(_ answer: String, for piece: Piece, settles: Bool = false) -> String? {
+        let isHeading = piece.marker.hasPrefix("#")
+        var text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A heading with a full stop at its end is a good one without it.
+        while isHeading, text.last == "。" { text.removeLast() }
+        let isHeadingOfSentences = isHeading && has(piece.source.trimmingCharacters(in: CharacterSet(charactersIn: ".!? ")), "[.!?] ")
+        let isPlausible = TranslationRule.plausible(source: piece.source, translated: isHeadingOfSentences ? text.replacing("。", with: "") : text, heading: isHeading)
+        if !text.isEmpty, isPlausible, fits(text, piece) { return SpeechScript.zhPunctuation(text) }
+        let isLeft = settles && !text.isEmpty && piece.source.count <= 80 && !piece.source.contains("\n") && !has(text, #"\p{Han}"#)
+        return isLeft && fits(piece.source, piece) ? piece.source : nil
+    }
+
     private static let item = #"^([-*+] |\d{1,3}[.)] )"#
 
     /// Whether a quote can be the translation of what stands above it: it has Chinese words, or it says the same letters, such as a name.
@@ -82,7 +96,7 @@ public enum ArticleTranslation {
             }
             var piece = Piece(original: original, gap: gap)
             if fence == nil, !["![", "```", "~~~", "|", "$$", "\\[", "<!--", "[^"].contains(where: bare.hasPrefix), !original.hasPrefix("    "), !original.hasPrefix("\t"),
-               has(bare, #"\p{L}{2}"#), isForeign(bare), !ArticleFacts.isFact(bare), !has(bare, #"^(https?://\S+|<https?://[^>\s]+>)$"#) {
+               has(bare, #"\p{L}{2}"#), isForeign(bare), !ArticleFacts.isFact(bare), !TranslationRule.isStageCue(bare), !has(bare, #"^(https?://\S+|<https?://[^>\s]+>)$"#) {
                 let line = bare.hasPrefix("> ") ? String(bare.dropFirst(2)) : bare
                 if let range = line.range(of: #"^(#{1,6} |[-*+] |\d{1,3}[.)] )"#, options: .regularExpression) { piece.marker = String(line[range]) }
                 piece.source = String(line.dropFirst(piece.marker.count))

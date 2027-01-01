@@ -61,7 +61,7 @@ V66 的一次本机无人运行在 4 分 02 秒生成完整初稿，13 分 31 �
 
 ## 验证和边界
 
-[研究需求](docs/产品规格/研究主题与智能体开发需求.md)　·　[证据与开源选型](reports/Spark%20Brain%20证据质量与开源选型.md)　·　[V50–V57](docs/审查记录/Spark%20Brain%20V50–V57.md)　·　[V58](docs/审查记录/Spark%20Brain%20V58.md)　·　[V60](docs/审查记录/Spark%20Brain%20V60.md)　·　[V61 请求耗时](docs/审查记录/Spark%20Brain%20V61.md)　·　[离线对照工具](tools/brain_compare/README.md)
+[研究需求](docs/产品规格/研究主题与智能体开发需求.md)　·　[V50–V57](docs/审查记录/Spark%20Brain%20V50–V57.md)　·　[V58](docs/审查记录/Spark%20Brain%20V58.md)　·　[V60](docs/审查记录/Spark%20Brain%20V60.md)　·　[V61 请求耗时](docs/审查记录/Spark%20Brain%20V61.md)　·　[离线对照工具](tools/brain_compare/README.md)
 
 在工作树根目录执行以下验证。没有显式设置实验环境时，涉及外部材料和模型的测试自动跳过。
 

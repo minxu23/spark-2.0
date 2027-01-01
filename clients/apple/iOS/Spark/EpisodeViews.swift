@@ -214,9 +214,7 @@ struct JobsView: View {
         .sparkDetailColumn(.plainRows)
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
         .smallTitle("整理任务")
-        .toolbar {
-            if episodes.jobs.contains(where: { !$0.isOpen }) { ToolbarItem(placement: .topBarTrailing) { Button("清除已结束的", action: episodes.clearDone) } }
-        }
+        .pageTools { if episodes.jobs.contains(where: { !$0.isOpen }) { Button("清除已结束的", action: episodes.clearDone) } }
         .task {
             episodes.resume()
             for job in episodes.jobs where job.isWordless && episodes.offers[job.id] == nil { await episodes.look(job.id) }

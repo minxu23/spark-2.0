@@ -25,14 +25,12 @@ struct AccountPage<Content: View>: View {
         .sparkDetailColumn()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
     }
 }
 
 struct AccountGroup<Content: View>: View {
     private let title: String?
     private let content: Content
-    @Environment(\.sparkForm) private var form
     @ScaledMetric(relativeTo: .headline) private var headingSize: CGFloat = 17
 
     init(_ title: String? = nil, @ViewBuilder content: () -> Content) {
@@ -49,10 +47,7 @@ struct AccountGroup<Content: View>: View {
                     .accessibilityAddTraits(.isHeader)
             }
             VStack(alignment: .leading, spacing: 0) { content }
-                .padding(.horizontal, form == .duo ? 0 : (form == .pad ? 16 : 10))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(form == .duo ? Color.clear : Color.tone(.side), in: RoundedRectangle(cornerRadius: 12))
-                .clipShape(RoundedRectangle(cornerRadius: form == .duo ? 0 : 12))
         }
     }
 }
@@ -149,7 +144,7 @@ struct AccountAboutView: View {
                                value: expiry.formatted(date: .long, time: .shortened))
                 }
                 NavigationLink {
-                    AccountLicensesView()
+                    AccountLicensesView().pageBar()
                 } label: {
                     AccountRow(label: t("开源许可", "Open-source licenses"), icon: "doc.text", chevron: true)
                 }

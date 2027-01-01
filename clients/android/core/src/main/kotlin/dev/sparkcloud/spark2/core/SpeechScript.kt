@@ -211,7 +211,9 @@ internal object SpeechScript {
             val numbered = numbered(batch.map { it.value })
             val question = prompt?.invoke(numbered) ?: Prompts.fill(Prompts.translate, "lang_name" to language, "n" to batch.size, "numbered_paragraphs" to numbered)
             return try {
-                val got = parsed(ask.ask(question, 12_000, 700))
+                val answer = ask.ask(question, 12_000, 700)
+                // A single one cannot be mistaken for another, with or without its number, and [2] inside it is a footnote.
+                val got = if (batch.size == 1) mapOf(1 to single(answer, batch[0].value)) else parsed(answer)
                 // Where one is missing the others may stand under wrong numbers.
                 if (!TranslationRule.isComplete(got.keys, batch.size)) return emptyMap<Int, String>() to null
                 got.mapNotNull { (number, text) ->
@@ -248,6 +250,15 @@ internal object SpeechScript {
             if (round.any { it.second.isRefusal() } || round.all { it.second != null && !it.second.isAboutText() }) break
         }
         return result to if (items.all { it.index in result }) null else problem ?: refusal.takeIf { result.isEmpty() }
+    }
+
+    private val FIRST = Regex("^[ \\t]*\\[1][ \\t]*", RegexOption.MULTILINE)
+    private val SORRY = Regex("^\\W*(?:很|非常)?(?:抱歉|对不起)|^\\W*(?:我)?(?:无法|不能)(?:翻译|提供|完成|处理)")
+    private fun single(answer: String, source: String): String {
+        FIRST.find(answer)?.let { return answer.substring(it.range.last + 1).trim() }
+        // Without a number, more lines than the paragraph has are remarks of the model.
+        fun lines(text: String) = text.lines().count { it.isNotBlank() }
+        return answer.trim().takeIf { lines(it) <= lines(source) && !SORRY.containsMatchIn(it) }.orEmpty()
     }
 
     fun batches(items: List<IndexedValue<String>>, most: Int): List<List<IndexedValue<String>>> {

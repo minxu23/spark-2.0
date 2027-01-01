@@ -85,7 +85,7 @@ private struct AccountServiceDetails: View {
                 AccountRow(label: t("身份", "Role"), value: role)
                 AccountRow(label: t("授权到期", "Access expires"), value: AccountServiceView.expiry(service))
                 NavigationLink {
-                    AccountProgressView(connection: service, showList: nil)
+                    AccountProgressView(connection: service, showList: nil).pageBar()
                 } label: {
                     AccountRow(label: t("服务的笔记与进度", "Service notes and progress"), icon: "note.text", chevron: true)
                 }
@@ -197,8 +197,10 @@ struct AccountProgressView: View {
             }
             AccountGroup {
                 NavigationLink {
-                    if connection.isLocal { AccountDeviceView(connection: connection) }
-                    else { AccountReadingRecordsView(connection: connection) }
+                    Group {
+                        if connection.isLocal { AccountDeviceView(connection: connection) }
+                        else { AccountReadingRecordsView(connection: connection) }
+                    }.pageBar()
                 } label: {
                     AccountRow(label: t("管理本机记录", "Manage on-device records"), icon: "internaldrive", chevron: true)
                 }
@@ -252,7 +254,7 @@ struct AccountDeviceView: View {
                 }
                 if session.connection != nil {
                     NavigationLink {
-                        LibrarySyncView()
+                        LibrarySyncView().pageBar()
                     } label: {
                         AccountRow(label: t("资料库同步", "Library sync"), icon: "arrow.triangle.2.circlepath",
                                    value: syncStatus, chevron: true)

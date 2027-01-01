@@ -45,11 +45,12 @@ struct ReadingDrawer<Panel: View>: ViewModifier {
                                 Color(red: 0.043, green: 0.063, blue: 0.118).opacity(0.30).contentShape(.rect)
                             }
                             .buttonStyle(.plain).accessibilityLabel(label("收起右栏", "Close sidebar")).accessibilityIdentifier("reader.drawer.close")
+                            .ignoresSafeArea(.container, edges: .bottom)
                             panel()
                                 .frame(width: min(292, max(0, proxy.size.width - 50)))
                                 .frame(maxHeight: .infinity, alignment: .top)
                                 .background(Color.tone(.paper))
-                                .overlay(alignment: .leading) { Color.tone(.rule).frame(width: 1) }
+                                .overlay(alignment: .leading) { Color.tone(.rule).frame(width: 1).ignoresSafeArea(.container, edges: .bottom) }
                         }
                         .accessibilityElement(children: .contain)
                         .accessibilityAddTraits(.isModal)

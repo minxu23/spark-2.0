@@ -184,7 +184,7 @@ struct SummaryBar: View {
         } else { HStack { title; Spacer() }.line(paper).accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader) }
     }
 
-    private var title: some View { Text("摘要").foregroundStyle(Color.tone(.ink)) }
+    private var title: some View { Text("摘要").font(.footnote.weight(.medium)).foregroundStyle(Color.tone(.muted)) }
 }
 
 private extension View {
@@ -315,7 +315,7 @@ struct ArticleTitle: View {
 
     var body: some View {
         Text(simplified: text)
-            .font(Font(FontShelf.shared.font(look.style.heading, size: look.size * (form == .pad ? 1.5 : 4.0 / 3.0) * look.style.headings.scale, weight: .semibold)))
+            .font(Font(FontShelf.shared.font(look.style.heading, size: look.size * (form == .pad ? 1.8 : 5.0 / 3.0) * look.style.headings.scale, weight: .semibold)))
             .lineSpacing(look.size * 0.28)
             .foregroundStyle(Color.tone(look.style.tinted ? .accent : .ink))
             .accessibilityAddTraits(.isHeader)

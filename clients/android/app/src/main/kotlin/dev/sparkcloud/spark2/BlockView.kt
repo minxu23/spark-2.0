@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,6 +55,7 @@ import dev.sparkcloud.spark2.core.ArticleBlock
 import dev.sparkcloud.spark2.core.ArticleBlock.Kind
 import dev.sparkcloud.spark2.core.ArticleText
 import dev.sparkcloud.spark2.core.ReaderPage
+import dev.sparkcloud.spark2.core.ResourceKind
 import dev.sparkcloud.spark2.core.ReadingRow
 import dev.sparkcloud.spark2.core.Unused
 import dev.sparkcloud.spark2.core.ReadingStyle
@@ -236,7 +238,17 @@ private fun PictureView(image: Kind.Image, page: ReaderPage, state: ReaderPage.S
     if (address != null) {
         // Loading it here would tell another site what is being read.
         val label = image.alt.ifEmpty { ArticleBlock.host(address) ?: "外部图片" }
-        return PlainButton("图片：$label（在浏览器打开）") { touch.openLink(address) }
+        val clipper = page.host.clipper?.takeIf { page.item.kind == ResourceKind.DOC } ?: return PlainButton("图片：$label（在浏览器打开）") { touch.openLink(address) }
+        val states by clipper.states.collectAsStateWithLifecycle()
+        val scope = rememberCoroutineScope()
+        val isFetching = states[page.item.id]?.fetching == true
+        return Panel {
+            Text("图片没有存下" + if (image.alt.isEmpty()) "" else "：${image.alt}")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                PlainButton(if (isFetching) "正在下载…" else "下载图片") { if (!isFetching) scope.launch { clipper.fetchPictures(page.item.id); page.open() } }
+                PlainButton("在浏览器打开") { touch.openLink(address) }
+            }
+        }
     }
     val name = ArticleBlock.attachment(image.source)
     val data = name?.let(state.files::get)

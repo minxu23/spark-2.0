@@ -101,7 +101,7 @@ struct ReviewView: View {
             .background(Color.tone(.paper))
             .navigationDestination(item: $place.review) { choice in
                 destination(choice)
-                    .toolbar(choice.usesStudyBar ? .hidden : .visible, for: .navigationBar)
+                    .systemBar(!choice.usesStudyBar)
                     .navigationBarTitleDisplayMode(.inline)
             }
         }
@@ -170,17 +170,18 @@ struct ReviewView: View {
                 else { unavailable }
             case .session(let id):
                 if service.hasReviews {
-                    SessionView(connection: service, id: id, review: service.review(id)).id(id).id(service.id)
+                    SessionView(connection: service, id: id, review: service.review(id)).id(id).id(service.id).pageBar()
                 }
                 else { unavailable }
             case .discussion:
-                if let episodes { DiscussionView(discussion: episodes.discussion(.library)) }
+                if let episodes { DiscussionView(discussion: episodes.discussion(.library)).pageBar() }
                 else { unavailable }
-            case .research: ResearchStack()
-            case .notes: NotedPage(connection: connection)
+            // Its pages have a stack of their own, and their own bars in it.
+            case .research: ResearchStack().modifier(InlineHeader(tab: .review, inline: chrome.form == .duo))
+            case .notes: NotedPage(connection: connection).pageBar()
             case .reports:
-                if let episodes { ReportsPage(connection: connection, episodes: episodes) } else { unavailable }
-            case .marks: WeekMarksPage(connection: connection)
+                if let episodes { ReportsPage(connection: connection, episodes: episodes).pageBar() } else { unavailable }
+            case .marks: WeekMarksPage(connection: connection).pageBar()
             case .study(let desk):
                 if let episodes { StudyWorkspace(episodes: episodes, desk: desk).id(ObjectIdentifier(desk)) }
                 else { unavailable }
@@ -189,7 +190,7 @@ struct ReviewView: View {
     }
 
     private var unavailable: some View {
-        ContentUnavailableView(t("当前资料不可用", "Content unavailable"), systemImage: "doc.badge.ellipsis")
+        ContentUnavailableView(t("当前资料不可用", "Content unavailable"), systemImage: "doc.badge.ellipsis").pageBar()
     }
 
     private var listing: some View {
@@ -215,7 +216,7 @@ struct ReviewView: View {
                 if connection.isLocal {
                     Divider().padding(.vertical, 12)
                     Button("全部研究项目") { place.study() }.buttonStyle(RoomyButton())
-                    NavigationLink("阅读回顾与批注") { ReviewOverview(connection: connection) }
+                    NavigationLink("阅读回顾与批注") { ReviewOverview(connection: connection).pageBar() }
                         .padding(.vertical, 12)
                 }
             }.studyRow(margin)

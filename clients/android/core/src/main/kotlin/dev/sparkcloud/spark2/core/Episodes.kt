@@ -688,26 +688,28 @@ class Episodes internal constructor(
         val (found, problem) = withContext(session.background) { SpeechScript.translated(texts, name, ArticleTranslation.BATCH, { ArticleTranslation.prompt(it, name) }, ask) }
         currentCoroutineContext().ensureActive()
         val desk = LocalLibrary.Desk.Article(id)
-        val (translations, text) = withContext(session.background) {
-            val good = found.entries.mapNotNull { (number, text) ->
-                val place = places.getOrNull(number - 1) ?: return@mapNotNull null
-                val piece = pieces[place]
-                if (TranslationRule.plausible(piece.source, text, piece.marker.startsWith("#")) && ArticleTranslation.fits(text, piece)) place to SpeechScript.chinesePunctuation(text) else null
+        val isRepair = pieces.any { it.isTranslated }
+        val translations = withContext(session.background) {
+            found.entries.mapNotNull { (number, text) ->
+                val piece = pieces[places.getOrNull(number - 1) ?: return@mapNotNull null]
+                ArticleTranslation.usable(text, piece, isRepair)?.let { piece.marker + piece.source to it }
             }.toMap()
-            good to ArticleTranslation.joined(pieces, good)
         }
         if (translations.isEmpty()) {
             // After an interruption the next try goes on behind these answers. Without one they would only come again.
             if (problem == null) library.forgetAnswers(desk)
-            throw problem ?: ModelClient.Failure("模型给的译文不能用，没有写进文章。可以换一个模型再试。")
+            problem?.let { throw it }
+            // The article has its translation. What the model leaves open is no reason for an error.
+            if (isRepair) return Outcome("其余译文都在，有${places.size}段模型没有译出", true)
+            throw ModelClient.Failure("模型给的译文不能用，没有写进文章。可以换一个模型再试。")
         }
         // What is there is worth keeping. Another try asks for the rest only, because it finds these in the text.
-        if (!(library.rewrite(id, material.text, text) ?: throw Gone())) throw ModelClient.Failure("翻译时正文改过了，译文没有写进去。请重试。")
+        val (placed, missing) = library.translate(id, translations) ?: throw Gone()
         library.forgetAnswers(desk)
+        if (placed == 0) throw ModelClient.Failure("翻译时正文改过了，译文没有写进去。请重试。")
         look(id)
         session.openLibrary()?.changed(id)
-        val missing = places.size - translations.size
-        if (problem != null) throw ModelClient.Failure("已配上${translations.size}段译文，还缺${missing}段：" + message(problem) + "重试只补缺的部分。")
+        if (problem != null && missing > 0) throw ModelClient.Failure("已配上${placed}段译文，还缺${missing}段：" + message(problem) + "重试只补缺的部分。")
         return Outcome("已配上中文译文" + if (missing == 0) "" else "，有${missing}段模型没有译出", true)
     }
 

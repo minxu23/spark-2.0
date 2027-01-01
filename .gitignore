@@ -31,3 +31,7 @@ local.properties
 signing.properties
 *.jks
 *.keystore
+
+# Research material belongs in the person's own library, never in this public repository.
+/reports/
+/research_notes/

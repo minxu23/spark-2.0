@@ -98,10 +98,10 @@ struct TopicsPage: View {
         .smallTitle("主题")
         .toolbar {
             if let back { ToolbarItem(placement: .topBarLeading) { Button("书架", systemImage: "chevron.backward", action: back).tint(Color.tone(.ink)) } }
-            ToolbarItem(placement: .topBarTrailing) { Button("搜索主题", image: .search) { step = .search }.tint(Color.tone(.ink)) }
         }
+        .pageTools { Button("搜索主题", image: .search) { step = .search }.tint(Color.tone(.ink)) }
         .subPage()
-        .navigationDestination(item: $step) { destination($0) }
+        .navigationDestination(item: $step) { destination($0).pageBar() }
         .counts(connection, episodes, into: $topics)
         .onChange(of: kind) { (shown, showsSingles) = (40, false) }
         .onChange(of: byFresh) { (shown, showsSingles) = (40, false) }
@@ -271,7 +271,7 @@ private struct TopicFindPage: View {
             .padding(.horizontal, 16).frame(minHeight: 46).background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23, style: .continuous))
             .padding(.horizontal, 21).padding(.vertical, 6).background(Color.tone(.paper))
         }
-        .navigationDestination(item: $topic) { TopicView(name: $0, connection: connection, episodes: episodes) }
+        .navigationDestination(item: $topic) { TopicView(name: $0, connection: connection, episodes: episodes).pageBar() }
         .counts(connection, episodes, into: $topics)
         .onAppear { if topic == nil { typing = true } }
     }
@@ -317,8 +317,8 @@ struct TopicView: View {
         .overlay { if articles?.isEmpty == true { Text("这个标签下已经没有文章").font(.callout).foregroundStyle(Color.tone(.muted)) } }
         .smallTitle(name)
         .subPage()
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+        .pageTools {
+            Group {
                 Menu("更多", systemImage: "ellipsis.circle") {
                     Picker("分类", selection: Binding(get: { kind }, set: { new in kind = new; Task { await episodes.setKind(name, new) } })) {
                         ForEach(Topics.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -327,7 +327,7 @@ struct TopicView: View {
             }
         }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
-        .navigationDestination(isPresented: $discussing) { DiscussionView(discussion: episodes.discussion(.tag(name))).countsAsReading() }
+        .navigationDestination(isPresented: $discussing) { DiscussionView(discussion: episodes.discussion(.tag(name))).countsAsReading().pageBar() }
         .sheet(item: $wish) { ReviewSheet(wish: $0, episodes: episodes) }
         .task(id: TopicsKey(connection, session)) { if let new = await episodes.topics() { (articles, kind) = (new.articles(on: name), new.kind(name)) } }
     }

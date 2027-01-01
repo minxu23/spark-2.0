@@ -11,16 +11,14 @@ struct MineView: View {
     @Environment(Place.self) private var place
     @Environment(SparkChrome.self) private var chrome
     @Environment(CatalogState.self) private var catalog
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.sparkMargin) private var margin
-    @Environment(\.sparkForm) private var form
     @State private var path = [AccountRoute]()
     @State private var adding = false
 
     private enum AccountRoute: String {
         case subscriptions, jobs, inbox, drafts, tasks, following, tracking, mac, service, sync
-        case progress, device, vault, settings, style, assistant, costs, about
+        case progress, device, vault, settings, style, assistant, costs
     }
 
     private var service: Connection? { connection.isLocal ? session.connection : connection }
@@ -36,15 +34,7 @@ struct MineView: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                SparkPageHeader(connection.isLocal ? t("本机资料库", "On this device") : connection.service.title) {
-                    Button { path.append(.settings) } label: {
-                        Image(systemName: "slider.horizontal.3").font(.system(size: 18))
-                            .frame(width: 44, height: 44).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(t("全部设置", "All settings"))
-                    .accessibilityIdentifier("spark.mine.settings")
-                }
+                SparkPageHeader(connection.isLocal ? t("本机资料库", "On this device") : connection.service.title) { EmptyView() }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 15) {
                         stats
@@ -53,9 +43,8 @@ struct MineView: View {
                         following
                         devices
                         records
-                        preferences
                         AccountGroup {
-                            link(.about, t("关于 Spark", "About Spark"), "info.circle", value: t("版本与许可", "Version & licenses"))
+                            link(.settings, t("全部设置", "All settings"), value: t("外观、模型、笔记导出", "Appearance, model, notes"))
                         }.padding(.top, 12)
                     }
                     .padding(.horizontal, margin)
@@ -69,7 +58,7 @@ struct MineView: View {
             .background(Color.tone(.paper))
             .navigationDestination(for: AccountRoute.self) { route in
                 destination(route)
-                    .toolbar(.visible, for: .navigationBar)
+                    .pageBar()
                     .toolbarBackground(Color.tone(.paper), for: .navigationBar)
             }
         }
@@ -112,25 +101,25 @@ struct MineView: View {
 
     private var starStat: some View {
         stat(t("星标", "Starred"), count: facets?.lists.map { connection.count(.starred, service: $0.starred) },
-             id: "starred", color: .sparkPair(0xA54A00, 0xFFDA10), enabled: connection.hasLists) { showShelf(.starred) }
+             id: "starred", enabled: connection.hasLists) { showShelf(.starred) }
     }
 
     private var laterStat: some View {
         stat(t("稍后再读", "Read later"), count: facets?.lists.map { connection.count(.later, service: $0.later) },
-             id: "later", color: .tone(.accent), enabled: connection.hasLists) { showShelf(.later) }
+             id: "later", enabled: connection.hasLists) { showShelf(.later) }
     }
 
     private var noteStat: some View {
         stat(t("笔记", "Notes"), count: facets?.lists.map { connection.count(.notes, service: $0.notes) } ?? connection.store.noted,
-             id: "notes", color: .sparkGreen) {
+             id: "notes") {
             if connection.hasLists { showShelf(.notes) } else { path.append(.progress) }
         }
     }
 
-    private func stat(_ title: String, count: Int?, id: String, color: Color = .tone(.ink),
+    private func stat(_ title: String, count: Int?, id: String,
                       enabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            AccountStat(title: title, count: count, color: color)
+            AccountStat(title: title, count: count)
                 .frame(maxWidth: .infinity, minHeight: 55)
                 .contentShape(.rect)
         }
@@ -155,22 +144,19 @@ struct MineView: View {
     private var content: some View {
         AccountGroup(t("内容", "Content")) {
             if let subscriptions {
-                link(.subscriptions, t("订阅管理", "Subscriptions"), "dot.radiowaves.left.and.right",
-                     value: t("\(subscriptions.feeds.count.formatted()) 个来源", "\(subscriptions.feeds.count.formatted()) sources"),
-                     color: .sparkAmber)
+                link(.subscriptions, t("订阅管理", "Subscriptions"),
+                     value: t("\(subscriptions.feeds.count.formatted()) 个来源", "\(subscriptions.feeds.count.formatted()) sources"))
             }
             if let episodes {
-                link(.jobs, t("整理任务", "Processing jobs"), "list.bullet.rectangle",
-                     value: episodes.open.isEmpty ? t("无进行中", "None active") : t("\(episodes.open.count.formatted()) 项进行中", "\(episodes.open.count.formatted()) active"),
-                     color: .sparkGreen)
+                link(.jobs, t("整理任务", "Processing jobs"),
+                     value: episodes.open.isEmpty ? t("无进行中", "None active") : t("\(episodes.open.count.formatted()) 项进行中", "\(episodes.open.count.formatted()) active"))
             }
-            link(.inbox, t("待提交", "Outbox"), "tray.and.arrow.up", value: inbox.waiting == 0 ? t("无", "None") : inbox.waiting.formatted(),
-                 color: .tone(form == .duo ? .signal : .muted))
+            link(.inbox, t("待提交", "Outbox"), value: inbox.waiting == 0 ? t("无", "None") : inbox.waiting.formatted())
             if let service, service.hasTasks {
-                link(.tasks, t("任务中心", "Service tasks"), "list.clipboard", value: service.service.title)
+                link(.tasks, t("任务中心", "Service tasks"), value: service.service.title)
             }
             if draftCount > 0 {
-                link(.drafts, t("没保存的修改", "Unsaved edits"), "square.and.pencil", value: draftCount.formatted())
+                link(.drafts, t("没保存的修改", "Unsaved edits"), value: draftCount.formatted())
             }
         }
     }
@@ -178,9 +164,9 @@ struct MineView: View {
     @ViewBuilder private var following: some View {
         if connection.isLocal || connection.hasBrief || connection.hasLists {
             AccountGroup(t("关注与跟踪", "Following")) {
-                link(.following, t("我的关注", "My follows"), "star.fill", color: .sparkStar)
+                link(.following, t("我的关注", "My follows"))
                 if let subscriptions {
-                    link(.tracking, t("跟踪设置", "Tracking settings"), "clock",
+                    link(.tracking, t("跟踪设置", "Tracking settings"),
                          value: subscriptions.isAutomatic ? t("打开时检查", "Check on open") : t("手动", "Manual"))
                 }
             }
@@ -190,14 +176,13 @@ struct MineView: View {
     private var devices: some View {
         AccountGroup(t("设备与服务", "Devices and services")) {
             if let mac = session.mac {
-                link(.mac, t("我的 Mac", "My Mac"), "desktopcomputer", value: macStatus(mac),
-                     color: .tone(form == .duo ? .signal : .muted))
+                link(.mac, t("我的 Mac", "My Mac"), value: macStatus(mac))
             }
             link(.service, service == nil ? t("连接 Team 或 Cloud", "Connect Team or Cloud") : t("已连接服务", "Connected service"),
-                 "cloud", value: service?.service.title)
+                 value: service?.service.title)
             if service != nil {
                 let sync = session.librarySync
-                link(.sync, t("资料库同步", "Library sync"), "arrow.triangle.2.circlepath",
+                link(.sync, t("资料库同步", "Library sync"),
                      value: sync?.isPossible == true ? (sync?.isOn == true ? t("开启", "On") : t("关闭", "Off")) : t("不可用", "Unavailable"))
             }
         }
@@ -213,47 +198,26 @@ struct MineView: View {
 
     private var records: some View {
         AccountGroup(t("资料管理", "Library management")) {
-            link(.progress, t("笔记与进度", "Notes and progress"), "note.text",
-                 value: t("\(connection.store.noted.formatted()) 篇有笔记", "\(connection.store.noted.formatted()) with notes"))
             if session.hasLibrary {
-                link(.device, t("本机数据", "On-device data"), "internaldrive",
+                link(.device, t("本机数据", "On-device data"),
                      value: connection.isLocal ? facets.map { t("\($0.total.formatted()) 篇", "\($0.total.formatted()) items") } : nil)
             }
             if let cloud = connection.cloudWords {
                 Button { showShelf(.cloud) } label: {
-                    AccountRow(label: t("云端与下载", "Cloud and downloads"), icon: "cloud.and.arrow.down", value: cloud, chevron: true)
+                    AccountRow(label: t("云端与下载", "Cloud and downloads"), value: cloud, chevron: true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("spark.mine.cloud")
             }
-            link(.vault, t("保险箱", "Vault"), vault.isOpen ? "lock.open" : "lock",
+            link(.vault, t("保险箱", "Vault"),
                  value: vault.count == nil ? nil : vault.isOpen ? t("已解锁", "Unlocked") : t("已锁定", "Locked"))
         }
     }
 
-    private var preferences: some View {
-        AccountGroup(t("设置", "Settings")) {
-            preferenceLinks
-        }
-    }
-
-    @ViewBuilder private var preferenceLinks: some View {
-        link(.style, t("阅读与外观", "Reading and appearance"), "sun.max",
-             value: scheme == .dark ? t("深色", "Dark") : t("浅色", "Light"))
-        if let episodes {
-            link(.assistant, t("助手与模型", "Assistant and model"), "sparkles",
-                 value: episodes.assistant.choice.map { ModelChoice.short($0.model) } ?? t("未设置", "Not set"))
-        }
-        link(.costs, t("联网与花费", "Network and costs"), "slider.horizontal.3")
-    }
-
-    private func link(_ route: AccountRoute, _ label: String, _ icon: String, value: String? = nil,
-                      color: Color = .tone(.muted)) -> some View {
-        NavigationLink(value: route) {
-            AccountRow(label: label, icon: form == .duo ? nil : icon, value: value, color: color, chevron: true)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("spark.mine." + route.rawValue)
+    private func link(_ route: AccountRoute, _ label: String, value: String? = nil) -> some View {
+        NavigationLink(value: route) { AccountRow(label: label, value: value, chevron: true) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("spark.mine." + route.rawValue)
     }
 
     // Resolve each destination independently so the view builder does not infer one large conditional type.
@@ -305,8 +269,6 @@ struct MineView: View {
             return AnyView(AssistantView(assistant: episodes.assistant))
         case .costs:
             return AnyView(SpendingPage().formPage(appearance.palette).sparkDetailColumn(.form).centred())
-        case .about:
-            return AnyView(AccountAboutView())
         }
     }
 
@@ -327,7 +289,6 @@ struct MineView: View {
 private struct AccountStat: View {
     let title: String
     let count: Int?
-    let color: Color
     @ScaledMetric(relativeTo: .title3) private var numberSize: CGFloat = 22
     @ScaledMetric(relativeTo: .footnote) private var labelSize: CGFloat = 13
 
@@ -335,7 +296,7 @@ private struct AccountStat: View {
         VStack(spacing: 3) {
             Text(count?.formatted() ?? "—")
                 .font(.system(size: numberSize, weight: .medium)).monospacedDigit()
-                .foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.65)
+                .foregroundStyle(Color.tone(.ink)).lineLimit(1).minimumScaleFactor(0.65)
             Text(title).font(.system(size: labelSize))
                 .foregroundStyle(Color.tone(.muted)).multilineTextAlignment(.center)
         }
@@ -377,56 +338,11 @@ private struct AllSettingsView: View {
     /// The service that was connected, whether or not its library is the one shown.
     private var service: Connection? { connection.isLocal ? session.connection : connection }
 
-    /// The library of this phone, with what a connected service adds to it.
+    /// What the page before this one does not have: subscriptions, tasks, devices and the service are there.
     @ViewBuilder private var library: some View {
-        Section {
-            if let subscriptions = session.subscriptions {
-                CardLink { SubscriptionsView(subscriptions: subscriptions).subPage() } label: {
-                    LabeledContent("订阅", value: subscriptions.feeds.isEmpty ? "无" : "\(subscriptions.feeds.count)个")
-                }
-            }
-            if let episodes = session.episodes {
-                CardLink { JobsView(episodes: episodes).subPage() } label: {
-                    LabeledContent("整理任务", value: episodes.open.isEmpty ? "无" : "\(episodes.open.count)个")
-                }
-            }
-            waiting
-            if let service, service.hasTasks { tasks(service) }
-        } header: {
-            VStack(alignment: .leading, spacing: 22) {
-                Text(simplified: state).font(.meta).foregroundStyle(Color.tone(.muted)).modifier(HeadLine())
-                CardHead("内容")
-            }
-        }
-        .listRowBackground(Color.tone(.soft))
-        drafts
-        if let sync = session.librarySync, sync.isPossible, let title = service?.service.title { LibrarySyncSection(sync: sync, service: title) }
-        if let mac = session.mac { MacSection(mac: mac) { adding = true } }
-        NotesSection(connection: connection)
-        Section {
-            if let service {
-                CardLink { ServicePage().subPage() } label: {
-                    LabeledContent(service.service.title, value: "已连接")
-                }
-            } else {
-                // The welcome page says the same, but nobody who is in the library comes there.
-                if session.restoring {
-                    HStack(spacing: 10) { ProgressView(); Text("正在连接上次的服务…") }.foregroundStyle(Color.tone(.muted))
-                } else if let problem = session.restoreProblem {
-                    Text(simplified: problem).foregroundStyle(Color.tone(.warm)).padding(.vertical, 4)
-                    Button("重新连接", action: session.restore)
-                    GiveUpButton()
-                } else if session.isExpired {
-                    Text("上次的服务授权已到期。重新配对后可以接着用，也可以放弃它，只用本机资料库。").foregroundStyle(Color.tone(.muted))
-                    GiveUpButton()
-                }
-                Button("连接 Team 或 Cloud") { adding = true }
-            }
-        } header: {
-            CardHead("服务")
-        }
-        .listRowBackground(Color.tone(.soft))
         preferences
+        NotesSection(connection: connection)
+        Section { CardLink("关于 Spark") { AccountAboutView() } }.listRowBackground(Color.tone(.soft))
     }
 
     @ViewBuilder private var preferences: some View {
@@ -445,10 +361,12 @@ private struct AllSettingsView: View {
                 }
             }
         } header: {
-            CardHead("设置")
+            VStack(alignment: .leading, spacing: 22) {
+                Text(simplified: state).font(.meta).foregroundStyle(Color.tone(.muted)).modifier(HeadLine())
+                CardHead("阅读与模型")
+            }
         }
         .listRowBackground(Color.tone(.soft))
-        about
     }
 
     /// How much is here, and whether it is kept with a service.
@@ -475,7 +393,11 @@ private struct AllSettingsView: View {
     }
 
     @ViewBuilder private var keptAlone: some View {
-        Section { CardLink("阅读与外观") { StyleView(sample: true).subPage() } }.listRowBackground(Color.tone(.soft))
+        Section {
+            CardLink("阅读与外观") { StyleView(sample: true).subPage() }
+            CardLink("联网与花费") { SpendingPage().sparkDetailColumn(.form).subPage() }
+        }
+        .listRowBackground(Color.tone(.soft))
         NotesSection(connection: connection)
         ServiceSettings(connection: connection)
     }
@@ -531,8 +453,8 @@ private struct PageMargins: ViewModifier {
     }
 }
 
-/// The parts of a form as the prototype draws them: cards with corners of 16, rows of 50, 22 between the parts.
-/// The list of the system gives its cards corners of its own, so these are drawn here. Before iOS 18 it stays that list.
+/// The parts of a form as rows of 50 with a line below each, like the page that leads here, and 22 between the parts.
+/// Before iOS 18 it stays the list of the system.
 private struct CardForm<Content: View>: View {
     @ViewBuilder var content: Content
 
@@ -546,13 +468,12 @@ private struct CardForm<Content: View>: View {
                             if !section.content.isEmpty {
                                 VStack(spacing: 0) {
                                     ForEach(section.content) { row in
-                                        if row.id != section.content.first?.id { Color.tone(.rule).frame(height: 1).padding(.horizontal, 14) }
-                                        row.padding(.vertical, 4).frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).padding(.horizontal, 14)
+                                        row.padding(.vertical, 4).frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                                        Rule()
                                     }
                                 }
-                                .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
-                            section.footer.font(.footnote).padding(.horizontal, 14)
+                            section.footer.font(.footnote)
                         }
                     }
                 }
@@ -601,7 +522,7 @@ struct CardLink<Destination: View, Label: View>: View {
 
     var body: some View {
         if isInCards {
-            NavigationLink(destination: destination) {
+            NavigationLink(destination: { destination().pageBar() }) {
                 HStack(spacing: 11) {
                     label().frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.muted)).accessibilityHidden(true)
@@ -610,7 +531,7 @@ struct CardLink<Destination: View, Label: View>: View {
             }
             .buttonStyle(.plain)
         } else {
-            NavigationLink(destination: destination, label: label)
+            NavigationLink(destination: { destination().pageBar() }, label: label)
         }
     }
 }
@@ -762,28 +683,6 @@ private struct ServiceSettings: View {
             FormWords("只有你确认的提交、保存、移到废纸篓、任务操作、你自己的阅读记录和你打开的资料库同步，会改动服务上的资料。")
         }
         .listRowBackground(Color.tone(.soft))
-    }
-}
-
-/// The connected service, on a page of its own beside the library of this phone.
-private struct ServicePage: View {
-    @Environment(MobileSession.self) private var session
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        Form {
-            if let service = session.connection {
-                ServiceFacts(connection: service)
-                NotesSection(connection: service)
-                ServiceSettings(connection: service)
-            }
-        }
-        .labeledContentStyle(QuietContent()).fontWeight(.medium)
-        .formPage(appearance.palette)
-        .sparkDetailColumn(.form)
-        .centred()
-        .smallTitle(session.connection?.service.title ?? "服务")
-        .onChange(of: session.connection == nil) { if session.connection == nil { dismiss() } }
     }
 }
 

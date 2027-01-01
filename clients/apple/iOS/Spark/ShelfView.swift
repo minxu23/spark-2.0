@@ -395,7 +395,7 @@ private struct OpenedListing: View {
             ForEach(connection.opened, id: \.key) { item in
                 let chosen = marks && selection == item.key
                 PlainRow(item.title, [connection.isLocal ? connection.facts(of: item) : "", item.at.formatted(.relative(presentation: .named))].filter { !$0.isEmpty }.joined(separator: "，"), isBold: chosen)
-                .accessibilityAddTraits(.isButton).itemRow(item.key, selected: chosen)
+                .accessibilityAddTraits(.isButton).itemRow(item.key, selected: chosen, isLast: item.key == connection.opened.last?.key)
             }
         }
         .pageList()

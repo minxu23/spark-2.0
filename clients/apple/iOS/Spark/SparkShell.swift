@@ -38,7 +38,7 @@ struct SparkShell: View {
                     ZStack(alignment: .trailing) {
                         VStack(spacing: 0) {
                             pages
-                                .modifier(ContentToolbar(horizontal: form == .duo && chrome.headers[place.tab] == .native))
+                                .modifier(ContentToolbar(horizontal: form == .duo && chrome.hasSystemBar(place.tab)))
                                 .undoes()
                             if form == .phone && !place.isPicking && !focused {
                                 SparkNavigation()
@@ -253,7 +253,7 @@ private struct SparkRail: View {
 
     // The system may add a location glyph above the network dial. Reserve its
     // tallest footprint on both screens and keep tools on the dial's axis.
-    private var top: CGFloat { max(12, 176 - insets.top) }
+    private var top: CGFloat { max(12, 206 - insets.top) }
     private var axisInset: CGFloat { 6 }
 
     var body: some View {

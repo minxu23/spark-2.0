@@ -430,13 +430,14 @@ private struct GatheredExtras: View {
     let open: (Talk) -> Void
 
     var body: some View {
-        ForEach(pages.filter { $0.role != .overview }) { page in row(page) }
+        let nonOverviews = pages.filter { $0.role != .overview }
+        ForEach(nonOverviews) { page in row(page, isLast: page.id == nonOverviews.last?.id) }
         let summaries = pages.filter { $0.role == .overview }
         if !summaries.isEmpty {
             DisclosureGroup {
                 ForEach(summaries) { page in
                     let action = kind == .podcast ? "阅读节目总结" : page.track == nil ? "阅读大会总结" : "阅读分会总结"
-                    row(page, action: action)
+                    row(page, action: action, isLast: page.id == summaries.last?.id)
                 }
             } label: {
                 Text(historyTitle).font(.subheadline).frame(minHeight: 44, alignment: .leading)
@@ -445,7 +446,7 @@ private struct GatheredExtras: View {
         }
     }
 
-    private func row(_ page: Talk, action: String? = nil) -> some View {
+    private func row(_ page: Talk, action: String? = nil, isLast: Bool) -> some View {
         Button { open(page) } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
@@ -458,7 +459,7 @@ private struct GatheredExtras: View {
             .multilineTextAlignment(.leading)
             .frame(minHeight: 44).contentShape(.rect)
         }
-        .buttonStyle(.plain).linedRow(top: 4, bottom: 4)
+        .buttonStyle(.plain).linedRow(top: 4, bottom: 4, isLast: isLast)
     }
 }
 

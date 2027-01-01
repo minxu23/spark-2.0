@@ -52,7 +52,7 @@ struct NotedPage: View {
         .modifier(RowQuestions(connection: connection, work: work, items: list.items))
         .besidePages(.notes, search: "搜索读书笔记") { place.search(ShelfFilter(list: .notes), isPhone: width == .compact) }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
-        .navigationDestination(item: $article) { ArticleNotesPage(connection: connection, item: $0.item) }
+        .navigationDestination(item: $article) { ArticleNotesPage(connection: connection, item: $0.item).pageBar() }
         .task(id: connection.stamp) {
             // Not with every letter of a note.
             if list.loaded { try? await Task.sleep(for: .milliseconds(400)) }
@@ -141,7 +141,8 @@ struct NotedPage: View {
             .lettered(.fine).foregroundStyle(Color.tone(.muted)).padding(.top, 9)
         }
         .foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading)
-        .noteBox()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
     }
 }
 
@@ -195,7 +196,7 @@ struct ArticleNotesPage: View {
             }
             .listRowInsets(EdgeInsets(top: 0, leading: margin, bottom: 0, trailing: margin)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
             ForEach(quotes) { quote in
-                passage(quote)
+                passage(quote, isLast: quote.id == quotes.last?.id)
                     .listRowInsets(EdgeInsets(top: 0, leading: margin, bottom: 0, trailing: margin)).listRowSeparator(.hidden).listRowBackground(PageRowGround())
             }
         }
@@ -261,7 +262,7 @@ struct ArticleNotesPage: View {
         }
     }
 
-    private func passage(_ quote: LookBack.Quote) -> some View {
+    private func passage(_ quote: LookBack.Quote, isLast: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { opened = connection.page(of: quote) } label: {
                 Text(simplified: quote.words.isEmpty ? "找不到这处原文" : QuoteMarkup.isMarked(quote.words) ? QuoteMarkup.plain(quote.words) : quote.words)
@@ -280,7 +281,7 @@ struct ArticleNotesPage: View {
             }
         }
         .padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1) }
+        .overlay(alignment: .bottom) { if !isLast { Rule() } }
         .contextMenu { Button(quote.note.isEmpty ? "写批注" : "改批注", systemImage: "pencil") { note(quote) } }
     }
 

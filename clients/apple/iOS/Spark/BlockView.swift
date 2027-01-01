@@ -196,11 +196,19 @@ private struct PictureView: View {
         Group {
             if let address = ArticleBlock.webAddress(source) {
                 // Loading it here would tell another site what is being read.
-                Link(destination: address) {
-                    Text("图片没有存下：\(alt.isEmpty ? address.host() ?? "外部图片" : alt)（在浏览器打开）").multilineTextAlignment(.leading)
-                        .frame(minHeight: 44).contentShape(.rect)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(simplified: "图片没有存下" + (alt.isEmpty ? "" : "：\(alt)")).foregroundStyle(Color.tone(.muted)).padding(.top, 10)
+                    HStack(spacing: 20) {
+                        if let clipper = page.clipper {
+                            let isFetching = clipper.fetching.contains(page.item.id)
+                            Button(isFetching ? "正在下载…" : "下载图片") { Task { await clipper.fetchPictures(page.item.id) } }.disabled(isFetching).frame(minHeight: 44)
+                        }
+                        Link("在浏览器打开", destination: address).frame(minHeight: 44)
+                    }
                 }
-                .font(.callout)
+                .buttonStyle(RoomyButton())
+                .font(.callout).padding(.horizontal, 14).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             } else if let picture {
                 Button { if let name = ArticleBlock.attachment(source) { marking.file = .init(name: name) } } label: {
                     Image(uiImage: picture).resizable().scaledToFit()

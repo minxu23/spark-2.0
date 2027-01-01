@@ -28,7 +28,7 @@ import kotlinx.serialization.encodeToString
  * The rules are those of `Subscriptions.swift`.
  */
 class Subscriptions internal constructor(private val library: LocalLibrary, load: FeedSource.Load, private val session: MobileSession) {
-    /** Android asks for an explicit selection. Legacy callers can still use direct ingestion. */
+    /** Off in Spark: what a subscription brings goes to the shelf at once. */
     fun requireSelection() { selection = true }
     private var selection = false
     private val confirmations = Mutex()
@@ -346,6 +346,8 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     /** Asks the sources that were not asked for an hour, when the person wants that. */
     suspend fun checkIfDue(now: Long = session.now()) {
         fun isRecent(moment: Long?) = moment != null && abs(now - moment) < HOUR
+        // What an older version left waiting goes to the shelf, also when nothing is asked.
+        if (round == null && open() && hasBacklog()) ask(emptySet())
         // A round that is going on asks them, or was stopped on purpose.
         if (round != null || isRecent(stopped) || !open() || !state.value.isAutomatic || round != null) return
         val due = state.value.feeds.filter { !it.paused && !isRecent(it.attempted) && !isRecent(tried[it.id]) }.map { it.id }.toSet()
@@ -390,7 +392,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
             if (stops != before) return
             rest = rest - going.done
         }
-        if (rest.isEmpty()) return
+        if (rest.isEmpty() && !hasBacklog()) return
         val new = Round()
         round = new
         // It begins also when it is stopped at once, or the round would never be taken away.
@@ -411,14 +413,61 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         going.job.cancel()
     }
 
+    private fun hasBacklog() = !selection && state.value.feeds.any { it.pending.isNotEmpty() }
+
+    /**
+     * Older versions kept new items back until the person chose them. They go to the shelf, also those of paused sources.
+     * Nobody asked for a transcript or a summary of them, so none is made. What cannot be stored goes on waiting.
+     */
+    private suspend fun shelveBacklog(): Int = if (!hasBacklog()) 0 else confirmations.withLock {
+        withContext(NonCancellable) {
+            var count = 0
+            for (id in state.value.feeds.map { it.id }) {
+                val waiting = feed(id)?.pending.orEmpty()
+                if (waiting.isEmpty()) continue
+                val done = mutableSetOf<FeedItem>()
+                var stored = 0
+                var problem: String? = null
+                for ((place, item) in waiting.withIndex()) {
+                    // Left meanwhile.
+                    val source = feed(id) ?: break
+                    val at = session.now() - place
+                    try {
+                        if (library.take(item, source, minOf(item.published ?: at, at)) != null) stored += 1
+                        done += item
+                    } catch (trouble: LocalLibrary.Problem) {
+                        problem = trouble.words
+                        break
+                    }
+                }
+                count += stored
+                val now = feed(id)
+                if (now != null && done.isNotEmpty() && !save(now.copy(pending = now.pending.filterNot { it in done }, arrived = if (stored > 0) session.now() else now.arrived))) break
+                if (problem != null) {
+                    _state.update { it.copy(problem = problem) }
+                    break
+                }
+            }
+            if (count > 0) try { follow() } catch (_: LocalLibrary.Problem) {}
+            count
+        }
+    }
+
     private suspend fun run(ids: Set<String>, round: Round) {
+        val shelved = shelveBacklog()
         val asked = state.value.feeds.filter { !it.paused && it.id in ids }
-        if (asked.isEmpty()) return
+        if (asked.isEmpty()) {
+            if (shelved > 0) withContext(NonCancellable) {
+                tell(summary(shelved, 0, emptyList(), 1))
+                finish()
+            }
+            return
+        }
         _state.update { it.copy(progress = Progress(0, asked.size)) }
         withContext(NonCancellable) {
             try { disk { folder.makeFolder(); File(folder, "begun").replace("${begun().first + 1} ${session.now()}".toByteArray()) } } catch (_: IOException) {}
         }
-        var new = 0
+        var new = shelved
         var left = 0
         var done = 0
         val failed = mutableListOf<String>()

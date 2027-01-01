@@ -159,10 +159,7 @@ struct MarkedDrawing: Equatable {
         }
         for mark in marks {
             guard let range = map.view(mark.range) else { continue }
-            result.addAttribute(.backgroundColor, value: NSColor(Theme.mark), range: range)
-            if mark.noted {
-                result.addAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue, .underlineColor: NSColor(Theme.gold)], range: range)
-            }
+            result.addAttribute(.backgroundColor, value: NSColor(mark.noted ? Theme.noted : Theme.mark), range: range)
             // A web address inside a mark still opens.
             result.enumerateAttribute(.link, in: range) { link, part, _ in
                 if link == nil, let own = URL(string: "\(Self.scheme):///\(mark.id)") { result.addAttribute(.link, value: own, range: part) }

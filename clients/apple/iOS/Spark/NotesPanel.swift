@@ -238,7 +238,7 @@ struct NoteEditor: View {
             VStack(alignment: .leading, spacing: 12) {
                 // Very large letters need the room for the note.
                 if !size.isAccessibilitySize, let quote = (marked ?? page.marked(endingWith: id))?.quote ?? highlight?.quote {
-                    ScrollView { Text(simplified: quote).font(.passage(quoteSize)).foregroundStyle(Color.tone(.muted)).frame(maxWidth: .infinity, alignment: .leading) }
+                    ScrollView { Text(verbatim: quote).font(.passage(quoteSize)).foregroundStyle(Color.tone(.muted)).quotedLettering().frame(maxWidth: .infinity, alignment: .leading) }
                         .frame(maxHeight: 110).fixedSize(horizontal: false, vertical: true)
                 }
                 if highlight?.doubled == true { Text("另一台设备也改过这条。这里是那台设备写的，你写的另存成了一条。").font(.meta).foregroundStyle(Color.tone(.warm)) }
