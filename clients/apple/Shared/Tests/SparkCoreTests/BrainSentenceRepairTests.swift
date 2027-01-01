@@ -117,6 +117,19 @@ import Testing
         #expect(report.versions?.signingComplete == false)
     }
 
+    /// A rewrite may split a passed entry into its sentences.
+    @Test func piecesOfAPassedEntryAreNotAppendedAgain() {
+        func paragraph(_ texts:[String], analysis:String) -> P.AtomicParagraphInput {
+            .init(kind:nil, analysisKind:"观点", observations:texts.map { .init(text:$0, cardIDs:["F1"]) },
+                  analysis:analysis, dependsOn:nil)
+        }
+        let old = paragraph(["一号机功耗下降。记录限定冬季。"], analysis:"旧推论。")
+        let new = paragraph(["一号机功耗下降。","记录限定冬季。","二号机功耗下降。"], analysis:"新推论。")
+        let spliced = P.splice(old, new, failed:["A"], counterOpen:true)
+        #expect(spliced.observations.map(\.text) == ["一号机功耗下降。记录限定冬季。","二号机功耗下降。"])
+        #expect(spliced.analysis == "新推论。")
+    }
+
     @Test func aQuotationWithoutASpeakerNeverPasses() {
         #expect(P.wordingFaults(["该文指出损耗正在下降。"]).map(\.index) == [0])
         #expect(P.wordingFaults(["运行记录写明一号机功耗下降。","有关冷却侧的原话是“几乎到了拐点”。"]).map(\.index) == [1])

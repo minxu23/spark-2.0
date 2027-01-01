@@ -195,7 +195,7 @@ extension ResearchPipeline {
 
     /// Keep what passed, take the rewrite only where the review failed. With no
     /// failed part, an open counter lets the rewrite stand as a whole.
-    private static func splice(_ old: AtomicParagraphInput?, _ new: AtomicParagraphInput,
+    static func splice(_ old: AtomicParagraphInput?, _ new: AtomicParagraphInput,
                                failed: [String], counterOpen: Bool) -> AtomicParagraphInput {
         guard let old, !failed.isEmpty else { return new }
         func isFailed(_ i: Int) -> Bool { failed.contains("O\(i + 1)") }
@@ -203,7 +203,12 @@ extension ResearchPipeline {
         let slots = old.observations.count - passed.count
         // Rewrites are what is not a passed sentence, whatever order they came
         // in. A paraphrase of a passed one is recognised by its cards.
-        var candidates = new.observations.filter { entry in !passed.contains { $0.text == entry.text } }
+        // So is a piece of one: a rewrite that splits a passed entry into
+        // sentences must not append them after it.
+        var candidates = new.observations.filter { entry in
+            let text = substance(entry.text)
+            return !passed.contains { substance($0.text).contains(text) }
+        }
         for keep in passed where candidates.count > slots {
             if let i = candidates.firstIndex(where: { Set($0.cardIDs) == Set(keep.cardIDs) }) { candidates.remove(at: i) }
         }
