@@ -106,7 +106,9 @@ struct BrainWatchList: View {
     }
 
     private func update(_ change:(inout SparkBrain.Tracking)->Void) {
-        guard var state = preferences, scope == state.scope else { return }
+        // 「今天」 may have written since this page was opened.
+        let latest = UserDefaults.standard.data(forKey:key).flatMap { try? JSONDecoder().decode(SparkBrain.Tracking.self,from:$0) }
+        guard var state = latest ?? preferences, scope == state.scope else { return }
         change(&state)
         guard let data = try? JSONEncoder().encode(state) else { error = "未能保存，请检查存储后重试。"; return }
         UserDefaults.standard.set(data,forKey:key)

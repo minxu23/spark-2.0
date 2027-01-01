@@ -76,7 +76,15 @@ data class ReadingRecord internal constructor(
     internal val pages: Map<String, Int> = emptyMap(),
     internal val tagged: ArticleTags? = null,
     internal val drafts: Map<String, ParagraphDraft> = emptyMap(),
+    /** How far the person read an article of their own Mac, on whichever device that was last. */
+    internal val personalReading: MacShare.Reading? = null,
+    /** It was read on here, and the Mac does not know yet. */
+    internal val pendingReading: Boolean = false,
 ) {
+    /** An article that was read here before both sides spoke of it has its place only. */
+    internal fun readingForMac(now: Long): MacShare.Reading? = personalReading?.takeIf { it.isValid(now) }
+        ?: part?.let { part -> moved?.let { MacShare.Reading(part.toDouble(), it * 1000) } }?.takeIf { it.isValid(now) }
+
     val hasNotes get() = highlights.isNotEmpty() || reflection.isNotEmpty()
 
     operator fun get(flag: ReadingFlag): LocalFlag? = when (flag) { ReadingFlag.READ -> read; ReadingFlag.STARRED -> starred; ReadingFlag.LATER -> later }

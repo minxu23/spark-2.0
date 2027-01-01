@@ -104,6 +104,8 @@ class MacSync internal constructor(internal val session: MobileSession, internal
         val content: String? = null,
         /** A request that may have arrived without an answer, by the digest of what it says. */
         val request: Request? = null,
+        /** The same for how far the person read. */
+        val readingRequest: Request? = null,
         /** What the Mac could not take, by the digest of what was tried. */
         val refused: String? = null,
         val missed: List<String>? = null,
@@ -324,8 +326,8 @@ class MacSync internal constructor(internal val session: MobileSession, internal
             _state.update { it.copy(isAway = false, problem = null) }
             var receipt: String? = null
             try {
-                val (deferred, downloadOnly) = take(client)
-                if (!downloadOnly && upload(client, deferred)) {
+                val (deferred, downloadOnly, supportsReading) = take(client)
+                if (!downloadOnly && upload(client, deferred, supportsReading)) {
                     // The Mac's list is the same as before for it, not for this phone.
                     contents.stamp = null
                     take(client)
@@ -396,7 +398,7 @@ class MacSync internal constructor(internal val session: MobileSession, internal
         }
     }
 
-    private suspend fun take(client: MacClient): Pair<Set<String>, Boolean> {
+    private suspend fun take(client: MacClient): Triple<Set<String>, Boolean, Boolean> {
         val list = list(client)
         _state.update { it.copy(isWaiting = false) }
         if (list.library != contents.library) {
@@ -418,12 +420,12 @@ class MacSync internal constructor(internal val session: MobileSession, internal
         }
         contents.name = list.name
         _state.update { it.copy(name = list.name) }
-        val items = list.items ?: return emptySet<String>() to list.downloadOnly
+        val items = list.items ?: return Triple(emptySet(), list.downloadOnly, list.supportsReading)
         // Do not write back against an incomplete baseline, even if other rows succeeded.
         val deferred = take(items, if (list.downloadOnly) emptyList() else list.gone.orEmpty(), client)
         contents.stamp = list.stamp.takeIf { deferred.isEmpty() }
         if (deferred.isNotEmpty()) _state.update { it.copy(problem = "有${deferred.size}篇还没同步完，稍后会自动重试。") }
-        return deferred to list.downloadOnly
+        return Triple(deferred, list.downloadOnly, list.supportsReading)
     }
 
     private suspend fun take(items: List<MacShare.Row>, gone: List<String>, client: MacClient): Set<String> {
@@ -662,23 +664,29 @@ class MacSync internal constructor(internal val session: MobileSession, internal
                     continue
                 }
                 // The cable brought it, or the person marked the same words here.
+                // With another number of these words than on the Mac, nobody can say that it was taken away here.
                 val place = places[mark.key]
+                if (place == null) {
+                    misses = true
+                    continue
+                }
                 val same = highlights.indexOfFirst { have ->
-                    have.id !in used && have.quote == mark.quote && (before[mark.key] != null || place == null || place.paragraph == have.paragraph && place.leaf == have.leaf && place.start == have.start)
+                    have.id !in used && have.quote == mark.quote && place.paragraph == have.paragraph && place.leaf == have.leaf && place.start == have.start
                 }
                 if (same >= 0) {
                     linked[mark.key] = highlights[same].id
                     used += highlights[same].id
                     highlights[same] = noted(highlights[same], mark.note, before[mark.key]?.note.orEmpty())
-                } else if (before[mark.key] != null) {
-                    // It was here once, so it was taken away here.
+                } else if (pair.base == null && before[mark.key] != null) {
+                    // Only what a cable brought was surely here once, so it was taken away here.
+                    // One that the Mac told of may still be waiting for its place.
                     linked[mark.key] = UUID.randomUUID().toString()
-                    if (pair.base == null) absent += mark.key
-                } else if (place != null) {
+                    absent += mark.key
+                } else {
                     linked[mark.key] = place.id
                     used += place.id
                     highlights += place
-                } else misses = true
+                }
             }
             val now = state.marks.mapTo(HashSet()) { it.key }
             for ((mark, id) in linked.toMap()) if (mark !in now) {
@@ -695,10 +703,23 @@ class MacSync internal constructor(internal val session: MobileSession, internal
             if (tags.toSet() != record.tags.toSet()) new = new.tagging { with(tags) }
             if (state.starred != old.starred || base == null && state.starred) new = new.copy(starred = if (state.starred) LocalFlag(true, false) else null)
             if (state.later != old.later || base == null && state.later) new = new.copy(later = if (state.later) LocalFlag(true, false) else null)
-            new
+            val reading = state.reading
+            val clock = session.now()
+            if (reading == null || !reading.isValid(clock) || pair.text != row.text || pair.rev != entry.rev || pair.isHeld) new
+            else {
+                val own = record.personalReading
+                when {
+                    own == reading -> new.copy(pendingReading = false)
+                    // What was read here while the Mac was away counts, also with a slow clock.
+                    record.pendingReading && own != null -> if (own.updated > reading.updated) new else new.copy(personalReading = own.copy(updated = reading.updated + 1))
+                    reading.updated > (record.readingForMac(clock)?.updated ?: 0) ->
+                        new.copy(personalReading = reading, part = reading.fraction.toFloat(), moved = reading.updated / 1000, section = null, places = record.places - ReadingSection.BODY)
+                    else -> new
+                }
+            }
         }
         if (!kept) throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CLOSED)
-        return pair.copy(state = one.token, base = state.copy(first = null), marks = linked, misses = misses, absent = absent)
+        return pair.copy(state = one.token, base = state.copy(first = null, reading = state.reading?.takeIf { it.isValid(session.now()) }), marks = linked, misses = misses, absent = absent)
     }
 
     /** What the person may want to know of, by title. */
@@ -717,7 +738,7 @@ class MacSync internal constructor(internal val session: MobileSession, internal
     // From the phone to the Mac
 
     /** True when the Mac has something new, so that its list is worth another look. */
-    private suspend fun upload(client: MacClient, deferred: Set<String>): Boolean {
+    private suspend fun upload(client: MacClient, deferred: Set<String>, supportsReading: Boolean): Boolean {
         val store = session.openLibrary()?.store ?: return false
         // Everything would look taken away.
         if (!store.isReadable()) {
@@ -756,6 +777,7 @@ class MacSync internal constructor(internal val session: MobileSession, internal
                                   base = MacShare.State(), marks = emptyMap(), state = "", absent = emptyList(), missed = null)
                 }
                 if (change(entry, client)) sent = true
+                if (supportsReading && reading(entry, store, client)) sent = true
                 if (note(entry, store, client)) sent = true
                 if (contents.pairs[entry.id]?.let { it.refused != null || it.missed != null } == true) miss()
             } catch (problem: ReadingProblem) {
@@ -886,6 +908,26 @@ class MacSync internal constructor(internal val session: MobileSession, internal
     private fun ReadingStore.flushForMac() {
         flush()
         if (problem.value != null) throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.DISK)
+    }
+
+    /** How far the person read. It goes only with a text that both sides have. */
+    private suspend fun reading(entry: LocalLibrary.Entry, store: ReadingStore, client: MacClient): Boolean {
+        val pair = contents.pairs[entry.id] ?: return false
+        val base = pair.base ?: return false
+        if (pair.text.isEmpty() || pair.rev != entry.rev || pair.isHeld || pair.state == "?") return false
+        val key = ShelfItem.Key(ResourceKind.DOC, entry.id)
+        val reading = store.record(key).readingForMac(session.now()) ?: return false
+        if (reading.updated <= (base.reading?.updated ?: 0)) return false
+        // An older Mac has to refuse this rather than take it for an empty article, so nothing of an article goes along.
+        val digest = "reading:${pair.text}:${reading.updated}:${reading.fraction}"
+        val request = pair.readingRequest?.takeIf { it.digest == digest } ?: Request(UUID.randomUUID().toString(), digest)
+        contents.pairs[entry.id] = pair.copy(readingRequest = request)
+        save()
+        val done: MacShare.Done = client.call("change", fields("id" to text(entry.id), "base" to text(pair.text), "request" to text(request.id), "reading" to payload(reading)))
+        contents.pairs[entry.id]?.let { contents.pairs[entry.id] = it.copy(readingRequest = null) }
+        if (done.outcome != "written") return false
+        store.change(key, shows = false, tells = false) { if (it.personalReading == reading) it.copy(pendingReading = false) else it }
+        return true
     }
 
     private suspend fun note(entry: LocalLibrary.Entry, store: ReadingStore, client: MacClient): Boolean {

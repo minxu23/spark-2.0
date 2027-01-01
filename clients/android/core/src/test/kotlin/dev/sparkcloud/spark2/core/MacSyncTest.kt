@@ -41,6 +41,9 @@ internal class FakeMac : Transport {
     var awaitingApproval = false
     var ended = false
     var preparing = 0
+    var supportsReading = false
+    /** What came from the phone, by article. */
+    val readings = mutableMapOf<String, MacShare.Reading>()
     /** As the real one: a change of another text than the present one is laid beside it. */
     var keepsBoth = false
     val beside = mutableListOf<String>()
@@ -87,7 +90,7 @@ internal class FakeMac : Transport {
                 if (preparing > 0) { preparing -= 1; return refuse(503, "preparing") }
                 val rows = articles.keys.sorted().map { MacShare.Row(it, made(it)!!.text, token(states[it]), known[it]) }
                 val stamp = fingerprint((rows.joinToString { it.id + it.text + it.state } + library + gone).toByteArray())
-                reply(MacShare.Library(library, "合成 Mac", stamp, rows.takeIf { maybe("since") != stamp }, gone.toList().takeIf { maybe("since") != stamp }, downloadOnly))
+                reply(MacShare.Library(library, "合成 Mac", stamp, rows.takeIf { maybe("since") != stamp }, gone.toList().takeIf { maybe("since") != stamp }, downloadOnly, supportsReading))
             }
             "states" -> reply(MacShare.States(input.getValue("ids").jsonArray.map { it.jsonPrimitive.content }.filterNot { it == missingState }.associateWith { id -> MacShare.One(token(states[id]), states[id] ?: MacShare.State()) }))
             "article" -> made(text("id"))?.let { reply(it) } ?: refuse(404, "not_found")
@@ -105,6 +108,13 @@ internal class FakeMac : Transport {
             }
             "change" -> {
                 if (preparingOnChange) return refuse(503, "preparing")
+                (input["reading"] as? JsonObject)?.let { reading ->
+                    if (input.keys != setOf("id", "request", "base", "reading") || text("base") != made(text("id"))?.text) return refuse(409, "conflict")
+                    val new = MacShare.format.decodeFromString<MacShare.Reading>(reading.toString())
+                    readings[text("id")] = new
+                    states[text("id")] = (states[text("id")] ?: MacShare.State()).copy(reading = new)
+                    return plain("""{"outcome":"written"}""")
+                }
                 val change = MacShare.format.decodeFromString<MacShare.Change>(message.body)
                 changes += change
                 val present = made(change.id)
@@ -620,6 +630,29 @@ class MacSyncTest {
         library.setArchived(own, true)
         sync(session)
         assertTrue(mac.changes.last().let { it.id == own && it.isTrash })
+    }
+
+    @Test fun howFarAPersonReadGoesBothWays() = runTest {
+        mac.supportsReading = true
+        mac.articles["mac-a"] = FakeMac.Article("一。\n\n二。\n\n三。\n\n四。")
+        mac.states["mac-a"] = MacShare.State(reading = MacShare.Reading(0.75, 1000))
+        val session = phone()
+        sync(session)
+        fun page() = session.openLibrary()!!.page(ShelfItem(ResourceKind.DOC, "mac-a", "", 0, 0))
+        val page = page()
+        launch { page.open() }
+        until("open") { page.state.value.document != null }
+        assertEquals(2, page.place(ReadingSection.BODY))
+        // Only the place of this phone counts once somebody read on here.
+        page.keepPlace(ReadingSection.BODY, 1)
+        val own = session.store.record(key("mac-a")).personalReading!!
+        assertEquals(0.5, own.fraction, 0.0)
+        repeat(2) { sync(session) }
+        assertEquals(own, mac.readings["mac-a"])
+        assertEquals(false, session.store.record(key("mac-a")).pendingReading)
+        mac.states["mac-a"] = MacShare.State(reading = MacShare.Reading(0.25, own.updated + 100))
+        sync(session)
+        assertEquals(0.25f, session.store.record(key("mac-a")).part)
     }
 
     @Test fun bothSidesChangedTheTextAndThePhoneKeepsIts() = runTest {

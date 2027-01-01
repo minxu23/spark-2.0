@@ -27,7 +27,10 @@ import Testing
         struct Item: Decodable { let title, link, text: String, published: Int? }
         struct There: Decodable { let title, link, body: String, published: Int? }
         struct Same: Decodable { let name: String, here: [Item], there: There, twin: Int? }
-        let texts: [Text], marks: [Marks], same: [Same]
+        struct Place: Decodable { let fraction: Double, updated: Int64, pending: Bool? }
+        struct Progress: Decodable { let name: String, supports: Bool?, onMac, onPhone, phone, sent: Place? }
+        struct Quote: Decodable { let name, quote, note: String, nth, count, paragraph: Int, texts: [String] }
+        let texts: [Text], marks: [Marks], same: [Same], reading: [Progress], quotes: [Quote]
     }
 
     private let cases: Cases
@@ -124,6 +127,49 @@ import Testing
             #expect(Cases.Look(tags: record.tags.sorted(), starred: record.starred?.value == true, reflection: record.reflection) == one.phone.plain, "\(one.name)")
             #expect(Cases.Sent(tagged: notes.flatMap(\.tagged).sorted(), untagged: notes.flatMap(\.untagged).sorted(), starred: notes.compactMap(\.starred).first,
                                reflection: notes.compactMap(\.reflection).first?.new) == one.sent.plain, "\(one.name)")
+        }
+    }
+
+    @Test func reading() async throws {
+        func place(_ place: Cases.Place?) -> MacShare.Reading? { place.map { .init(fraction: $0.fraction, updated: $0.updated) } }
+        for one in cases.reading {
+            let root = folder(), mac = FakeMac(), id = id, article = copy("正文。"), there = place(one.onMac)
+            defer { try? FileManager.default.removeItem(at: root) }
+            await mac.set { ($0.takes, $0.supportsReading, $0.copies[id]) = (true, one.supports ?? true, article) }
+            let session = session(root, mac), store = try #require(session.local).store, key = ShelfItem.Key(kind: .doc, id: id)
+            await session.mac?.run()
+            if let here = one.onPhone {
+                store.change(key) { record in
+                    record.personalReading = place(here)
+                    record.pendingReading = here.pending == true ? true : nil
+                }
+            }
+            await mac.set { $0.states[id, default: .init()].reading = there }
+            await session.mac?.run()
+            #expect(store.record(key).personalReading == place(one.phone), "\(one.name)")
+            #expect(await mac.changes.compactMap(\.reading) == [place(one.sent)].compactMap { $0 }, "\(one.name)")
+        }
+    }
+
+    @Test func quotes() async throws {
+        for one in cases.quotes {
+            let root = folder(), mac = FakeMac(), id = id
+            defer { try? FileManager.default.removeItem(at: root) }
+            var state = MacShare.State()
+            state.marks = [.init(key: "m", quote: one.quote, nth: one.nth, count: one.count, note: one.note)]
+            let marked = state
+            await mac.set { ($0.takes, $0.states[id]) = (true, marked) }
+            let session = session(root, mac), store = try #require(session.local).store
+            for (number, text) in one.texts.enumerated() {
+                let copy = copy(text)
+                await mac.set { $0.copies[id] = copy }
+                // Twice: a mark that found no place must not count as taken away in the next round.
+                for _ in 0..<2 { await session.mac?.run() }
+                let found = store.record(.init(kind: .doc, id: id)).highlights, isLast = number == one.texts.count - 1
+                #expect(found.map(\.note) == (isLast ? [one.note] : []), "\(one.name)")
+                #expect(found.map(\.paragraph) == (isLast ? [one.paragraph] : []), "\(one.name)")
+            }
+            #expect(await mac.notes.isEmpty, "\(one.name)")
         }
     }
 

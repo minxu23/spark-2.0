@@ -197,6 +197,7 @@ final class LibrarySession {
         defaults?.set(saved, forKey: Self.key)
         phase = nil
         workspace.indexText(previous: index, root: searchRoot)
+        workspace.recordMaterial()
         if defaults === UserDefaults.standard, !ReaderPreferences.preview { Self.removeOldCache() }
     }
 
