@@ -8,7 +8,7 @@ enum ModelService: String, Codable, CaseIterable, Sendable {
   case claude = "Anthropic"
 
   case compatible = "OpenAI 兼容"
-  func request(model: String, prompt: String, token: String, maxTokens:Int = 2500, base:String = "", limit:Int = 30000, timeout:TimeInterval = 90) throws -> URLRequest {
+  func request(model: String, prompt: String, token: String, maxTokens:Int = 2500, base:String = "", limit:Int = 30000, timeout:TimeInterval = 90, jsonSchema: String? = nil) throws -> URLRequest {
     let url: String
     switch self {
     case .local: throw URLError(.badURL)
@@ -27,10 +27,18 @@ enum ModelService: String, Codable, CaseIterable, Sendable {
       req.setValue(token, forHTTPHeaderField: "x-api-key")
       req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
     }
-    req.httpBody = try JSONSerialization.data(withJSONObject: [
+    var body: [String: Any] = [
       "model": model, "max_tokens": maxTokens,
       "messages": [["role": "user", "content": String(prompt.prefix(limit))]],
-    ])
+    ]
+    if let jsonSchema, self == .router || self == .compatible,
+       let schema = try? JSONSerialization.jsonObject(with: Data(jsonSchema.utf8)) {
+      body["response_format"] = [
+        "type": "json_schema",
+        "json_schema": ["name": "spark_brain", "strict": true, "schema": schema]
+      ]
+    }
+    req.httpBody = try JSONSerialization.data(withJSONObject: body)
     return req
   }
   func parse(_ data: Data, requireComplete: Bool = false) throws -> String {

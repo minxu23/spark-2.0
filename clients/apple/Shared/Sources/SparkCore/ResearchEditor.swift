@@ -131,7 +131,8 @@ extension ResearchPipeline {
         let passages = corpus.batches.flatMap { $0 }
         guard !question.isEmpty, !passages.isEmpty else { throw ResearchFailure("需要研究问题及已授权材料。") }
         traceStart(passages)
-        if policy == .directed { return try await directedReport(passages,ask:ask,progress:progress) }
+        if policy == .atomic { return try await atomicReport(passages,ask:ask,progress:progress) }
+        if policy == .directed || policy == .convergent { return try await directedReport(passages,ask:ask,progress:progress) }
         let originals = tracePassages
         func evidence(_ ids:[Int]) -> String {
             ids.compactMap { originals[$0]?.citation }.joined(separator:"\n")

@@ -479,7 +479,7 @@ enum LocalTasks {
     }
 
     /// `long` is for a report, whose question holds the materials: the model gets a window that fits them.
-    static func ask(_ question:String, context:String, model:String, long:Bool = false, reportOutput: Int? = nil) async throws -> String {
+    static func ask(_ question:String, context:String, model:String, long:Bool = false, reportOutput: Int? = nil, jsonSchema: String? = nil) async throws -> String {
         guard !model.lowercased().contains("cloud") else { throw LibraryWriter.Failure("请选择已安装的本机模型。") }
         let session = URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
         defer { session.invalidateAndCancel() }
@@ -498,9 +498,19 @@ enum LocalTasks {
             payload["options"] = ["num_predict": reportOutput, "num_ctx": 32768, "temperature": 0.2] as [String:Any]
             if model.lowercased().hasPrefix("qwen3") { payload["think"] = false }
         }
+        let schemaObject: Any? = jsonSchema.flatMap { text in
+            try? JSONSerialization.jsonObject(with: Data(text.utf8))
+        }
+        if let schemaObject { payload["format"] = schemaObject }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         ModelUsage.recordLocal(model)
-        let (bytes,response) = try await session.data(for:request)
+        var (bytes,response) = try await session.data(for:request)
+        if schemaObject != nil, (response as? HTTPURLResponse)?.statusCode == 400 {
+            // Fallback for older Ollama/Strata builds supporting only `"format": "json"`.
+            payload["format"] = "json"
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            (bytes,response) = try await session.data(for:request)
+        }
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try ForeignJSON.object(bytes) as? [String:Any],
               let answer = json["response"] as? String, !answer.isEmpty else { throw LibraryWriter.Failure("请检查本机 Ollama 和模型名称。") }

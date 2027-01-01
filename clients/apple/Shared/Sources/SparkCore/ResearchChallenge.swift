@@ -2,9 +2,9 @@ import Foundation
 
 extension ResearchPipeline {
     public enum ReviewPolicy: String, Codable, Sendable, CaseIterable {
-        case baseline, counter, propositions, combined, groupedPropositions, groupedCombined, evidenceSets, evidenceSetsWithCounter, directed
-        var usesSets: Bool { self == .directed || self == .evidenceSets || self == .evidenceSetsWithCounter }
-        var challenges: Bool { self == .directed || self == .evidenceSetsWithCounter || self == .counter || self == .combined || self == .groupedCombined }
+        case baseline, counter, propositions, combined, groupedPropositions, groupedCombined, evidenceSets, evidenceSetsWithCounter, directed, convergent, atomic
+        var usesSets: Bool { self == .directed || self == .convergent || self == .atomic || self == .evidenceSets || self == .evidenceSetsWithCounter }
+        var challenges: Bool { self == .directed || self == .convergent || self == .atomic || self == .evidenceSetsWithCounter || self == .counter || self == .combined || self == .groupedCombined }
         var atomicChecks: Bool { usesSets || self == .propositions || self == .combined || self == .groupedPropositions || self == .groupedCombined }
     }
 

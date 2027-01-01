@@ -51,6 +51,17 @@ extension SparkBrain {
         public let direct, dependent: Set<String>
         public let reason: String
         public let changedCitation: Bool
+        public init(id: String, document: String, revision: String, report: UUID,
+                    direct: Set<String>, dependent: Set<String>, reason: String, changedCitation: Bool) {
+            self.id = id
+            self.document = document
+            self.revision = revision
+            self.report = report
+            self.direct = direct
+            self.dependent = dependent
+            self.reason = reason
+            self.changedCitation = changedCitation
+        }
     }
 
     public static func proposals(source:ResearchEvidence.Source, paragraphs:[String],

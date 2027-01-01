@@ -18,6 +18,15 @@ import Foundation
         public let prompt: String
         public let context: String
         public let output: Int
+        public let jsonSchema: String?
+
+        public init(stage: Stage, prompt: String, context: String, output: Int, jsonSchema: String? = nil) {
+            self.stage = stage
+            self.prompt = prompt
+            self.context = context
+            self.output = output
+            self.jsonSchema = jsonSchema
+        }
     }
     public struct Report: Sendable {
         public let markdown: String
@@ -58,6 +67,7 @@ import Foundation
     var overlapBatches = false
     var blindObjections: [BlindObjection]?
     var readingCheckpoint = false
+    var isHomogeneousTeam = false
     struct EndOfPreview: Error {}
     var running = false
     var editorChecksSelfReview = false
@@ -120,7 +130,7 @@ import Foundation
     func request<T>(_ stage: Stage, _ task: String, _ context: String,
                             _ ask: Ask, _ progress: Progress, detail: String = "",
                             formatHint: String = "", quoteGuide: (example:String, index:String, suffix:String)? = nil,
-                            finalReviewHint: String? = nil, validate: (String) throws -> T) async throws -> T {
+                            finalReviewHint: String? = nil, jsonSchema: String? = nil, validate: (String) throws -> T) async throws -> T {
         let purpose = tracking ? "持续研究主题。围绕可证伪的假设跟踪累积证据，区分实测、作者解释和待验证推断。明确哪一条新证据会提高或降低信心，保留争议，不要求做项目决策。\n" : ""
         let prompt = """
         \(purpose)你是研究报告的\(stage.rawValue)人员。研究问题：\(question)
@@ -165,7 +175,7 @@ import Foundation
             guard material.count <= 24000, rendered.count + material.count <= 29000 else {
                 throw ResearchFailure("校验提示超出模型输入范围，未发送被截断的资料。")
             }
-            let input = Request(stage: stage, prompt: rendered, context: material, output: output)
+            let input = Request(stage: stage, prompt: rendered, context: material, output: output, jsonSchema: jsonSchema)
             let key = try Self.digestKey([stage.rawValue,prompt,context,String(initialOutput)])
             if running, let cached = snapshot.answers[key] {
                 // Early versions cached a syntactically valid last packet before
@@ -224,7 +234,7 @@ import Foundation
                 }
                 completed[input] = result
                 if attempt == 1 {
-                    completed[Request(stage: stage, prompt: String(rendered.dropLast(correction.count)), context: material, output: output)] = result
+                    completed[Request(stage: stage, prompt: String(rendered.dropLast(correction.count)), context: material, output: output, jsonSchema: jsonSchema)] = result
                 }
                 return parsed
             } catch let e as CheckpointFailure { throw e.cause } catch {

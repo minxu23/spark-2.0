@@ -65,7 +65,7 @@ extension ResearchRetrieval {
         await preview(plan,[])
         let focus = plan.enumerated().map { "Q\($0.offset+1) \($0.element.question)" }.joined(separator:"\n")
         let dissent:[Gap] = try await request("""
-        \(preamble) 独立提出三个可能推翻推论的检验。找负结果、隐藏的端到端成本与竞争解释。单设一题追查外部评估者是否获得必要访问和披露，使用谁在审查什么、实际受阻、审计制度的中英文标题词，涵盖研究机构以外的资料。每组词中都要有可单独检索的动词，描述具体发生了什么。除领域术语，还要用当事人和报道标题可能使用的朴素表达。
+        \(preamble) 独立提出三个可能推翻推论的检验。分别覆盖：可观测的负结果或失效边界、被忽略的端到端隐性成本或混杂变量、以及独立复现与关键数据/基线可见性限制。使用该领域原生术语和报道标题可能使用的朴素表达，避免重复研究主题或绑定单一机构。
         \(schema)
         """,focus,ask:structured(critic)) { !usableQueries($0,max:3).isEmpty }
         let opposition = usableQueries(dissent,max:8)
@@ -152,6 +152,7 @@ extension ResearchRetrieval {
                 if !passages.contains(hit.passage) { passages.append(hit.passage) }
                 guard let offset = passages.firstIndex(of:hit.passage) else { continue }
                 passages.swapAt(offset,0)
+                passages = try expandedWindows(hit, selected: passages)
                 let reason = "Q\(topic) · "+plan[topic-1].question
                 records.append(.init(hit:hit,windows:passages,
                     assessment:.init(id:pair[0],part:1,topic:topic,origin:.unverified,
@@ -166,5 +167,29 @@ extension ResearchRetrieval {
         guard !records.isEmpty else { throw ResearchFailure("没有通过初筛的原文。") }
         return .init(plan:plan,records:records,rounds:rounds,alternatives:Fusion.excluding(records.map(\.hit),from:seen),
                      stop:"检索完成，来源与独立性留待核验")
+    }
+
+    /// Include the immediately following window when it carries quantitative figures
+    /// or shares core terms with the admitted passage, avoiding mid-paragraph truncation
+    /// without re-opening retrieval during review.
+    static func expandedWindows(_ hit: Hit, selected: [ResearchIndex.Passage], maxCount: Int = 4) throws -> [ResearchIndex.Passage] {
+        guard selected.count < maxCount else { return selected }
+        let all = try ResearchIndex.passages(hit.article)
+        guard let idx = all.firstIndex(where: { $0.section == hit.passage.section && $0.offset == hit.passage.offset }),
+              idx + 1 < all.count else { return selected }
+        let next = all[idx + 1]
+        guard next.section == hit.passage.section || next.section == hit.passage.endSection || next.section == hit.passage.endSection + 1,
+              !selected.contains(where: { $0.text == next.text || ($0.section == next.section && $0.offset == next.offset) }) else {
+            return selected
+        }
+        let nextProse = ResearchIndex.prose(next.text)
+        let coreTerms = ResearchIndex.tokens(ResearchIndex.prose(hit.passage.text))
+        let nextTerms = ResearchIndex.tokens(nextProse)
+        let hasQuant = nextProse.contains(where: \.isNumber)
+        let shared = coreTerms.intersection(nextTerms).count
+        guard hasQuant || shared >= 2 else { return selected }
+        var result = selected
+        result.insert(next, at: 1)
+        return Array(result.prefix(maxCount))
     }
 }

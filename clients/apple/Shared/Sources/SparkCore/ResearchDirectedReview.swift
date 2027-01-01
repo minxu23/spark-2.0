@@ -1,10 +1,16 @@
 import Foundation
 
 extension ResearchPipeline {
+    struct ClauseSupportRow: Decodable {
+        let clause: Int
+        let basis: String?
+        let evidence: [Int]
+    }
     struct CheckRow: Decodable {
         let id, status, reason: String
         let support: [[Int]]?
         var basis: [String]? = nil
+        var clauseSupport: [ClauseSupportRow]? = nil
         var resolved:[Int]? = nil
         var overruled:Bool? = nil
         var delta:Contrast? = nil
@@ -68,6 +74,97 @@ extension ResearchPipeline {
             for id in ids { accepted[id] = nil; proofs[id] = nil; reasons[id] = nil }
             return ids.intersection(keys)
         }
+    }
+
+    /// Convergent mode accepts clause-keyed objects or 2D arrays, prunes unused
+    /// citations deterministically, and avoids rejecting transitional prose.
+    static func normalizedConvergentSupport(row: CheckRow, item: Unit, sources: Sources) -> (support: [[Int]], basis: [String]?, used: [Int], pruned: [Int])? {
+        let allowed = Set(item.evidence)
+        let clauseList = clauses(item)
+        guard !clauseList.isEmpty, row.status == "pass" else { return nil }
+        var groups: [[Int]]
+        var basis = row.basis
+        if let keyed = row.clauseSupport, !keyed.isEmpty {
+            let valid = keyed.filter { (1...clauseList.count).contains($0.clause) }
+            guard !valid.isEmpty else { return nil }
+            let byClause = Dictionary(valid.map { ($0.clause, $0) }, uniquingKeysWith: { first, _ in first })
+            var built = [[Int]]()
+            var builtBasis = [String]()
+            let hasAnyBasis = valid.contains { $0.basis != nil }
+            for idx in 1...clauseList.count {
+                let text = clauseList[idx - 1]
+                if let entry = byClause[idx] {
+                    let clean = Set(entry.evidence).intersection(allowed).filter { sources.originals[$0] != nil }.sorted()
+                    if clean.isEmpty && text.contains(where: \.isNumber) { return nil }
+                    built.append(clean)
+                    if hasAnyBasis { builtBasis.append(entry.basis ?? "原文") }
+                } else {
+                    if text.contains(where: \.isNumber) { return nil }
+                    built.append([])
+                    if hasAnyBasis { builtBasis.append("原文") }
+                }
+            }
+            let allUsed = Set(built.flatMap { $0 }).sorted()
+            guard !allUsed.isEmpty else { return nil }
+            // Inherit nearest supporting citation only for non-numeric transitional clauses.
+            var last = allUsed[0]
+            for i in built.indices {
+                if built[i].isEmpty { built[i] = [last] }
+                else { last = built[i][0] }
+            }
+            groups = built
+            if hasAnyBasis && builtBasis.count == clauseList.count { basis = builtBasis }
+        } else if let raw = row.support, raw.count == clauseList.count {
+            var cleaned = [[Int]]()
+            for g in raw {
+                let unique = Set(g).intersection(allowed).filter { sources.originals[$0] != nil }.sorted()
+                guard !unique.isEmpty else { return nil }
+                cleaned.append(unique)
+            }
+            guard !cleaned.isEmpty else { return nil }
+            groups = cleaned
+        } else {
+            return nil
+        }
+        let used = Set(groups.flatMap { $0 }).sorted()
+        guard !used.isEmpty, Set(used).isSubset(of: allowed) else { return nil }
+        let pruned = item.evidence.filter { !used.contains($0) }
+        return (groups, basis, used, pruned)
+    }
+
+    static func convergentProof(row: CheckRow, item: Unit, sources: Sources) -> (unit: Unit, row: CheckRow, proofs: [ResearchTrace.Support], note: String?)? {
+        guard row.id == item.id, !row.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              row.status == "pass",
+              let normalized = normalizedConvergentSupport(row: row, item: item, sources: sources) else { return nil }
+        var effective = item
+        var notes = [String]()
+        if !normalized.pruned.isEmpty {
+            effective = Unit(id: item.id, section: item.section, kind: item.kind, text: item.text,
+                             evidence: normalized.used, dependencies: item.dependencies, revision: item.revision)
+            notes.append("\(item.id) 自动移除未用引文 \(normalized.pruned.map { "E\($0)" }.joined(separator: "、"))")
+        }
+        var effectiveBasis = normalized.basis
+        if effective.kind == "事实", let basis = normalized.basis, basis.count == clauses(effective).count {
+            let allowedLabels = Set(["原文", "推断"])
+            if basis.contains("缺证") || !basis.allSatisfy({ allowedLabels.contains($0) }) {
+                return nil
+            }
+            if basis.contains("推断") {
+                guard basis.contains("原文"),
+                      ResearchCalculation.probabilityIssue(effective.text, evidence: effective.evidence.compactMap { sources.originals[$0]?.text }) == nil
+                else { return nil }
+                effective = Unit(id: effective.id, section: effective.section, kind: "观点", text: effective.text,
+                                 evidence: effective.evidence, dependencies: effective.dependencies, revision: effective.revision + 1)
+                effectiveBasis = nil
+                notes.append("\(item.id) 含合理推论，自动由事实收窄为观点")
+            }
+        }
+        let updatedRow = CheckRow(id: effective.id, status: "pass", reason: row.reason,
+                                  support: normalized.support, basis: effectiveBasis,
+                                  clauseSupport: nil, resolved: row.resolved,
+                                  overruled: row.overruled, delta: row.delta)
+        guard let proofs = try? directedProof(updatedRow, effective, sources: sources) else { return nil }
+        return (effective, updatedRow, proofs, notes.isEmpty ? nil : notes.joined(separator: "；"))
     }
 
     static func directedProof(_ row:CheckRow, _ item:Unit, sources:Sources) throws -> [ResearchTrace.Support] {
@@ -158,10 +255,13 @@ extension ResearchPipeline {
         let rule = hearing ? "独立裁决作者异议。仅当原判断成立且退修要求越界，才可判 pass，并明确填写 overruled 为 true，给出驳回理由和逐句依据，否则 revise。" : ""
         let rows:[CheckRow]
         do {
+            let basisRule = policy == .convergent
+                ? "【事实】若判 pass，可按句编号返回 clauseSupport 数组 [{\"clause\":1,\"basis\":\"原文\",\"evidence\":[1]}]，或填 basis 与 support；多余未用引文由系统自动裁剪。"
+                : "【事实】若判 pass，另填 basis 数组，逐句独立选择「原文」「推断」「缺证」。"
             rows = try await request(hearing ? .adjudicate : (pass == 0 ? .review : .recheck),"""
             \(direction) 独立审阅每条判断及标出的每个分句。\(typedRules) \(rule)
             对有上一轮意见的判断，须核实实际改稿已消除问题。逐条核对条件，比较原句与改后句的范围、因果强度、数字、归属，理由指明具体实质变化。仅换措辞不得通过。旧引文和异议依据用于检查边界，support 只能引用本版该判断自己的原文。引文不足、张冠李戴、条件遗漏、无关引文或实质逻辑跳跃须 revise，指出可执行修改。措辞偏好不退。
-            【事实】若判 pass，另填 basis 数组，逐句独立选择「原文」「推断」「缺证」。原文指直接陈述或忠实转述，含归因、条件和范围。合理的推断仍是推断。任一句含推断或缺证都应 revise，不能因整体可信而放行。观点和假设按各自标准核查，无需 basis。
+            \(basisRule)原文指直接陈述或忠实转述，含归因、条件和范围。合理的推断仍是推断。任一句含推断或缺证都应 revise，不能因整体可信而放行。观点和假设按各自标准核查，无需 basis。
             理由凝练为一至两句（约40字），不复述整段。只输出 JSON 数组，每个待审 C 编号一项，id 不带句号后缀。pass 的 support 是按句顺序的二维整数数组，一句对应一组共同依据，组内用本条引文的 E 整数号，不重复，各组并集等于本条全部引用。两句可用相同证据。退修也必须返回一项，例如 {"id":"\(targets[0])","status":"revise","reason":"缺少直接依据","support":[]}。不可返回空数组。
             [{"id":"\(targets[0])","status":"pass","reason":"两句均有原文直接依据","basis":["原文","原文"],"support":[[2,4],[2]]}]。status 仅 pass 或 revise。例子里的数字不能照抄。即使全部通过也必须逐项回答。没有多余引文的前提下逐句核对，两句同用原段 8 则写 [[8],[8]]。每条的组数和范围以文末为准。
             \(repair ? "上次有未通过格式复核的条目。只复核本批，缺少依据、存在多余引文、仅部分语句成立或混合事实与推断时，直接列为 revise 并解释，不能省略。" : "")
@@ -172,6 +272,16 @@ extension ResearchPipeline {
                     let matching = values.filter { $0.id == item.id }
                     guard matching.count == 1, let row = matching.first?.row else { continue }
                     do {
+                        if policy == .convergent {
+                            if row.status == "pass", let narrowed = Self.convergentProof(row: row, item: item, sources: sources) {
+                                valid.append(narrowed.row)
+                                continue
+                            }
+                            if row.status == "pass" {
+                                valid.append(.init(id: item.id, status: "revise", reason: "事实缺直接依据或引文不匹配，请收窄表述。"+row.reason, support: nil))
+                                continue
+                            }
+                        }
                         let verdict = try row.factVerdict(for:item)
                         _ = try Self.directedProof(verdict,item,sources:sources)
                         if verdict.status == "pass", let order = orders[item.id] {
@@ -179,7 +289,7 @@ extension ResearchPipeline {
                                 throw ResearchFailure("须明确核完全部退修条件，驳回退修须提供独立裁决。")
                             }
                         }
-                        if verdict.status == "pass", let old = orders[item.id]?.target,
+                        if verdict.status == "pass", policy == .directed, let old = orders[item.id]?.target,
                            Self.needsContrast(old,item), verdict.delta?.validates(old,item) != true {
                             valid.append(.init(id:item.id,status:"revise",reason:"与旧句实质改动未获核实。只保留有原文依据的具体命题，明确修改争议推断。",support:nil))
                         } else {
@@ -204,6 +314,17 @@ extension ResearchPipeline {
 
     func auditBody(_ version:Journal.Version, pass:Int, sources:Sources, ledger:inout ProofLedger,
                    orders:EditorialDesk.Orders = [:], deferred:Set<String> = [],
+                   journal:inout Journal, ask:@escaping Ask,
+                   progress:@escaping Progress) async throws -> [String:String] {
+        var adjusted = [String:Unit]()
+        return try await auditBody(version, pass: pass, sources: sources, ledger: &ledger,
+                                   orders: orders, deferred: deferred, adjusted: &adjusted,
+                                   journal: &journal, ask: ask, progress: progress)
+    }
+
+    func auditBody(_ version:Journal.Version, pass:Int, sources:Sources, ledger:inout ProofLedger,
+                   orders:EditorialDesk.Orders = [:], deferred:Set<String> = [],
+                   adjusted:inout [String:Unit],
                    journal:inout Journal, ask:@escaping Ask,
                    progress:@escaping Progress) async throws -> [String:String] {
         for (id,order) in orders where order.challenge != nil { ledger.accepted[id] = nil }
@@ -231,9 +352,17 @@ extension ResearchPipeline {
                 let issue = ResearchCalculation.probabilityIssue(item.text,evidence:item.evidence.compactMap { sources.originals[$0]?.text })
                 journal.log.append("\(item.id) v\(item.revision) \(item.kind) · \(row.status) · "+row.reason)
                 if row.status == "pass", issue == nil {
-                    ledger.proofs[item.id] = try Self.directedProof(row,item,sources:sources)
-                    ledger.accepted[item.id] = ledger.key(item,sources:sources)
-                    ledger.reasons[item.id] = row.reason
+                    if policy == .convergent, let narrowed = Self.convergentProof(row: row, item: item, sources: sources) {
+                        if let note = narrowed.note { journal.log.append(note) }
+                        if narrowed.unit != item { adjusted[item.id] = narrowed.unit }
+                        ledger.proofs[item.id] = narrowed.proofs
+                        ledger.accepted[item.id] = ledger.key(narrowed.unit, sources: sources)
+                        ledger.reasons[item.id] = narrowed.row.reason
+                    } else {
+                        ledger.proofs[item.id] = try Self.directedProof(row,item,sources:sources)
+                        ledger.accepted[item.id] = ledger.key(item,sources:sources)
+                        ledger.reasons[item.id] = row.reason
+                    }
                 } else { problems[item.id] = issue ?? row.reason }
             }
             let completed = rows.filter { $0.status != "unverified" }.map(\.id)

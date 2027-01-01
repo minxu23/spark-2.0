@@ -90,11 +90,21 @@ extension ResearchPipeline {
             registerObjections(objections.map { Objection(evidence:$0.evidence,issue:$0.issue,chapter:0,basis:$0.basis) })
             stream.notes(objections.map { "E\($0.evidence) "+$0.issue }.joined(separator:"\n"),counterexample:true)
 
-            for pass in 0...3 {
-                let review = Journal.Version(status:.draft,markdown:"",sections:working,lead:[],pending:[])
-                let items = working.flatMap(\.items)
+            let maxPasses = policy == .convergent ? (isHomogeneousTeam ? 1 : 2) : 4
+            for pass in 0..<maxPasses {
+                var review = Journal.Version(status:.draft,markdown:"",sections:working,lead:[],pending:[])
+                var items = working.flatMap(\.items)
+                var adjusted = [String:Unit]()
                 let findings = try await auditBody(review,pass:pass,sources:sources,ledger:&ledger,
-                    orders:desk.assigned,deferred:desk.frozen,journal:&journal,ask:ask,progress:progress)
+                    orders:desk.assigned,deferred:desk.frozen,adjusted:&adjusted,journal:&journal,ask:ask,progress:progress)
+                if !adjusted.isEmpty {
+                    for s in working.indices {
+                        working[s].items = working[s].items.map { adjusted[$0.id] ?? $0 }
+                    }
+                    review = Journal.Version(status:.draft,markdown:"",sections:working,lead:[],pending:[])
+                    items = working.flatMap(\.items)
+                    needsEdition = true
+                }
                 let changed = review.affected(by:Set(desk.assigned.keys))
                 let (held,reopen) = try Self.carryObjections(decisions,current:items,changed:changed)
                 var check = pass == 0 ? objections.map(Dispute.init) : reopen
@@ -106,7 +116,7 @@ extension ResearchPipeline {
                 }
                 journal.log.append("第\(pass+1)轮 · 送裁 \(check.count) · 沿用裁决 \(held.count)")
                 decisions = held + (try await weigh(check,body:items,sources:sources,ask:ask,progress:progress))
-                if pass < 2, followUp != nil {
+                if pass < 2, policy == .directed, followUp != nil {
                     let previous = enquiry.found
                     let fresh = try await investigateGaps(items,focus:protected,
                         findings:findings.filter { !ledger.unverified.contains($0.key) },decisions:decisions,
@@ -157,7 +167,7 @@ extension ResearchPipeline {
                     journal.log.append("整稿终审 \(result.status) · "+result.reason)
                     if result.status == "pass" { signed = true; pending = []; break }
                     pending = [result.reason]
-                    if result.status != "revise" || pass == 3 { break }
+                    if result.status != "revise" || pass == maxPasses - 1 { break }
                     for (chapter,quote) in zip(result.chapters,result.targets ?? []) {
                         guard let part = parts.first(where:{ $0.number == chapter }) else { continue }
                         for row in part.items where row.text.contains(quote) {
@@ -177,7 +187,7 @@ extension ResearchPipeline {
                 }
                 pending = desk.pending(orders)
                 guard !orders.isEmpty else { break }
-                if pass == 3 {
+                if pass == maxPasses - 1 {
                     for item in items { orders[item.id]?.record("达到退修轮次上限，保持待核。",closed:false,into:&journal) }
                     break
                 }

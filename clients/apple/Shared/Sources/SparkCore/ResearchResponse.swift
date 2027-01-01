@@ -86,9 +86,10 @@ extension ResearchPipeline {
     func proseAnswer<T:Decodable>(_ type:T.Type, _ raw:String) throws -> T {
         do { return try parsed(type,raw) }
         catch {
-            if policy == .directed, let json = ResearchEnvelope.unique(raw),
+            let isDirected = policy == .directed || policy == .convergent || policy == .atomic
+            if isDirected, let json = ResearchEnvelope.unique(raw),
                let value = try? parsed(type,json) { return value }
-            if policy == .directed, type == DirectedChapter.self {
+            if isDirected, type == DirectedChapter.self {
                 // A surplus quote after a bare integer, before the next key.
                 let clean = raw.replacing(/"chapter"\s*:\s*([1-9])"\s*,\s*"title"\s*:/) { m in
                     "\"chapter\":"+m.1+",\"title\":"
@@ -96,7 +97,7 @@ extension ResearchPipeline {
                 if clean != raw, let value = try? parsed(type,clean) { return value }
             }
             let stripped = raw.split(separator:"\n").filter { !$0.hasPrefix("```") }.joined(separator:"\n")
-            guard let corrected = Self.escapeProse(stripped,reviewLabels:policy == .directed) else { throw error }
+            guard let corrected = Self.escapeProse(stripped,reviewLabels:isDirected) else { throw error }
             return try parsed(type,corrected)
         }
     }
