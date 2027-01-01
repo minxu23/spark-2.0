@@ -190,6 +190,10 @@ class MacFeedsTest {
         // What the person worked on stays, and so does what the Mac does not have.
         assertEquals(listOf(true, false, false, false), ids.map { library.entry(it)!!.archived })
         assertEquals(true, store.record(key("mac-one")).read?.value)
+        // The Mac knows the day only.
+        val day = java.time.Instant.ofEpochSecond(1_790_000_000).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        fun there(published: Long) = MacShare.Article("mac-three", "t", "three", "剪藏", "", "", "Mac 的正文。", created = NOW, updated = NOW, published = published, link = "https://a.example/three")
+        assertEquals(listOf(ids[2], null, null), listOf(day, day.minusDays(1)).map { library.twin(there(it.atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()))?.id } + library.twin(there(1_790_000_060))?.id)
         assertEquals(ReadingSection.BODY to 0.5f, store.record(key("mac-one")).let { it.section to it.part })
     }
 

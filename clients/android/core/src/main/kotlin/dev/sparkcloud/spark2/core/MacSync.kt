@@ -156,9 +156,11 @@ class MacSync internal constructor(internal val session: MobileSession, internal
     init { load() }
 
     /** A phone that opens to the width of a tablet has room for files that a narrow one leaves on the Mac. */
+    private var isRoomy = false
     var takesLarge: Boolean
         get() = contents.takesLarge
         set(value) {
+            isRoomy = value
             if (!load() || value == contents.takesLarge) return
             // The list is gone through again, for the files that were left out.
             contents.takesLarge = value
@@ -194,7 +196,7 @@ class MacSync internal constructor(internal val session: MobileSession, internal
             val data = file.contents() ?: return
             if (!isDamaged(data)) return
             File(folder, "pairs-damaged-${session.now()}.json").replace(data)
-            contents = Contents()
+            contents = Contents(takesLarge = isRoomy)
             save()
             isLoaded = true
         } catch (_: IOException) {} catch (_: LocalLibrary.Problem) {}
@@ -552,6 +554,7 @@ class MacSync internal constructor(internal val session: MobileSession, internal
         val own = if (entry == null) null else library.digests(row.id)
         if (entry != null && own != null) {
             if (own.content == known.content && own.files == known.files) {
+                library.redescribe(new)
                 contents.pairs[row.id] = pair.copy(text = new.text, rev = if (isNew || entry.rev == pair.rev) entry.rev else 0, isHeld = false, content = own.content + own.files)
                 return true
             }

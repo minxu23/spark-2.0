@@ -6,14 +6,17 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.text.Normalizer
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Base64
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,8 +24,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -791,10 +794,23 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val one = entries.values.filter { it.id != new.id && it.link == new.link && !it.archived }.singleOrNull()
         one?.takeIf {
             it.feed != null && it.origin == null && it.title.isNotEmpty() && it.title == new.title &&
-                if (it.published != null && new.published != null) it.published == new.published
+                if (it.published != null && new.published != null) it.published == new.published || isSameDay(it.published, new.published)
                 // An issue without a date can have the title and the link of the one before.
                 else new.body.isNotEmpty() && it.page == null && try { text(it) == new.body } catch (_: Problem) { false }
         }
+    }
+
+    /** The Mac knows some dates without a time and sends the beginning of the day, where the subscription has the minute. */
+    private fun isSameDay(one: Long, other: Long) = listOf(ZoneId.systemDefault(), ZoneOffset.UTC).any { zone ->
+        val times = listOf(one, other).map { Instant.ofEpochSecond(it).atZone(zone) }
+        times[0].toLocalDate() == times[1].toLocalDate() && times.any { it == it.toLocalDate().atStartOfDay(zone) }
+    }
+
+    /** What kind of text it is, and its place in a meeting, can change on the Mac while the text stays. */
+    internal suspend fun redescribe(new: MacShare.Article) = work {
+        val old = entries[new.id]?.takeIf { it.origin == MAC } ?: return@work
+        val entry = old.copy(category = new.category, source = new.source, track = new.track, number = new.number, role = new.role)
+        if (entry != old) save(entry)
     }
 
     /**

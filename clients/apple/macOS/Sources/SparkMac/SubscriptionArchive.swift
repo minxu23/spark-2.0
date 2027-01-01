@@ -484,7 +484,8 @@ struct SubscriptionHistory {
     static func bring(_ old:LibraryLocation,to new:LibraryLocation,store:PersonalStore) throws {
         let inner=old.folder.appendingPathComponent("Spark",isDirectory:true)
         let root=FileManager.default.fileExists(atPath:inner.path) ? inner:old.folder
-        for top in ["播客","会议","信息","信息跟进"] {
+        // A subscription of Spark 1.0 can also have a folder beside 「播客」 and the others.
+        for top in try FileManager.default.contentsOfDirectory(atPath:root.path) where !LocalLibrary.excluded(top) {
             guard let files=FileManager.default.enumerator(atPath:root.appendingPathComponent(top).path) else {continue}
             for case let path as String in files where (path as NSString).lastPathComponent==".manifest.json" {
                 let parts=[top]+path.split(separator:"/").dropLast().map(String.init)

@@ -165,7 +165,8 @@ struct PersonalLedger: Codable, Equatable, Sendable {
 
     /// The same record for a library that the migration tool made of this one. The names on the phones stay, so nothing comes twice.
     /// A row finds its article by the number there. Until then it has no file, and what has none never counts as deleted.
-    /// Of several rows that became one article the first named in `primary` goes on with it.
+    /// Of several rows that became one article the first named in `primary` goes on with it. The others count as deleted, so a phone
+    /// puts its unchanged copies of them aside.
     func moved(_ numbers: [String: String], primary: [String: String]) -> Self {
         var result = self, taken = Set<String>()
         let order = rows.indices.sorted { one, other in
@@ -177,7 +178,9 @@ struct PersonalLedger: Codable, Equatable, Sendable {
         }
         for index in order {
             let number = rows[index].documents.lazy.compactMap { numbers[$0.path] }.first
-            result.rows[index].sparkID = number.flatMap { taken.insert($0).inserted ? $0 : nil }
+            let isFirst = number.map { taken.insert($0).inserted } ?? false
+            result.rows[index].sparkID = isFirst ? number : nil
+            if number != nil, !isFirst { result.rows[index].isGone = true }
             result.rows[index].documents = []
             (result.rows[index].missing, result.rows[index].brought) = (nil, nil)
         }

@@ -19,7 +19,7 @@ import Testing
     }
 
     private func load(_ folder: URL) async throws -> SparkMac.LocalLibrary {
-        try await .load(.scan(LibraryLocation(folder)), replacing: nil, indexing: false)
+        try await SparkMac.LocalLibrary.load(SparkMac.LocalLibrary.scan(LibraryLocation(folder)), replacing: nil, indexing: false)
     }
 
     private func catalog(_ folder: URL, _ defaults: UserDefaults) throws -> PersonalCatalog {
@@ -29,8 +29,8 @@ import Testing
         }
     }
 
-    private func write(_ numbers: [String: String]) throws {
-        try store.write(LibraryMove(version: 1, from: old.deletingLastPathComponent().path, to: new.path, numbers: numbers, files: ["Spark/论文/甲.pdf": ["论文/2026/甲.pdf"]]), LibraryMove.file)
+    private func write(_ numbers: [String: String], skipped: [String] = []) throws {
+        try store.write(LibraryMove(version: 1, from: old.deletingLastPathComponent().path, to: new.path, numbers: numbers, files: ["Spark/论文/甲.pdf": ["论文/2026/甲.pdf"]], skipped: skipped), LibraryMove.file)
     }
 
     /// One clipping, and one episode with a note and a transcript that became one file.
@@ -114,8 +114,10 @@ import Testing
         // Too many articles are only in the old library.
         try write(numbers)
         try refuses(before.location)
-        // Nobody knows which library the records belong to.
-        try refuses(nil)
+        // Spark begins with the library that it had last, whatever the list says.
+        defaults.set(try JSONEncoder().encode(library.location), forKey: LibrarySession.key)
+        #expect(try LibraryMove.carry(to: library, from: nil, defaults: defaults, store: store) == nil)
+        defaults.removeObject(forKey: LibrarySession.key)
         for number in 0...LibraryMove.most { try FileManager.default.removeItem(at: old.appendingPathComponent("剪藏/新\(number).md")) }
         // The list of another library.
         try write(numbers.mapValues { _ in UUID().uuidString.lowercased() })
@@ -125,6 +127,22 @@ import Testing
         var journal = ReadingJournal(library.location, defaults: defaults)
         journal.setFlag("star", "local:剪藏/2026/甲.md", value: true)
         try refuses(before.location)
+        // A list that was cut off holds up the step, and nothing else.
+        try store.write(Data("{\"version\":1,".utf8), LibraryMove.file)
+        try refuses(before.location)
+        #expect(try LibraryMove.carry(to: before, from: before.location, defaults: defaults, store: store) == nil)
+    }
+
+    @Test func textsThatTheToolKnowsToHaveNoArticleDoNotHoldItUp() async throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let numbers = try makeBoth(), names = (0...LibraryMove.most).map { "剪藏/删\($0).md" }
+        for name in names { try put(name, "# 删\n\n在新库里删掉了：\(name)\n", in: old) }
+        let before = try await load(old).bound(defaults), library = try await load(new)
+        try write(numbers, skipped: names.map { "Spark/" + $0 })
+        #expect(try LibraryMove.carry(to: library, from: before.location, defaults: defaults, store: store)?.articles == 3)
+        // What was sent to a service is still known to be there.
+        #expect(SyncReceipts(defaults).scope(library.location) == before.location.storageID)
     }
 
     @Test func aStepThatWasCutShortIsMadeAgain() async throws {
@@ -132,13 +150,16 @@ import Testing
         defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
         let numbers = try makeBoth(), before = try await load(old).bound(defaults)
         var journal = ReadingJournal(before.location, defaults: defaults)
-        let id = try #require(journal.identity(of: try #require(before.articles.first { $0.title == "乙" })))
+        let article = try #require(before.articles.first { $0.title == "乙" }), id = try #require(journal.identity(of: article))
         journal.setFlag("later", id, value: true)
         try write(numbers)
         let library = try await load(new)
         #expect(try LibraryMove.carry(to: library, from: before.location, defaults: defaults, store: store) != nil)
-        // As if Spark had ended before the list was put aside.
+        // A new list does not write over what the new library has by now.
         try write(numbers)
+        #expect(throws: LibraryMove.Failure.self) { try LibraryMove.carry(to: library, from: before.location, defaults: defaults, store: store) }
+        // As if Spark had ended before the list was put aside.
+        defaults.set(LibraryWriter.hash(before.location.readingStorageID), forKey: LibraryMove.mark(library.location))
         #expect(try LibraryMove.carry(to: library, from: before.location, defaults: defaults, store: store) != nil)
         let after = library.bound(defaults)
         #expect(ReadingJournal(after.location, defaults: defaults).flag("later", id) == true)

@@ -84,6 +84,7 @@ class Migration(unittest.TestCase):
         data = json.loads(out.read_text())
         self.assertEqual(data["numbers"], {NOTES: UID, SPEECH: UID})
         self.assertEqual((data["from"], data["to"]), (str(self.old), str(self.new)))
+        self.assertEqual(data["skipped"], [])
         self.assertEqual(before, (scan(self.old, True), scan(self.new)))
         # A list that was made too early would leave the new texts behind.
         put(self.old, CAP, self.old_data[CAP])

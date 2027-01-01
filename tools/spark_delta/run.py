@@ -199,29 +199,30 @@ def links(state, output):
         db.rollback()
         require(not plan.writes, "旧库还有内容没有补进新库，请先执行 apply")
         present = {uid for uid, path in db.execute("SELECT uid,path FROM docs") if resolve(new, path).is_file()}
-        numbers, missing = {}, 0
+        numbers, skipped = {}, []
+        for (path,) in db.execute("SELECT path FROM sources WHERE uid IS NULL AND absent=0 ORDER BY path"):
+            if path.endswith(".md"):
+                skipped.append(path)
+        unassigned = len(skipped)
         for path, uid in db.execute("SELECT path,uid FROM sources WHERE uid IS NOT NULL ORDER BY path"):
             if not path.endswith(".md"):
                 continue
             if uid in present:
                 numbers[path] = uid
             else:
-                missing += 1
+                skipped.append(path)
         # Spark remembers a page for a PDF and nothing for other files.
         files = {
             path: json.loads(places)
             for path, places in db.execute("SELECT path,destinations FROM assets ORDER BY path")
             if path.lower().endswith(".pdf")
         }
-        data = {"version": 1, "from": str(old), "to": str(new), "numbers": numbers, "files": files}
+        data = {"version": 1, "from": str(old), "to": str(new), "numbers": numbers, "files": files, "skipped": skipped}
         safe_write(output, pack(data).encode())
-        unassigned = db.execute(
-            "SELECT count(*) FROM sources WHERE uid IS NULL AND absent=0 AND path LIKE '%.md'"
-        ).fetchone()[0]
         return {
             "texts": len(numbers),
             "articles": len(set(numbers.values())),
-            "missing_in_new": missing,
+            "missing_in_new": len(skipped) - unassigned,
             "unassigned": unassigned,
             "pdfs": len(files),
         }
