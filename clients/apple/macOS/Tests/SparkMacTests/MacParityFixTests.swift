@@ -63,4 +63,12 @@ import Testing
         #expect(saved == text.replacingOccurrences(of: "](" + address + ")", with: "](<" + name + ">)"))
         #expect(FileManager.default.fileExists(atPath: location.folder.appendingPathComponent("Spark/剪藏/" + name).path))
     }
+
+    @Test func onlyOnePageOfASiteThatAsksCanBeProved() {
+        let note = "https://www.xiaohongshu.com/explore/0123456789abcdef01234567"
+        #expect(CollectLinks.provable(LinkIntake(note))?.absoluteString == note)
+        #expect(CollectLinks.provable(LinkIntake("https://mp.weixin.qq.com/s/abc123")) != nil)
+        #expect(CollectLinks.provable(LinkIntake("https://example.com/a")) == nil)
+        #expect(CollectLinks.provable(LinkIntake(note + "\nhttps://example.com/a")) == nil)
+    }
 }
