@@ -82,7 +82,7 @@ struct NotedPage: View {
             }
             Button { opened = connection.page(of: one) } label: {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(simplified: Self.words(one)).font(.passage(16)).lineSpacing(6).foregroundStyle(Color.tone(.ink)).lineLimit(3)
+                    Text(verbatim: Self.words(one)).font(.passage(16)).lineSpacing(6).foregroundStyle(Color.tone(.ink)).lineLimit(3).quotedLettering()
                     Text(simplified: one.note.replacing("\n", with: " ")).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(2).padding(.top, ArticleListSpacing.summary)
                     RowFacts(one.title).padding(.top, ArticleListSpacing.metadata)
                 }

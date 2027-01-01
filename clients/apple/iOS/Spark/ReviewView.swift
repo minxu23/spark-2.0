@@ -100,9 +100,7 @@ struct ReviewView: View {
             .sparkHomeColumn(.review)
             .background(Color.tone(.paper))
             .navigationDestination(item: $place.review) { choice in
-                destination(choice)
-                    .systemBar(!choice.usesStudyBar)
-                    .navigationBarTitleDisplayMode(.inline)
+                reviewPage(choice)
             }
         }
         .id(connection.id)
@@ -162,6 +160,12 @@ struct ReviewView: View {
         }
     }
 
+    private func reviewPage(_ choice: ReviewChoice) -> some View {
+        destination(choice)
+            .systemBar(!choice.usesStudyBar)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+
     @ViewBuilder private func destination(_ choice: ReviewChoice) -> some View {
         if session.current === connection {
             switch choice {
@@ -215,7 +219,7 @@ struct ReviewView: View {
                 if connection.isLocal {
                     Divider().padding(.vertical, 12)
                     Button("全部研究项目") { place.study() }.buttonStyle(RoomyButton())
-                    NavigationLink("阅读回顾与批注") { ReviewOverview(connection: connection).pageBar() }
+                    NavigationLink("阅读回顾与批注") { ReviewOverview(connection: connection) { AnyView(reviewPage($0)) }.pageBar() }
                         .padding(.vertical, 12)
                 }
             }.studyRow(margin)

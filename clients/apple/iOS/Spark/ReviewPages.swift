@@ -15,6 +15,7 @@ private struct BesidePages: ViewModifier {
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
     @Environment(\.isPhone) private var isPhone
+    @Environment(\.openReview) private var open
 
     func body(content: Content) -> some View {
         // On an open Duo the bar at the side has one search already, which searches what this page lists.
@@ -27,7 +28,7 @@ private struct BesidePages: ViewModifier {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .pageMiddle {
-                if pages.isEmpty { SmallTitle.words(title) } else { Siblings(pages: pages, current: current) { place.review = $0 } }
+                if pages.isEmpty { SmallTitle.words(title) } else { Siblings(pages: pages, current: current) { choice in if let open { open(choice) } else { place.review = choice } } }
             }
             .pageTools { if let action, !isSearchAside { Button(search, image: .search, action: action).tint(Color.tone(.ink)) } }
             .subPage()
@@ -56,23 +57,37 @@ extension Connection {
     }
 }
 
+extension EnvironmentValues {
+    /// Opens another page of 「复盘」 where `Place.review` would take away the page this one was opened from.
+    @Entry var openReview: ((ReviewChoice) -> Void)?
+}
+
 /// 「阅读回顾与批注」: the ways to the notes, the reports and the projects, with the newest of each. Lines on paper, like 「复盘」 itself.
 struct ReviewOverview: View {
     let connection: Connection
+    /// A page of 「复盘」, as its first page shows it.
+    let page: (ReviewChoice) -> AnyView
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.sparkMargin) private var margin
     @State private var connects = false
     @State private var adding = false
+    /// Pushed from here, so that back comes here again. `Place.review` would put it in the place of this page.
+    @State private var next: ReviewChoice?
+
+    private func study(_ spot: ResearchSpot? = nil) {
+        (place.studies, place.studied) = ([], spot)
+        next = .research
+    }
 
     var body: some View {
         let research = session.research
         List {
             VStack(alignment: .leading, spacing: 0) {
-                door("读书笔记", icon: "note.text", value: connection.count(of: ShelfFilter(list: .notes)).map { "\($0.words)篇" } ?? "") { place.review = .notes }
+                door("读书笔记", icon: "note.text", value: connection.count(of: ShelfFilter(list: .notes)).map { "\($0.words)篇" } ?? "") { next = .notes }
                 StudyRule()
-                door("复盘报告", icon: "doc.text", value: reportsValue) { place.review = .reports }
+                door("复盘报告", icon: "doc.text", value: reportsValue) { next = .reports }
                 StudyRule()
                 studies(research)
                 reports
@@ -84,14 +99,15 @@ struct ReviewOverview: View {
         .smallTitle("阅读回顾与批注")
         .pageTools { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) }.tint(Color.tone(.ink)) }
         .subPage()
+        .navigationDestination(item: $next) { page($0).environment(\.openReview) { next = $0 } }
         .sheet(isPresented: $connects) { AddServiceView().environment(session) }
-        .sheet(isPresented: $adding) { if let research { NewProjectForm(research: research) { place.study(.project($0)) } } }
+        .sheet(isPresented: $adding) { if let research { NewProjectForm(research: research) { study(.project($0)) } } }
         .task(id: research?.frontStamp) { await research?.loadFront() }
         // Counted again whenever something was marked, read or tagged.
         .task(id: connection.stamp) {
             await connection.facets.load()
             // Its own page reads on where it stands, so it is not begun again beside it.
-            if place.review != .reports { await connection.reports.reload() }
+            if next != .reports { await connection.reports.reload() }
         }
     }
 
@@ -112,10 +128,10 @@ struct ReviewOverview: View {
             if let problem = research.frontProblem { Note(text: problem, action: ("重试", { Task { await research.load(); await research.loadFront() } })) }
             if let lead = research.lead, lead.isDue || lead.fresh > 0 {
                 StudyLine(label: lead.project.name + "，" + ResearchWords.state(of: lead, due: research.dueCount), title: lead.statement,
-                          detail: ResearchWords.counts(of: lead) ?? "") { place.study(.judgement(project: lead.project.id, id: lead.thesis)) }
+                          detail: ResearchWords.counts(of: lead) ?? "") { study(.judgement(project: lead.project.id, id: lead.thesis)) }
             }
             ForEach(research.recent) { one in
-                Button { place.study(.project(one.id)) } label: {
+                Button { study(.project(one.id)) } label: {
                     ProjectLines(recent: one).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityElement(children: .combine)
@@ -123,7 +139,7 @@ struct ReviewOverview: View {
             }
             if research.recent.isEmpty, research.projects != nil { FormWords("还没有研究项目") }
             HStack(spacing: 20) {
-                if research.projects?.isEmpty == false { Button("全部研究项目") { place.study() } }
+                if research.projects?.isEmpty == false { Button("全部研究项目") { study() } }
                 Button("新建研究项目") { adding = true }
                 Spacer(minLength: 0)
             }
@@ -139,7 +155,7 @@ struct ReviewOverview: View {
         let newest = Array(connection.reports.items.prefix(2))
         StudyHeading(text: "最近的报告").padding(.top, 20)
         ForEach(newest, id: \.key) { item in
-            Button { place.review = .report(item.key) } label: {
+            Button { next = .report(item.key) } label: {
                 ItemRow(item: item, style: .shelf, selected: false).padding(.vertical, 13).contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -147,7 +163,7 @@ struct ReviewOverview: View {
         }
         if newest.isEmpty, connection.reports.loaded { FormWords("还没有报告") }
         if let problem = connection.reports.problem { Note(text: problem, action: ("重试", { Task { await connection.reports.reload() } })) }
-        Button(newest.isEmpty ? "生成报告" : "全部复盘报告") { place.review = .reports }.buttonStyle(RoomyButton())
+        Button(newest.isEmpty ? "生成报告" : "全部复盘报告") { next = .reports }.buttonStyle(RoomyButton())
     }
 }
 
