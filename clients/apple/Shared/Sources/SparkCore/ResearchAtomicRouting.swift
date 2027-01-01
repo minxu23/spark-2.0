@@ -52,7 +52,7 @@ extension ResearchPipeline {
                         return reply.routes
                     }
                     for entry in values { routes[entry.cardID,default:[]].formUnion(entry.claims) }
-                } catch let failure as ResearchFailure where failure.invalidResponse {
+                } catch let error where (error as? ResearchFailure)?.invalidResponse == true || error is OutputTruncated {
                     for card in packet { routes[card.id,default:[]].formUnion(permitted) }
                 }
             }
