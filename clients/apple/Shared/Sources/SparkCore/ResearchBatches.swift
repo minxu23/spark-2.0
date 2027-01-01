@@ -23,7 +23,7 @@ extension ResearchPipeline {
             var failure: Error?
             while active > 0 || next < inputs.count {
                 try Task.checkCancellation()
-                while failure == nil && next < inputs.count && active < 2 &&
+                while failure == nil && next < inputs.count && active < overlapWidth &&
                     (active == 0 || limit - calls > active) {
                     let index = next
                     group.addTask { (index, try await run(inputs[index])) }
