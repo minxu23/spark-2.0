@@ -65,7 +65,7 @@ import kotlinx.coroutines.withContext
 
 /** The reading style with everything that decides how a text is drawn. */
 @Immutable
-data class ReadingLook(val style: ReadingStyle = ReadingStyle()) {
+data class ReadingLook(val style: ReadingStyle = ReadingStyle(), val tablet: Boolean = false) {
     val size get() = style.size.toFloat()
     /** Between two paragraphs, in the measure of the letters. */
     val gap get() = size * 1.2f * style.paragraphGap.toFloat()
@@ -76,7 +76,7 @@ data class ReadingLook(val style: ReadingStyle = ReadingStyle()) {
     fun heading(level: Int) = Look((if (level <= 2) size else size * 0.94f) * style.headings.scale.toFloat(),
         1.44f, style.heading, bold = true, tone = if (style.tinted) Look.Tone.ACCENT else Look.Tone.INK, isHeading = true)
 
-    val titleSize get() = size * (4f / 3f) * style.headings.scale.toFloat()
+    val titleSize get() = size * (if (tablet) 1.8f else 5f / 3f) * style.headings.scale.toFloat()
 
     @Composable
     fun titleStyle(): androidx.compose.ui.text.TextStyle {

@@ -275,7 +275,7 @@ let x = 1
         waitFor("阅读样式")
         shot("16-list")
         screen.onNodeWithText("我的").performClick()
-        waitFor("占用")
+        waitFor("全部设置")
         shot("17-mine")
     }
 
@@ -298,6 +298,7 @@ let x = 1
         val assistant = app.session.episodes!!.assistant
         screen.runOnUiThread { assertNull(assistant.save(ModelChoice(ModelChoice.Provider.ANTHROPIC, "claude-opus-5-6"), "synthetic")) }
         screen.onNodeWithText("我的").performClick()
+        screen.onNodeWithText("全部设置").performScrollTo().performClick()
         screen.onNodeWithText("助手与模型").performScrollTo().performClick()
         screen.onNodeWithText("重写今天的简报").performScrollTo()
         shot("132-brief-model")
@@ -485,6 +486,7 @@ let x = 1
         shot("66-end")
         screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithText("我的").performClick()
+        screen.onNodeWithText("全部设置").performScrollTo().performClick()
         screen.onNodeWithText("阅读与外观").performScrollTo().performClick()
         waitFor("恢复默认版式")
         screen.runOnUiThread { app.appearance.look = DayNight.DARK }
@@ -602,7 +604,7 @@ let x = 1
         screen.onNodeWithText("剪藏").performClick()
         waitFor("这里还没有资料")
         click("复盘")
-        waitFor("最近的研究")
+        waitFor("从资料开始")
         waitFor("研究档案")
         shot("default-appearance-review")
     }
@@ -638,12 +640,12 @@ let x = 1
             assertEquals(tab, root.center.x, dockCentre(), 2f)
             screen.onNodeWithContentDescription("显示右栏").performClick()
         }
-        waitFor("写下一个判断")
-        fun leftOf(label: String) = screen.onAllNodesWithText(label, substring = label == "写下一个判断", useUnmergedTree = true)
+        waitFor("想查证什么问题？")
+        fun leftOf(label: String) = screen.onAllNodesWithText(label, useUnmergedTree = true)
             .fetchSemanticsNodes().minOf { it.boundsInRoot.left }
         val left = leftOf("研究主题")
-        assertEquals(left, leftOf("还没有研究项目"), 1f)
-        assertEquals(left, leftOf("写下一个判断"), 1f)
+        assertEquals(left, leftOf("本机研究"), 1f)
+        assertEquals(left, leftOf("想查证什么问题？"), 1f)
         assertEquals(left, outerLeft("读书笔记"), 1f)
         screen.onNode(hasText("书架") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).performClick()
         screen.onNodeWithText("会议").performClick()
@@ -760,7 +762,8 @@ let x = 1
         assertEquals(chosen, Appearance(saved, faces).style)
         assertEquals(10.0, ReadingStyle.of(chosen.copy(size = 7.0).kept()).size, 0.001)
         assertEquals(24.0, ReadingStyle.of(chosen.copy(size = 36.0).kept()).size, 0.001)
-        assertEquals(24f, ReadingLook().titleSize, 0.001f)
+        assertEquals(30f, ReadingLook().titleSize, 0.001f)
+        assertEquals(32.4f, ReadingLook(tablet = true).titleSize, 0.001f)
         assertEquals(18f, ReadingLook().heading(2).size, 0.001f)
         assertEquals(ReadingStyle.TEXT, ReadingLook().body.font)
         assertTrue(!ReadingLook().body.bold)
@@ -787,6 +790,7 @@ let x = 1
         fun shown() = app.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName), 0).map { it.activityInfo.name.substringAfterLast('.') }
         assertEquals(listOf("MainActivity"), shown())
         screen.onNodeWithText("我的").performClick()
+        screen.onNodeWithText("全部设置").performScrollTo().performClick()
         screen.onNodeWithText("阅读与外观").performScrollTo().performClick()
         screen.onNodeWithText("书中光").performScrollTo().performClick()
         screen.waitForIdle()
@@ -1154,6 +1158,51 @@ let x = 1
         shot("59-words")
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w900dp-h1500dp-xhdpi") fun todayFoldsNewMatchesAndOffersDecisions() {
+        Tracking(app.getSharedPreferences(TrackingAlarm.STORE, 0)).add("合成主题")
+        val now = System.currentTimeMillis() / 1000
+        val ids = (1..4).map { "3333333$it-1111-4111-8111-111111111111" }
+        for (id in ids) {
+            val folder = File(app.filesDir, "Library/Documents/$id").apply { mkdirs() }
+            File(folder, "entry.json").writeText("""{"id":"$id","title":"合成资料${id[7]}","rev":1,"created":$now,"updated":$now,"category":"剪藏","archived":true}""")
+            File(folder, "body-1.md").writeText("合成主题正文${id[7]}")
+        }
+        start()
+        waitFor("还没有关注项。可从「管理关注」恢复。")
+        val library = app.session.library!!
+        wait { File(library.root, "Brain/Noteworthy.json").isFile }
+        screen.runOnUiThread {
+            app.session.work {
+                for (id in ids) library.setArchived(id, false)
+                app.session.openLibrary()!!.refreshLists()
+            }
+        }
+        val reason = "关注的「合成主题」有新资料"
+        waitFor("全部4条")
+        screen.onAllNodesWithText("值得关注").assertCountEquals(1)
+        screen.onAllNodesWithText(reason).assertCountEquals(3)
+        screen.onNodeWithText("全部4条").performClick()
+        waitFor("收起")
+        screen.onAllNodesWithText(reason).assertCountEquals(4)
+        screen.onNodeWithText("收起").performClick()
+        screen.onAllNodesWithText(reason)[0].performTouchInput { longClick() }
+        screen.onNodeWithText("明天再看").performClick()
+        waitFor("全部4条", gone = true)
+        screen.onAllNodesWithText(reason)[0].performTouchInput { longClick() }
+        screen.onNodeWithText("已阅").performClick()
+        wait { screen.onAllNodesWithText(reason).fetchSemanticsNodes().size == 2 }
+        screen.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        // Simulate a reminder becoming due while Today is in the background.
+        val watch = library.watch
+        runBlocking { watch.decide(watch.state.value.rows.first(), until = now) }
+        assertEquals(1, watch.state.value.rows.size)
+        screen.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        wait { watch.state.value.rows.size == 2 }
+        wait { screen.onAllNodesWithText(reason).fetchSemanticsNodes().size == 2 }
+        screen.onAllNodesWithText(reason)[0].performClick()
+        wait { library.watch.state.value.rows.size == 1 }
+    }
+
     @Test @Config(qualifiers = "zh-rCN-w900dp-h1200dp-xhdpi") fun todayChoosesAndTheShelfLeadsThrough() {
         val now = System.currentTimeMillis() / 1000
         val titles = listOf("播客" to "和一位灯塔看守人聊独处", "会议" to "从机柜到电网，重新计算 AI 的成本，以及数据中心怎样和城市共用电力", "信息" to "模型开始规划自己的推理过程", "信息" to "电网接入为什么要排队",
@@ -1319,7 +1368,7 @@ let x = 1
                 wait { ready }
             }
             if (page != "今天") screen.onNode(tab and hasText(page)).performClick()
-            waitFor(when (page) { "书架" -> "分类"; "复盘" -> "最近的研究"; else -> "新到" })
+            waitFor(when (page) { "书架" -> "分类"; "复盘" -> "继续研究"; else -> "新到" })
             val header = screen.onNodeWithTag("brain-header")
             val bounds = header.fetchSemanticsNode().boundsInRoot
             val dock = screen.onNodeWithTag("main-dock").fetchSemanticsNode().boundsInRoot
@@ -1522,9 +1571,9 @@ let x = 1
             val header = screen.onNodeWithTag("brain-header").fetchSemanticsNode().boundsInRoot
             val edge = (if (unfolded) 26f else 21f) * screen.density.density
             for ((page, labels) in listOf("书架" to listOf("暂无资料", "全部资料"),
-                "今天" to listOf("先放一篇想读的资料", "开始收录"), "复盘" to listOf("研究主题", "还没有研究项目"), "我的" to listOf("本机资料库"))) {
+                "今天" to listOf("先放一篇想读的资料", "开始收录"), "复盘" to listOf("研究主题", "本机研究"), "我的" to listOf("本机资料库"))) {
                 screen.onNode(tab and hasText(page)).performClick()
-                waitFor(labels.first())
+                waitFor(labels.last())
                 assertEquals(header, screen.onNodeWithTag("brain-header").fetchSemanticsNode().boundsInRoot)
                 for (label in labels) assertEquals(label, edge + (if (!unfolded && label in listOf("暂无资料", "研究主题", "本机资料库")) 26f * screen.density.density else 0f), outerLeft(label), 1f)
                 val line = screen.onNodeWithTag("brain-first-line").fetchSemanticsNode().boundsInRoot
@@ -1554,9 +1603,7 @@ let x = 1
                 if (page == "我的") {
                     verifyMineEdge(edge)
                     val row = screen.onNodeWithText("订阅管理").fetchSemanticsNode().boundsInRoot
-                    val card = image.getPixel(row.center.x.toInt(), row.center.y.toInt())
-                    assertEquals(surfaces.soft.toArgb(), card)
-                    assertTrue(card != surfaces.paper.toArgb())
+                    assertEquals(surfaces.paper.toArgb(), image.getPixel(row.center.x.toInt(), row.center.y.toInt()))
                 }
                 shot("$mode-$page-$theme")
             }
@@ -1566,6 +1613,7 @@ let x = 1
     @Test fun readingSlidersFollowReadingOrder() {
         start()
         screen.onNodeWithText("我的").performClick()
+        screen.onNodeWithText("全部设置").performScrollTo().performClick()
         screen.onNodeWithText("阅读与外观").performScrollTo().performClick()
         val labels = listOf("字号", "行距", "段间距", "页边距", "最大栏宽")
         fun slider(label: String) = screen.onNodeWithContentDescription(label)
@@ -1607,6 +1655,7 @@ let x = 1
         shot("91-night-shelf")
         screen.onNodeWithText("我的").performClick()
         shot("92-night-mine")
+        screen.onNodeWithText("全部设置").performScrollTo().performClick()
         screen.onNodeWithText("阅读与外观").performScrollTo().performClick()
         waitFor("版式只存在这台手机上")
         screen.onNodeWithText("外观").performScrollTo()
@@ -1803,7 +1852,7 @@ let x = 1
         val service = (app as TrialApp).service
         service.isCloud = true
         TrialService.PICTURE = java.util.Base64.getEncoder().encodeToString(ByteArrayOutputStream().also { Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff4477aa.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())
-        service.put("far", "服务上的文章", "第一段，说说同步。\n\n第二段。")
+        service.put("far", "服务上的文章", "第一段，说说同步。\n\n第二段。\n\n![示意图](https://images.invalid/sample.png)")
         start()
         click("书架")
         assertEquals(0, screen.onAllNodesWithText("公共订阅与广场").fetchSemanticsNodes().size)
@@ -1839,6 +1888,8 @@ let x = 1
         // A wait alone may never draw what the click asked for.
         screen.waitForIdle()
         wait { texts().any { "说说同步" in it.text } }
+        waitFor("图片：示意图（在浏览器打开）")
+        screen.onNodeWithText("下载图片").assertDoesNotExist()
         screen.onNodeWithContentDescription("更多操作").performClick()
         waitFor("推荐到广场…")
         click("公开划线")
@@ -2128,10 +2179,12 @@ let x = 1
         screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("别人分享", substring = true))
         assertEquals(1, screen.onAllNodesWithText("服务上的文章").fetchSemanticsNodes().size)
         screen.onNodeWithText("书架").performClick()
-        waitFor("与我分享")
+        screen.onNodeWithText("收藏与分类").performClick()
+        screen.onNode(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            .performScrollToNode(hasText("别人分享"))
         shot("70b-shelf")
-        // Under the fold since 云端 stands above it.
-        screen.onNodeWithText("与我分享").performSemanticsAction(SemanticsActions.OnClick)
+        screen.onNodeWithText("别人分享").performSemanticsAction(SemanticsActions.OnClick)
+        screen.onNodeWithText("与我分享").assertIsSelected()
         waitFor("同事分享的文章")
         shot("70c-shared")
         screen.onNodeWithText("今天").performClick()
@@ -2143,6 +2196,7 @@ let x = 1
         screen.runOnUiThread { app.session.work { app.session.openLibrary()!!.editor("open")!!.run { open(); change(body = "新的正文"); save() }; app.session.librarySync.value!!.run(whole = false) } }
         wait { app.session.librarySync.value!!.state.value.held.size == 1 }
         screen.onNodeWithText("我的").performClick()
+        screen.onNodeWithText("资料库同步").performScrollTo().performClick()
         waitFor("停止共享并同步")
         shot("71-mine-sync")
         // The bar at the bottom would take a tap on what just scrolled in.
@@ -2336,6 +2390,34 @@ let x = 1
         shot("127-group")
     }
 
+    @Test fun reviewMovesNewTopicToTheHeaderAndKeepsShelfSources() {
+        start()
+        click("复盘")
+        waitFor("新建研究主题")
+        screen.onNodeWithText("新建").assertDoesNotExist()
+        screen.onNodeWithContentDescription("新建研究项目").assertDoesNotExist()
+        screen.onNodeWithText("从书架选材").performScrollTo().performClick()
+        waitFor("选择研究主题")
+        click("取消")
+        screen.onNodeWithText("新建研究主题").performScrollTo().performClick()
+        waitFor("名称")
+        screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("名称")).performTextInput("样例主题")
+        screen.onNodeWithText("新建").performScrollTo().performClick()
+        waitFor("研究材料")
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("继续研究")
+        val header = screen.onNodeWithTag("brain-header").fetchSemanticsNode().boundsInRoot
+        val action = screen.onNodeWithText("新建").fetchSemanticsNode().boundsInRoot
+        assertTrue(action.center.x > header.center.x && action.center.y in header.top..header.bottom)
+        screen.onNodeWithText("新建研究主题").assertDoesNotExist()
+        screen.onNodeWithContentDescription("新建研究项目").assertDoesNotExist()
+        screen.onNodeWithText("从书架选材").performScrollTo().performClick()
+        waitFor("选择研究主题")
+        click("取消")
+        screen.onNodeWithText("新建").performClick()
+        waitFor("新建研究项目")
+    }
+
     @Test fun asksTheLibraryAndWritesReviews() {
         start()
         // As if a model had answered on an earlier day.
@@ -2346,7 +2428,7 @@ let x = 1
         screen.onNodeWithText("复盘").performClick()
         waitFor("读书笔记")
         shot("60-look-back")
-        screen.onNodeWithText("复盘报告").performClick()
+        screen.onNodeWithText("复盘报告").performScrollTo().performClick()
         waitFor("写好的复盘会列在这里")
         shot("60-review")
         screen.onNodeWithText("阅读复盘").performClick()
@@ -2363,8 +2445,9 @@ let x = 1
         shot("61-write")
         screen.onNodeWithText("取消").performClick()
         screen.onNodeWithContentDescription("返回").performClick()
-        waitFor("向 Spark 提问")
-        screen.onNode(hasText("向 Spark 提问", substring = true)).performClick()
+        waitFor("向整个资料库提问，回答注明出处")
+        screen.onNodeWithText("向 Spark 提问").assertDoesNotExist()
+        screen.onNodeWithText("讨论").performScrollTo().performClick()
         waitFor("几篇都说要留白")
         shot("62-discussion")
         screen.onNodeWithText("怎样过早晨").performClick()
@@ -2381,7 +2464,7 @@ let x = 1
         wait { texts().any { "早晨要留白" in it.text } }
         repeat(3) { screen.onNodeWithContentDescription("返回").performClick(); screen.waitForIdle() }
         waitFor("读书笔记")
-        screen.onNodeWithText("复盘报告").performClick()
+        screen.onNodeWithText("复盘报告").performScrollTo().performClick()
         waitFor("历史报告")
         waitFor("讨论：早晨怎么过比较好？")
         shot("64-reviews")
@@ -2449,7 +2532,8 @@ let x = 1
         screen.onNodeWithContentDescription("返回").performClick()
         screen.onNodeWithText("书架").performClick()
         screen.onNodeWithText("收藏与分类").performClick()
-        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("主题"))
+        screen.onNode(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            .performScrollToNode(hasText("主题"))
         screen.onNodeWithText("主题").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("4个")
         screen.onNodeWithText("近期新增").performClick()
@@ -2505,6 +2589,7 @@ let x = 1
         waitFor("划线最多的主题", gone = true)
         screen.onNodeWithText("我的").performClick()
         shot("108-mine")
+        screen.onNodeWithText("全部设置").performScrollTo().performClick()
         screen.onNodeWithText("不会随手机备份", substring = true).performScrollTo()
         shot("108b-mine")
         screen.onNodeWithText("开源许可").performClick()
@@ -2609,6 +2694,26 @@ let x = 1
         assertTrue((place.over as Place.Over.Materials).links === request.links)
     }
 
+    @Test fun trackingShowsThePhoneReminderWords() {
+        val prefs = app.getSharedPreferences(TrackingAlarm.STORE, 0)
+        val store = Tracking(prefs)
+        store.schedule(java.time.DayOfWeek.WEDNESDAY, java.time.LocalTime.of(7, 30))
+        store.toggle(TrackingAlarm.ENABLED, true)
+        start()
+        waitFor("我的关注")
+        screen.onNode(hasText("我的关注") and androidx.compose.ui.test.hasClickAction()).performScrollTo().performClick()
+        waitFor("调整")
+        screen.onNodeWithText("调整").performScrollTo().performClick()
+        wait { screen.onAllNodesWithText("每日 07:30 提醒。").fetchSemanticsNodes().size == 1 }
+        screen.onNodeWithText("每周").performScrollTo().performClick()
+        wait { screen.onAllNodesWithText("每周三 07:30 提醒。").fetchSemanticsNodes().size == 1 }
+        screen.runOnUiThread { prefs.edit().putString("time", "22:00").remove("nextReminder").apply() }
+        wait { screen.onAllNodesWithText("检查时刻在免打扰时段内，提醒顺延。").fetchSemanticsNodes().size == 1 }
+        waitFor("提醒尚未安排。")
+        screen.onNodeWithText("手动").performScrollTo().performClick()
+        wait { screen.onAllNodesWithText("手动检查期间不发送提醒。").fetchSemanticsNodes().size == 1 }
+    }
+
     @Test fun brainLocalReminderIsOptInAndCancellable() {
         val prefs = app.getSharedPreferences(TrackingAlarm.STORE, 0)
         prefs.edit().putBoolean("notify", true).apply()
@@ -2689,18 +2794,45 @@ let x = 1
         assertEquals(item, page.key)
     }
 
+    @Test fun reviewOverviewKeepsItsParentWhenReturningFromNotesAndReports() {
+        val place = Place().apply { tab = Place.Tab.REVIEW; look(Side.Overview); look(Side.Notes) }
+        val restored = Place().apply { restore(place.saved()) }
+        assertEquals(Side.Notes, restored.look)
+        restored.turn(Side.Reports)
+        restored.endLook()
+        assertEquals(Side.Overview, restored.look)
+        restored.endLook()
+        assertNull(restored.look)
+        assertEquals(Place.Tab.REVIEW, restored.tab)
+    }
+
+    @Test fun mineSeparatesSettingsFromLibraryManagement() {
+        start()
+        screen.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and hasText("我的")).performClick()
+        waitFor("订阅管理")
+        screen.onAllNodesWithText("阅读与外观").assertCountEquals(0)
+        screen.onNodeWithText("全部设置").performScrollTo().performClick()
+        waitFor("阅读与外观")
+        screen.onNodeWithText("助手与模型").assertExists()
+        screen.onNodeWithText("联网与花费").assertExists()
+        screen.onNodeWithText("开源许可").assertExists()
+        screen.onAllNodesWithText("订阅管理").assertCountEquals(0)
+        screen.onNodeWithText("‹ 我的").performClick()
+        waitFor("清理没有用到的文件")
+    }
+
     @Test fun brainMineRestores() {
         val before = Place().apply {
             tab = Place.Tab.MINE
             mineDetail = Place.MineDetail.JOBS
             mineScroll.dispatchRawDelta(204f)
-            minePositions.getValue(Place.MineDetail.PROGRESS).dispatchRawDelta(102f)
+            minePositions.getValue(Place.MineDetail.SETTINGS).dispatchRawDelta(102f)
             jobRows.requestScrollToItem(3, 15)
         }
         val after = Place().apply { restore(before.saved()) }
         assertEquals(Place.MineDetail.JOBS, after.mineDetail)
         assertEquals(204, after.mineScroll.value)
-        assertEquals(102, after.minePositions.getValue(Place.MineDetail.PROGRESS).value)
+        assertEquals(102, after.minePositions.getValue(Place.MineDetail.SETTINGS).value)
         assertEquals(3, after.jobRows.firstVisibleItemIndex)
         assertEquals(15, after.jobRows.firstVisibleItemScrollOffset)
         after.choose(Place.Tab.MINE)
@@ -2715,7 +2847,7 @@ let x = 1
             Triple("整理任务", "tasks-empty", "还没有整理任务"),
             Triple("资料库同步", "sync-empty", "还未连接"),
             Triple("我的 Mac", "mac", "扫码连接 Mac"),
-            Triple("笔记与进度", "progress", "篇有笔记")
+            Triple("全部设置", "progress", "篇有笔记")
         )) {
             screen.onNodeWithText(label).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             waitFor(content)
@@ -3992,7 +4124,7 @@ let x = 1
             back()
             waitFor("研究主题")
         }
-        screen.onNodeWithText("新建").performClick()
+        screen.onNodeWithText("新建研究主题").performScrollTo().performClick()
         waitFor("名称")
         screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("名称")).performTextInput("完整实验周期")
         capture("newTopic")
@@ -4088,6 +4220,7 @@ let x = 1
         goto("我的")
         waitFor("订阅管理")
         capture("mine")
+        screen.onNodeWithText("全部设置").performScrollTo().performClick()
         for ((label, key) in listOf("阅读与外观" to "settings", "助手与模型" to "assistant", "联网与花费" to "costs")) {
             screen.onNodeWithText(label).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             if (key == "assistant") waitFor("模型服务")
@@ -4100,8 +4233,10 @@ let x = 1
             screen.waitForIdle()
             capture(key)
             back()
-            waitFor("订阅管理")
+            waitFor("全部设置")
         }
+        back()
+        waitFor("订阅管理")
         screen.onNodeWithText("订阅管理").performScrollTo().performClick()
         waitFor("技术")
         capture("subs")
