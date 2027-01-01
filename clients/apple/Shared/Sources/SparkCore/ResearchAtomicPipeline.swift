@@ -119,9 +119,22 @@ extension ResearchPipeline {
             let id: String
             let observationsSupported: Bool
             let reason: String
-            let counterStatus: [CounterCheck]
+            var counterStatus: [CounterCheck]
+            // Cards that do not concern this claim share one reason, which
+            // keeps the reply short. They are expanded right after decoding.
+            var irrelevant: [String]?
+            var irrelevantReason: String?
+
+            func expanded() -> Row {
+                var row = self
+                row.counterStatus += (irrelevant ?? []).map {
+                    .init(cardID:$0,status:"irrelevant",reason:irrelevantReason ?? "")
+                }
+                row.irrelevant = nil
+                return row
+            }
         }
-        let reviews: [Row]
+        var reviews: [Row]
     }
 
     private struct AtomicRepairReply: Decodable {
@@ -533,11 +546,13 @@ extension ResearchPipeline {
                     \(direction)
                     逐条核对每一句与绑定原文。主体、指标、单位、方向、条件、对照均须一致。区分实测和归因，标明推论的前提。
                     若提供旧判断和退修理由，须验证新表述已解决原问题。每个 C 编号恰好一项。对每项逐一核对本批全部 X 卡，共 \(packet.count) 张。逐个给出简明具体理由，不添加清单以外编号。若本批无反证，counterStatus 为空数组。
+                    与该判断无关的卡不要写进 counterStatus，只把编号列入 irrelevant，并在 irrelevantReason 写一句共同理由；没有则给空数组和空字符串。每张卡在两处合计恰好出现一次。
                     addressed 表示已明确处理，unclosed 表示未解决，irrelevant 仅适用于不涉及该判断且有具体理由的反证。
-                    返回 {"reviews":[{"id":"C1.1","observationsSupported":true,"reason":"具体理由","counterStatus":[{"cardID":"X1","status":"addressed","reason":"理由"}]}]}。
+                    返回 {"reviews":[{"id":"C1.1","observationsSupported":true,"reason":"具体理由","counterStatus":[{"cardID":"X1","status":"addressed","reason":"理由"}],"irrelevant":["X2"],"irrelevantReason":"指标不同"}]}。
                     """, body + "\n反证\n" + counters, ask, progress, detail: "逐项核对 " + batch.map(\.id).joined(separator: "、"),
                     counterIDs:packet.map(\.id),jsonSchema: AtomicSchemas.review) { raw in
-                    let reply = try proseAnswer(AtomicReviewReply.self, raw)
+                    var reply = try proseAnswer(AtomicReviewReply.self, raw)
+                    reply.reviews = reply.reviews.map { $0.expanded() }
                     try Journal.checkTargets(reply.reviews.map(\.id), expected: batch.map(\.id))
                     for row in reply.reviews {
                         try Journal.checkTargets(row.counterStatus.map(\.cardID), expected: Array(expected))
