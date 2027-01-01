@@ -118,7 +118,7 @@ struct ContentProcessing {
         }
 
         init(_ article: Article) throws {
-            guard article.kind != "播客", !article.hasNotes, article.excerpts.isEmpty,
+            guard article.processingKind != "播客", !article.hasNotes, article.excerpts.isEmpty,
                   article.legacyEntry == nil, article.originals.count == 1, let item = article.originals.first
             else { throw LibraryIssue.changed }
             try self.init(path:item.key,original:item.value)
@@ -178,7 +178,7 @@ extension LibraryJobs {
                 var translatedInput: ArticleTranslationInput?
                 switch action {
                 case .summary:
-                    guard let input = doc.summaryInput(kind:article.kind) else {
+                    guard let input = doc.summaryInput(kind:article.processingKind) else {
                         importSummary = "正文不足或只有订阅导语，已跳过摘要。"
                         return
                     }
@@ -186,7 +186,7 @@ extension LibraryJobs {
                         selected:selected, approval:approval, check:check) { [self] in importProgress = $0 }
                     updated = try doc.updated(summary)
                 case .translate:
-                    guard let input = doc.translationInput(kind:article.kind,session:library.generation) else {
+                    guard let input = doc.translationInput(kind:article.processingKind,session:library.generation) else {
                         importSummary = "没有要翻译的段落。"
                         return
                     }

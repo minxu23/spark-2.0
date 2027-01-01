@@ -49,3 +49,16 @@ struct EpisodeCompletionTests {
         #expect(EpisodeCompletion(try #require(workspace.local?.articles.first)) == nil)
     }
 }
+
+extension EpisodeCompletionTests {
+    @MainActor @Test func writtenPostInPodcastFeedIsTranslatedAsAnArticle() async throws {
+        let text = linkOnly.replacingOccurrences(of:"a.mp3",with:"cover.jpeg")
+            .replacingOccurrences(of:"Show notes.",with:"Chips are supplied to many customers every year.")
+        let (_,loaded) = try await library(text)
+        let article = try #require(loaded.articles.first)
+        #expect(article.isTextPost)
+        #expect(EpisodeCompletion(article) == nil)
+        let workspace = Workspace(local:loaded,defaults:nil)
+        #expect(EpisodeSupplementMenu().actions(for:article,in:workspace).contains(.translate))
+    }
+}

@@ -20,11 +20,8 @@ struct EpisodeCompletion: Equatable, Sendable {
         original = document.value
         if EpisodeWriter.pendingSummary(original) {
             step = .organize
-        } else if article.meta.audio.isEmpty, FeedResult.rssLinkOnly(original) {
-            let address = original.split(separator:"\n").last { $0.hasPrefix("[媒体](<") && $0.hasSuffix(">)") }
-            step = .transcribe(address.flatMap { URL(string:String($0.dropFirst("[媒体](<".count).dropLast(2))) }.flatMap {
-                EpisodeAudio.allows($0) ? $0 : nil
-            })
+        } else if article.meta.audio.isEmpty, FeedResult.rssLinkOnly(original), !article.isTextPost {
+            step = .transcribe(EpisodeAudio.address(original).flatMap { EpisodeAudio.allows($0) ? $0 : nil })
         } else { return nil }
     }
 
@@ -47,8 +44,25 @@ struct EpisodeCompletion: Equatable, Sendable {
     }
 }
 
+extension Article {
+    /// A podcast feed also carries written posts, whose enclosure is only the cover picture.
+    var isTextPost:Bool {
+        guard kind == "播客", meta.audio.isEmpty, originals.count == 1, let original = originals.values.first,
+              FeedResult.rssLinkOnly(original), let media = EpisodeAudio.address(original) else { return false }
+        return ["jpg","jpeg","png","gif","webp"].contains(media.pathExtension.lowercased())
+    }
+    /// A written post is translated and summarized like any other information article.
+    var processingKind:String { isTextPost ? "信息" : kind }
+}
+
 enum EpisodeAudio {
     static let limit = 600_000_000
+
+    /// The enclosure written at the foot of a link-only item.
+    static func address(_ original:String) -> URL? {
+        let line = original.split(separator:"\n").last { $0.hasPrefix("[媒体](<") && $0.hasSuffix(">)") }
+        return line.flatMap { URL(string:String($0.dropFirst("[媒体](<".count).dropLast(2))) }
+    }
 
     static func allows(_ url:URL) -> Bool {
         guard LocalTasks.valid(url), let host = url.host?.lowercased() else { return false }
