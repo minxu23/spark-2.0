@@ -9,6 +9,7 @@ extension ResearchPipeline {
     struct Sources {
         let originals: [Int:ResearchCorpus.Passage]
         let bank: [Int]
+        var origins:[Int:ResearchTrace.Origin] = [:]
 
         func text(_ ids: [Int]) -> String {
             ids.compactMap { originals[$0]?.citation }.joined(separator:"\n")
@@ -172,10 +173,16 @@ extension ResearchPipeline {
                      ask:@escaping Ask, progress:@escaping Progress) async throws -> Part {
         struct Chapter: Decodable { let title:String; let rows:[Statement] }
         let (job,number,ids,base) = (window.job,window.number,window.ids,window.base)
+        let allowed = ids.sorted().map(String.init).joined(separator:",")
+        let format = """
+
+        本次 evidence 的全部可用编号为 [\(allowed)]。只用下方原文中有直接支持的编号，研究笔记或旧稿出现的其他号一律不可引，不可用相近编号替代。依据不在本窗口时省去该主张。
+        text 只写独立短段，参考编号全部置于 evidence 中，不能在 text 中写方括号、E 编号或资料号。引号请用「」。合并重复背景，保留证据边界和反例，只输出一个 JSON 对象。
+        """
         return try await request(.write,"""
         为熟悉主题的读者直接写可发表的一章。各章有独立论点，避免引用另一章的结论作前提，使用统一定义。标题单独读就能看出结论。逐段写清观测、机制、竞争解释和可改变判断的观测条件。保留最强反例、关键复算和基线。不要把没有报告写成没有发生，不能混淆区间与预测阈值、事实与归因。优先解释关键案例，不堆材料。复核选材初判，转述数据须明确归属，不作独立实测。用自然中文，不写审核过程，不设问。篇幅按证据需要。一个判断只涵盖同一证据能支持的主张，事实与外推分段。逐项核对出处、基线和量纲。没有测量时明确提出最省成本的区分性检验。不要把来源的自述改写成独立发现。一项一个可独立验证的判断，预测及反事实标假设，作者解释标观点。正文不要写编号。
         只返回 JSON {"title":"结论式标题","rows":[{"kind":"事实","text":"完整段落","evidence":[1]}]}。kind 仅限事实、观点、假设。evidence 只填本章原文 E 后整数。
-        """,base+sources.text(ids),ask,progress,detail:job.title) { raw in
+        """,base+sources.text(ids),ask,progress,detail:job.title,formatHint:format) { raw in
             let result = try proseAnswer(Chapter.self,raw)
             try Self.checkHeadings([result.title])
             try Self.checkParagraphs(result.rows,allowed:Set(ids))

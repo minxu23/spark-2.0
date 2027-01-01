@@ -89,6 +89,11 @@ extension ResearchPipeline {
         sourceIdentities = sourceIDs
         var fields = [tracking ? "spark-topic-35.1" : "spark-research-22",identity,question,String(chapterLimit),team.reserve ?? ""]
         if policy != .baseline { fields.append("review-v51-"+policy.rawValue) }
+        if policy == .directed { fields.append("directed-v66") }
+        if let followUp {
+            try validateScope(sourceIDs)
+            fields += [followUp.snapshot] + sourceIDs + followUp.permits.sorted()
+        }
         if let prior {
             fields += [prior.id.uuidString] + prior.reviews.map { $0.id.uuidString }
         }

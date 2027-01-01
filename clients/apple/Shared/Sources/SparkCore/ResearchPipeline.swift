@@ -48,6 +48,9 @@ import Foundation
     }
     func tracePool(_ bank:[Int]) { trace.retained = bank }
     public let corpus: ResearchCorpus
+    public internal(set) var expandedCorpus:ResearchCorpus?
+    var effectiveSourceIDs = [String]()
+    let followUp:ResearchFollowUp?
     public let question: String
     let chapterLimit: Int
     let tracking: Bool
@@ -101,7 +104,8 @@ import Foundation
         let unresolved: Bool
     }
 
-    public init(question: String, corpus: ResearchCorpus, limit: Int, chapterLimit: Int = 9, tracking: Bool = false, policy:ReviewPolicy = .baseline) {
+    public init(question: String, corpus: ResearchCorpus, limit: Int, chapterLimit: Int = 9, tracking: Bool = false, policy:ReviewPolicy = .baseline, followUp:ResearchFollowUp? = nil) {
+        self.followUp = tracking && policy == .directed ? followUp : nil
         self.policy = tracking ? policy : .baseline
         self.tracking = tracking
         self.chapterLimit = min(9, max(2, chapterLimit))
@@ -115,6 +119,7 @@ import Foundation
 
     func request<T>(_ stage: Stage, _ task: String, _ context: String,
                             _ ask: Ask, _ progress: Progress, detail: String = "",
+                            formatHint: String = "", quoteGuide: (example:String, index:String, suffix:String)? = nil,
                             finalReviewHint: String? = nil, validate: (String) throws -> T) async throws -> T {
         let purpose = tracking ? "持续研究主题。围绕可证伪的假设跟踪累积证据，区分实测、作者解释和待验证推断。明确哪一条新证据会提高或降低信心，保留争议，不要求做项目决策。\n" : ""
         let prompt = """
@@ -140,7 +145,27 @@ import Foundation
         var correction = finalReviewHint ?? ""
         for attempt in 0...1 {
             try Task.checkCancellation()
-            let input = Request(stage: stage, prompt: prompt + correction, context: context, output: output)
+            // Formatting guidance does not change the assignment or its evidence.
+            // Existing checkpoint answers still pass through the current validator.
+            var instructions = task
+            var material = context
+            if let guide = quoteGuide {
+                // Only change the model-facing example, never the question,
+                // quoted text, pending IDs or previously accepted answers.
+                instructions = task
+                    .replacingOccurrences(of:"4 至 120 字连续原句",with:"选择支持该句的原文片号")
+                    .replacingOccurrences(of:#""basis":"连续原句""#,with:#""basis":"\#(guide.example)""#)
+                guard context.hasSuffix(guide.suffix) else { throw ResearchFailure("核查编号列表不完整。") }
+                material = String(context.dropLast(guide.suffix.count)) + guide.index + guide.suffix
+            }
+            if policy == .directed && material.count < 23800 {
+                material += "\n【材料结束】请完成系统要求的「\(stage.rawValue)」，严格按系统指定的 JSON 结构直接输出，不附分析、解释或代码围栏。"
+            }
+            let rendered = String(prompt.dropLast(task.count)) + instructions + formatHint + correction
+            guard material.count <= 24000, rendered.count + material.count <= 29000 else {
+                throw ResearchFailure("校验提示超出模型输入范围，未发送被截断的资料。")
+            }
+            let input = Request(stage: stage, prompt: rendered, context: material, output: output)
             let key = try Self.digestKey([stage.rawValue,prompt,context,String(initialOutput)])
             if running, let cached = snapshot.answers[key] {
                 // Early versions cached a syntactically valid last packet before
@@ -199,7 +224,7 @@ import Foundation
                 }
                 completed[input] = result
                 if attempt == 1 {
-                    completed[Request(stage: stage, prompt: prompt, context: context, output: output)] = result
+                    completed[Request(stage: stage, prompt: String(rendered.dropLast(correction.count)), context: material, output: output)] = result
                 }
                 return parsed
             } catch let e as CheckpointFailure { throw e.cause } catch {

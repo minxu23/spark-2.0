@@ -11,22 +11,36 @@ extension ResearchPipeline {
     func collectBlind(batch index:Int, original:String, ask:@escaping Ask, progress:@escaping Progress) async throws -> [BlindObjection] {
         guard corpus.batches.indices.contains(index) else { throw ResearchFailure("反证批次不存在。") }
         let batch = corpus.batches[index]
+        // Keep the original, unlabelled citations intact for delivery tracing.
+        // Number the same literal spans used for the eventual ruling. A locator
+        // must point into the evidence named by the reader, never a different E.
+        // Dense prose can contain hundreds of short sentences. Shorten
+        // previews only, never the supplied text or the selected quote.
+        let full = Self.quoteMenu(batch)
+        let menu = original.count + full.guide.count <= 24000 ? full : Self.quoteMenu(batch,previewLength:8)
+        let context = original + menu.guide
         let rows: [BlindObjection] = try await request(.challenge,"""
         独立反证登记。只据本批原段找可能改变结论的边界、矛盾、反例、重复转述与竞争解释。写清质疑哪种推断、原段有何相反信息、适用条件及如何检验。不同解释可以来自同一段。不要假定一种结论已成立。
-        每条给原段号、该段 4 至 120 字连续原句和不超过 200 字的具体异议。只返回 JSON 数组 [{"evidence":1,"basis":"原文连续短引","issue":"待核推断与反例"}]，无实质异议返回 []。
-        """,original,ask,progress,detail:"独立反证登记 \(index+1)") { raw in
+        优先列出会实质改变结论的独立反例和边界，合并重复理由。每条 issue 用一两句写清，建议 50 至 80 字，上限 200 字。
+        evidence 填原段号整数。basis 只填文末定位表里对应原段的片号字符串，例如 E23.2 表示原段 23 的第 2 片。按正文选择真正支持异议的片号，不抄引文。issue 内不用半角双引号。
+        只返回 JSON 数组 [{"evidence":23,"basis":"E23.2","issue":"待核推断与反例"}]，无实质异议返回 []。
+        """,context,ask,progress,detail:"独立反证登记 \(index+1)") { raw in
             let values = try proseAnswer([BlindObjection].self,raw)
             var taken = Set<String>()
-            for value in values {
-                guard let passage = batch.first(where:{ $0.id == value.evidence }),
-                      (4...120).contains(value.basis.trimmingCharacters(in:.whitespacesAndNewlines).count),
-                      value.basis.count <= 120, passage.text.contains(value.basis),
-                      !value.issue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, value.issue.count <= 200,
-                      taken.insert("\(value.evidence)-"+value.issue).inserted else {
-                    throw ResearchFailure("每条独立异议都须对应本批原段和连续原句，不可重复。")
+            return try values.map { value in
+                let id = value.evidence
+                guard let passage = batch.first(where:{ $0.id == id }) else {
+                    throw ResearchFailure("E\(id) 不属于本批。只用本批正文前的 E 编号。")
                 }
+                guard let basis = menu.resolve(value.basis, in:passage) else {
+                    throw ResearchFailure("E\(id) 短引不匹配。请从定位表选该段已有的片号。")
+                }
+                guard !value.issue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, value.issue.count <= 200,
+                      taken.insert("\(id)-"+value.issue).inserted else {
+                    throw ResearchFailure("E\(id) 异议为空、重复或过长。每条精简为约 60 字。")
+                }
+                return BlindObjection(evidence:id, basis:basis, issue:value.issue)
             }
-            return values
         }
         if index == 0 { blindObjections = [] }
         blindObjections?.append(contentsOf:rows)

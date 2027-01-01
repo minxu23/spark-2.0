@@ -37,6 +37,83 @@ import Testing
         return note
     }
 
+    @Test func verificationResolvesOriginalQuotationWithoutTranscribingPunctuation() async throws {
+        let corpus = try ResearchCorpus([
+            .init(title:"复查",paragraphs:[#"原始记录 "速度" 提升两倍。"#])
+        ])
+        let p = Pipeline(question:"速度",corpus:corpus,limit:4,tracking:true,policy:.evidenceSets)
+        p.traceStart(corpus.batches.flatMap { $0 })
+        let item = ResearchVersions.Item(id:"C1.1",section:1,kind:"事实",text:"原始记录称速度提升两倍。",
+                                         evidence:[1],dependencies:[],revision:1)
+        let findings = try await p.checkPropositions([item],sources:.init(originals:p.tracePassages,bank:[1]),ask:{ task in
+            #expect(task.context.contains(#"E1.1 原始记录 "速度" 提升两倍。"#))
+            return #"{"checks":[{"claim":"C1.1","part":1,"verdict":"pass","reason":"原文注明","witnesses":[{"group":1,"source":"E1","basis":"E1.1"}]}]}"#
+        },progress:{_ in})
+        #expect(findings.isEmpty)
+        #expect(p.calls == 1)
+        #expect(p.trace.support?.first?.alternatives == [[1]])
+    }
+
+    @Test func locatorListsNeverLoseAnInvalidMemberOrInventIndependentEvidence() async throws {
+        let text = "第一次实验仅记录了计算时间，运行需要八小时，未计入其他时间。第二次加入了两小时返工。"
+        let corpus = try ResearchCorpus([.init(title:"工时",paragraphs:[text])])
+        let item = ResearchVersions.Item(id:"C1.1",section:1,kind:"事实",text:"运行八小时，另有返工。",
+                                          evidence:[1],dependencies:[],revision:1)
+        let valid = [#""E1.1, E1.2""#, #"["E1.1","E1.2"]"#]
+        let invalid = [#"["E1.1","E2.1"]"#,#""E1.1, E1.9""#,#"["E1.1","E1.1"]"#,
+                       #"["E1.1","原文片段"]"#,"[]",#""E1.1,,E1.2""#]
+        for value in valid + invalid {
+            let p = Pipeline(question:"工时",corpus:corpus,limit:4,tracking:true,policy:.evidenceSets)
+            p.traceStart(corpus.batches.flatMap { $0 })
+            let raw = #"{"checks":[{"claim":"C1.1","part":1,"verdict":"pass","reason":"按原段","witnesses":[{"group":1,"source":"E1","basis":\#(value)}]}]}"#
+            let source = Pipeline.Sources(originals:p.tracePassages,bank:[1])
+            if valid.contains(value) {
+                let errors = try await p.checkPropositions([item],sources:source,ask:{_ in raw},progress:{_ in})
+                #expect(errors.isEmpty)
+                #expect(p.trace.support?.first?.alternatives == [[1]])
+            } else {
+                await #expect(throws:ResearchFailure.self) {
+                    try await p.checkPropositions([item],sources:source,ask:{_ in raw},progress:{_ in})
+                }
+                #expect(p.trace.support == nil)
+            }
+        }
+    }
+
+    @Test func verificationRejectsForeignMissingAndRepeatedLocators() async throws {
+        for ref in ["E2.1", "E1.0", "E1.99", "E1.1"] {
+            let p = try sample()
+            let extra = ref == "E1.1" ? #",{"group":1,"source":"E1","basis":"运行八小时，另有两小时返工。"}"# : ""
+            let raw = #"{"checks":[{"claim":"C1.1","part":1,"verdict":"pass","reason":"错引","witnesses":[{"group":1,"source":"E1","basis":"\#(ref)"}\#(extra)]}]}"#
+            await #expect(throws:ResearchFailure.self) {
+                try await p.checkPropositions([row],sources:.init(originals:p.tracePassages,bank:[1,2,3]),ask:{_ in raw},progress:{_ in})
+            }
+            #expect(p.calls == 2)
+            #expect(p.trace.support == nil)
+        }
+    }
+
+    @Test func counterRulingCorrectionDistinguishesOverlengthFromMisattribution() async throws {
+        let p = try sample()
+        let objections = [Pipeline.Objection(evidence:2,issue:"是否独立复测",chapter:1)]
+        let parts = [ResearchVersions.Section(number:1,task:"对比",title:"工时",items:[row])]
+        var calls = 0
+        let replies = try await p.resolveObjections(objections,parts:parts,
+            sources:.init(originals:p.tracePassages,bank:[1,2,3]),ask:{ request in
+                calls += 1
+                #expect(request.prompt.contains("evidence 固定填 2"))
+                if calls == 2 {
+                    #expect(request.prompt.contains("裁决理由为 261 字"))
+                    #expect(!request.prompt.contains("原段编号和片号分开填写"))
+                }
+                let reason = calls == 1 ? String(repeating:"重",count:261) : "作者复述，不能当作复测"
+                return #"{"evidence":2,"span":1,"claim":"C1.1","outcome":"duplicate","reason":"\#(reason)"}"#
+            },progress:{_ in})
+        #expect(calls == 2)
+        #expect(replies.first?.outcome == .duplicate)
+        #expect(replies.first?.basis == "作者复述运行八小时。")
+    }
+
     @Test func jointProofAndSourceRemovalPreserveAnAlternativeWithoutCountingReposts() async throws {
         let p = try sample()
         let proof = #"{"checks":[{"claim":"C1.1","part":1,"verdict":"pass","reason":"总量含返工","witnesses":[{"group":1,"source":"E1","basis":"运行八小时"},{"group":1,"source":"E2","basis":"复述运行八小时"},{"group":2,"source":"E3","basis":"总计十小时"}]}]}"#
@@ -89,6 +166,12 @@ import Testing
         let decisions = try await p.checkPropositions([item],sources:.init(originals:p.tracePassages,bank:[1,2,3]),ask:{ input in
             attempt += 1
             #expect(input.context.hasSuffix("可用 source=E2"))
+            #expect(input.prompt.contains(#""source":"E2","basis":"E2.1""#))
+            #expect(!input.prompt.contains(#""basis":"连续原句""#))
+            #expect(input.context.contains("E2.1 作者复述运行八小时。"))
+            let original = try #require(input.context.range(of:"[E2] 资料"))
+            let guide = try #require(input.context.range(of:"原文定位表"))
+            #expect(original.upperBound < guide.lowerBound)
             #expect(!input.prompt.contains(#""source":"E1""#))
             if attempt == 1 {
                 return #"{"checks":[{"claim":"C2.6","part":1,"verdict":"pass","reason":"错引","witnesses":[{"group":1,"source":"E1","basis":"运行八小时"}]},{"claim":"C2.6","part":2,"verdict":"revise","reason":"未说明样本","witnesses":[]}]}"#
@@ -379,4 +462,74 @@ extension BrainTopicTests {
         #expect(topic.questions.last == objections[0].issue)
         #expect(p.calls == 3)
     }
+
+    @Test func blindReaderUsesOnlyVerbatimSpansFromItsOwnEvidence() async throws {
+        let text = "效率提升了 **3.2 倍**，但没有披露基线和运行时间。"
+        let corpus = try ResearchCorpus([
+            .init(title:"报道",paragraphs:[text]),
+            .init(title:"补充",paragraphs:["未做独立的对照实验。"])
+        ])
+        let p = Pipeline(question:"效率提升",corpus:corpus,limit:4,tracking:true,policy:.evidenceSetsWithCounter)
+        let rows = try await p.collectBlind(batch:0,original:text,ask:{ request in
+            #expect(request.context.contains("E1.1 效率提升了 **3.2 倍**"))
+            return #"[{"evidence":1,"basis":"E1.1","issue":"缺少比较基线"}]"#
+        },progress:{_ in})
+        #expect(rows.map(\.basis) == [text])
+        #expect(p.blindObjections?.first?.basis == text)
+    }
+
+    @Test func denseBlindReviewKeepsAllPassagesAndTheLastLocator() async throws {
+        let line = String(repeating:"测",count:23) + "。"
+        let paragraphs = (0..<5).map { String(repeating:line,count:98) + "第\($0)批结束。" }
+        let corpus = try ResearchCorpus([.init(title:"记录",paragraphs:paragraphs)])
+        let batch = try #require(corpus.batches.first)
+        let original = batch.map(\.citation).joined(separator:"\n")
+        #expect(Pipeline.quoteMenu(batch).guide.count + original.count > 24000)
+        let p = Pipeline(question:"检查",corpus:corpus,limit:4,tracking:true,policy:.evidenceSetsWithCounter)
+        let rows = try await p.collectBlind(batch:0,original:original,ask:{ request in
+            #expect(request.context.hasPrefix(original))
+            #expect(request.context.contains("E5.99 第4批结束。"))
+            return #"[{"evidence":5,"basis":"E5.99","issue":"第五段末句"}]"#
+        },progress:{_ in})
+        #expect(rows.first?.basis == "第4批结束。")
+    }
+
+    @Test func blindReaderCannotBorrowOtherSpansOrAlterFormatting() async throws {
+        let text = "只有 **八小时**，未计算返工。编号 E1.99 无效。"
+        let corpus = try ResearchCorpus([
+            .init(title:"原始记录",paragraphs:[text]),
+            .init(title:"别的记录",paragraphs:["等待十小时，已计入审核。"])
+        ])
+        for value in ["E2.1", "E1.99", "只有八小时", "原始记录"] {
+            let p = Pipeline(question:"工时",corpus:corpus,limit:3,tracking:true,policy:.evidenceSetsWithCounter)
+            do {
+                _ = try await p.collectBlind(batch:0,original:text,ask:{ _ in
+                    #"[{"evidence":1,"basis":"\#(value)","issue":"口径不可比"}]"#
+                },progress:{_ in})
+                Issue.record("接受了错引")
+            } catch is ResearchFailure {}
+            #expect(p.blindObjections == nil)
+            #expect(p.calls == 2)
+        }
+    }
+
+    @Test func writingWindowNeverAuthorizesEvidenceFromNotesAlone() async throws {
+        let p = try sample()
+        let sources = Pipeline.Sources(originals:p.tracePassages,bank:[1,2,3])
+        let window = Pipeline.WritingWindow(job:.init(title:"比较",task:"核对口径",evidence:[1]),
+                                            number:1,ids:[1,3],base:"笔记提及 [E2]\n原文\n")
+        var calls = 0
+        let result = try await p.writeWindow(window,sources:sources,revision:1,ask:{ request in
+            calls += 1
+            #expect(request.prompt.contains("可用编号为 [1,3]"))
+            #expect(request.context.contains("笔记提及 [E2]"))
+            if calls == 1 {
+                return #"{"title":"两组均为十小时","rows":[{"kind":"事实","text":"转载已经证实。","evidence":[2]}]}"#
+            }
+            return #"{"title":"两组均为十小时","rows":[{"kind":"事实","text":"同口径总计十小时。","evidence":[3]}]}"#
+        },progress:{_ in})
+        #expect(calls == 2)
+        #expect(result.items.first?.evidence == [3])
+    }
+
 }

@@ -64,6 +64,8 @@ public struct ResearchVersions: Codable, Sendable {
         public let result: String
         public let closed: Bool
     }
+    public internal(set) var propositions:[Proposition]?
+    public internal(set) var omissions:[Omission]?
     public var versions: [Version] = []
     public var issues: [Issue] = []
     public var conditionReviews: [ConditionReview]?

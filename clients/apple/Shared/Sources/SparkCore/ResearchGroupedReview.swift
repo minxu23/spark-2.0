@@ -17,6 +17,43 @@ extension ResearchPipeline {
             // A second, conflicting representation must not be silently discarded.
             let evidence:Int?
 
+            init(group:Int, source:String, basis:String, evidence:Int?) {
+                self.group = group
+                self.source = source
+                self.basis = basis
+                self.evidence = evidence
+            }
+
+            // Some providers group several locators for one source into a
+            // list. Accept no prose or mixed references in that representation.
+            private enum Field:String, CodingKey { case group, source, basis, evidence }
+            init(from decoder:Decoder) throws {
+                let c = try decoder.container(keyedBy:Field.self)
+                group = try c.decode(Int.self,forKey:.group)
+                source = try c.decode(String.self,forKey:.source)
+                evidence = try c.decodeIfPresent(Int.self,forKey:.evidence)
+                if let text = try? c.decode(String.self,forKey:.basis) {
+                    basis = text
+                } else {
+                    let refs = try c.decode([String].self,forKey:.basis)
+                    guard !refs.isEmpty, refs.allSatisfy({ $0.wholeMatch(of:/E[0-9]+\.[0-9]+/) != nil }) else {
+                        throw ResearchFailure("每条依据须列出相同原段的有效片号。")
+                    }
+                    basis = refs.joined(separator:",")
+                }
+            }
+
+            func expanded(using menu:QuoteMenu, sources:Sources) -> [Witness] {
+                guard basis.wholeMatch(of:/E[0-9]+\.[0-9]+(?:, *E[0-9]+\.[0-9]+)*/) != nil else { return [self] }
+                // Preserve group membership. An invalid locator must invalidate
+                // the entire set, never just disappear from a joint proof.
+                return basis.split(separator:",").map { token in
+                    let ref = token.trimmingCharacters(in:.whitespaces)
+                    let text = number.flatMap { sources.originals[$0] }.flatMap { menu.resolve(ref,in:$0) }
+                    return Witness(group:group,source:source,basis:text ?? "",evidence:evidence)
+                }
+            }
+
             var number:Int? {
                 guard source.hasPrefix("E"), let n = Int(source.dropFirst()), n > 0,
                       source == "E\(n)", evidence == nil else { return nil }
@@ -137,6 +174,8 @@ extension ResearchPipeline {
             let retry = attempt == 0 ? "" : "\n补核。上次有漏项、重复或引文未能定位。逐项重新比对本条原文，保留原分句序号。"
             var context = blocks.joined(separator:"\n\n") + "\n原文（按各条限定编号使用）\n" + sources.text(references)
             var prompt = task+"\n"+#"仅返回 JSON 数组 [{"claim":"C1.1","part":1,"verdict":"pass","reason":"理由","evidence":1,"basis":"原文短引"}]。每对编号恰好一项，verdict 限 pass 或 revise。"#
+            var checklist = ""
+            var exampleID:Int?
             if policy.usesSets, let first = order.first(where:pending.contains),
                let n = byID[first.claim]?.evidence.first {
                 // Use an in-scope example. A constant E1 used to leak into single E2 repairs.
@@ -152,13 +191,30 @@ extension ResearchPipeline {
                     guard !parts.isEmpty else { return nil }
                     return "claim=\(unit.id) part=\(parts.joined(separator:",")) 可用 source=\(unit.evidence.map { "E\($0)" }.joined(separator:","))"
                 }
-                context += "\n本轮须返回 \(pending.count) 项，保留原编号。只返回完整 JSON 对象，checks 必须逐项填写，理由中的引号用「」。\n"+list.joined(separator:"\n")
+                exampleID = n
+                checklist = "\n本轮须返回 \(pending.count) 项，保留原编号。只返回完整 JSON 对象，checks 必须逐项填写，理由中的引号用「」。\n"+list.joined(separator:"\n")
+                context += checklist
             }
-            let caution = "\n短引只能来自该段正文，不能连同资料名、原段号或标题一起引用。保留所有未通过项，证据不足给出 revise。"
+            let menu = Self.quoteMenu(policy.usesSets ? references.compactMap { sources.originals[$0] } : [])
+            let example = exampleID.flatMap { n in menu.entries.keys.filter { menu.entries[$0]?.0 == n }.min() }
+            let useMenu = example != nil && context.count + menu.guide.count <= 24000
+            let caution = useMenu ? "\n补核仍只返回片号。证据不足用 revise，不可勉强选择。" :
+                "\n短引只能来自该段正文，不能连同资料名、原段号或标题一起引用。保留所有未通过项，证据不足给出 revise。"
+            let format = useMenu ? """
+
+            basis 字段只能填原文定位表中属于 source 的片号字符串，禁止抄写原句。系统会逐字回填。每个 basis 填一个片号；需要多片时逐条列出多个 witness，保持各自的 group 和 source 不变。证据不足用 revise。reason 一句写明理由，建议不超过 50 字，禁用半角双引号。
+            """ : ""
             let accepted = try await request(.review,prompt + retry,context,ask,progress,
-                detail:(attempt == 0 ? "分批核查 " : "补核漏项 ")+scope,finalReviewHint:attempt == 1 ? caution : nil) { raw -> [ClauseKey:ClauseVerdict] in
+                detail:(attempt == 0 ? "分批核查 " : "补核漏项 ")+scope,formatHint:format,
+                quoteGuide:useMenu ? (example ?? "",menu.guide,checklist) : nil,finalReviewHint:attempt == 1 ? caution : nil) { raw -> [ClauseKey:ClauseVerdict] in
                 struct Packet: Decodable { let checks: [ClauseVerdict] }
-                let rows = policy.usesSets ? try proseAnswer(Packet.self,raw).checks : try proseAnswer([ClauseVerdict].self,raw)
+                let replies = policy.usesSets ? try proseAnswer(Packet.self,raw).checks : try proseAnswer([ClauseVerdict].self,raw)
+                let rows = replies.map { row -> ClauseVerdict in
+                    guard useMenu, let witnesses = row.witnesses else { return row }
+                    let literal = witnesses.flatMap { $0.expanded(using:menu,sources:sources) }
+                    return .init(claim:row.claim,part:row.part,verdict:row.verdict,reason:row.reason,
+                                 evidence:row.evidence,basis:row.basis,witnesses:literal)
+                }
                 guard rows.allSatisfy({ pending.contains($0.key) }) else {
                     throw ResearchFailure("不能核查清单以外的编号。")
                 }

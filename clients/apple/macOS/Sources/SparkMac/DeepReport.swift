@@ -289,7 +289,7 @@ struct DeepReportSheet: View {
         let topic = tracking, full = tracking && wholeVault
         let library = workspace.local
         let expand = full && followup
-        let titles = questionRoutes, sections = sectionRoutes
+        let titles = questionRoutes, sections = sectionRoutes, directed = reviewPolicy == .directed
         let target = jobs.target(.report)
         let counter = separate ? jobs.target(.quality) : target
         searchTask = Task {
@@ -324,7 +324,7 @@ struct DeepReportSheet: View {
                             try await LocalTasks.ask(prompt,context:context,model:target.model,reportOutput:6144)
                         }, critic:{ prompt, context in
                             try await LocalTasks.ask(prompt,context:context,model:counter.model,reportOutput:4096)
-                        },questionRoutes:titles,sectionRoutes:sections,previewSelection:{ plan, rows in
+                        },questionRoutes:titles,sectionRoutes:sections,directed:directed,previewSelection:{ plan, rows in
                             guard !Task.isCancelled, tracking && wholeVault && followup, questionRoutes == titles, sectionRoutes == sections,
                                   query == question.trimmingCharacters(in:.whitespacesAndNewlines),
                                   library?.generation == workspace.local?.generation,
@@ -512,6 +512,7 @@ struct DeepReportSheet: View {
                 if tracking {
                     Picker("研究审阅",selection:$reviewPolicy) {
                         Text("常规审阅").tag(ResearchPipeline.ReviewPolicy.baseline)
+                        Text("分类型审阅与增量复核（实验）").tag(ResearchPipeline.ReviewPolicy.directed)
                         Text("加查逐条命题").tag(ResearchPipeline.ReviewPolicy.propositions)
                         Text("联合证据与独立反证（实验）").tag(ResearchPipeline.ReviewPolicy.evidenceSetsWithCounter)
                         Text("联合证据核查（实验）").tag(ResearchPipeline.ReviewPolicy.evidenceSets)
@@ -520,7 +521,9 @@ struct DeepReportSheet: View {
                         Text("逐条命题与反证").tag(ResearchPipeline.ReviewPolicy.combined)
                         Text("分批核查命题与反证（实验）").tag(ResearchPipeline.ReviewPolicy.groupedCombined)
                     }
-                    if reviewPolicy == .evidenceSets || reviewPolicy == .evidenceSetsWithCounter {
+                    if reviewPolicy == .directed {
+                        Text("按事实、观点和假设分别核查，联动复核受改动影响的结论。全库补查时先确定研究方向。").font(.caption).foregroundStyle(.secondary)
+                    } else if reviewPolicy == .evidenceSets || reviewPolicy == .evidenceSetsWithCounter {
                         Text("逐句核对联合引文，检查移除同源材料后还有哪些依据。原文不匹配将补核。").font(.caption)
                     } else if reviewPolicy == .groupedCombined {
                         Text("保留独立反证，逐句核对各自引文，每批最多 4 项。").font(.caption).foregroundStyle(.secondary)
@@ -587,7 +590,7 @@ struct DeepReportSheet: View {
             }
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
         }.padding(24).frame(width: 640, height: 710)
-        .onChange(of:[tracking,wholeVault,followup,questionRoutes,sectionRoutes]) { _,_ in
+        .onChange(of:[tracking,wholeVault,followup,questionRoutes,sectionRoutes,reviewPolicy == .directed]) { _,_ in
             searchTask?.cancel()
             retrieval = nil
             retrievalIndex = nil

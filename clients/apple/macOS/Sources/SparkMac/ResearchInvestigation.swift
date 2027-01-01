@@ -182,10 +182,14 @@ extension ResearchRetrieval {
   }
 
   static func investigate(
-    _ query: String, index: ResearchIndex, coordinator: Ask, critic: Ask,
-    roundBudget: Int = 4, questionRoutes: Bool = false, sectionRoutes:Bool = false,
+    _ query: String, index: ResearchIndex, coordinator: @escaping Ask, critic: @escaping Ask,
+    roundBudget: Int = 4, questionRoutes: Bool = false, sectionRoutes:Bool = false, directed:Bool = false,
     previewSelection: @MainActor @Sendable ([Gap], [Record]) -> Void = { _,_ in }
   ) async throws -> Investigation {
+    if directed {
+      return try await directedStudy(query,index:index,coordinator:coordinator,critic:critic,
+        titles:questionRoutes,sections:sectionRoutes,preview:previewSelection)
+    }
     let seed = try await index.search(query)
     // Keep a way back to the original subject after several rounds of expansion.
     // Abbreviations are derived solely from the query, never from prior selections.
@@ -310,15 +314,22 @@ extension ResearchRetrieval {
           """, base + String(provenance.prefix(max(0, 24000 - base.count))),
           ask: coordinator
         ) { (choice: Choice) in
-          Set(choice.picks.map(\.id)).count == choice.picks.count
-            && choice.picks.allSatisfy { x in
-              (1...sizes.count).contains(x.id) && (1...sizes[x.id - 1]).contains(x.part)
-                && x.origin != .unverified && (1...plan.count).contains(x.topic)
-                && (1...180).contains(x.reason.count)
-            }
+          // A response may rank different passages from one document. Validate
+          // every row before merging, including the rows that will not lead.
+          var seen = [Int: Set<Int>]()
+          return choice.picks.allSatisfy { x in
+            (1...sizes.count).contains(x.id) && (1...sizes[x.id - 1]).contains(x.part)
+              && x.origin != .unverified && (1...plan.count).contains(x.topic)
+              && (1...180).contains(x.reason.count)
+              && seen[x.id, default: []].insert(x.part).inserted
+          }
         }
       }
-      for x in answer.picks {
+      // All other windows already follow the first ranked passage. Keep its
+      // appraisal attached to it and count the document only once.
+      var nominated = Set<Int>()
+      let picks = answer.picks.filter { nominated.insert($0.id).inserted }
+      for x in picks {
         let h = pool[x.id - 1]
         var pieces = options[x.id - 1]
         let first = pieces.remove(at: x.part - 1)
@@ -336,8 +347,8 @@ extension ResearchRetrieval {
       rounds.append(
         .init(
           path: path, questions: questions, candidates: pool.map(\.article.id),
-          added: answer.picks.count, missing: remaining, routes: routes, preview: preview,
-          nominated: answer.picks.map { pool[$0.id - 1].article.id }))
+          added: picks.count, missing: remaining, routes: routes, preview: preview,
+          nominated: picks.map { pool[$0.id - 1].article.id }))
       if revisit { break }
       let suggestions = usableQueries(answer.next, max: 3)
       if n == 0 {
@@ -349,7 +360,7 @@ extension ResearchRetrieval {
         done = true
         continue
       }
-      if n > 1 && answer.picks.isEmpty {
+      if n > 1 && picks.isEmpty {
         stop = "补查无新增证据"
         done = true
         continue
