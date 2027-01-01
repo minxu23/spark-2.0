@@ -602,7 +602,7 @@ let x = 1
         screen.onNodeWithText("剪藏").performClick()
         waitFor("这里还没有资料")
         click("复盘")
-        waitFor("最近的研究")
+        waitFor("从资料开始")
         waitFor("研究档案")
         shot("default-appearance-review")
     }
@@ -638,12 +638,12 @@ let x = 1
             assertEquals(tab, root.center.x, dockCentre(), 2f)
             screen.onNodeWithContentDescription("显示右栏").performClick()
         }
-        waitFor("写下一个判断")
-        fun leftOf(label: String) = screen.onAllNodesWithText(label, substring = label == "写下一个判断", useUnmergedTree = true)
+        waitFor("想查证什么问题？")
+        fun leftOf(label: String) = screen.onAllNodesWithText(label, useUnmergedTree = true)
             .fetchSemanticsNodes().minOf { it.boundsInRoot.left }
         val left = leftOf("研究主题")
-        assertEquals(left, leftOf("还没有研究项目"), 1f)
-        assertEquals(left, leftOf("写下一个判断"), 1f)
+        assertEquals(left, leftOf("本机研究"), 1f)
+        assertEquals(left, leftOf("想查证什么问题？"), 1f)
         assertEquals(left, outerLeft("读书笔记"), 1f)
         screen.onNode(hasText("书架") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).performClick()
         screen.onNodeWithText("会议").performClick()
@@ -1356,7 +1356,7 @@ let x = 1
                 wait { ready }
             }
             if (page != "今天") screen.onNode(tab and hasText(page)).performClick()
-            waitFor(when (page) { "书架" -> "分类"; "复盘" -> "最近的研究"; else -> "新到" })
+            waitFor(when (page) { "书架" -> "分类"; "复盘" -> "继续研究"; else -> "新到" })
             val header = screen.onNodeWithTag("brain-header")
             val bounds = header.fetchSemanticsNode().boundsInRoot
             val dock = screen.onNodeWithTag("main-dock").fetchSemanticsNode().boundsInRoot
@@ -1559,9 +1559,9 @@ let x = 1
             val header = screen.onNodeWithTag("brain-header").fetchSemanticsNode().boundsInRoot
             val edge = (if (unfolded) 26f else 21f) * screen.density.density
             for ((page, labels) in listOf("书架" to listOf("暂无资料", "全部资料"),
-                "今天" to listOf("先放一篇想读的资料", "开始收录"), "复盘" to listOf("研究主题", "还没有研究项目"), "我的" to listOf("本机资料库"))) {
+                "今天" to listOf("先放一篇想读的资料", "开始收录"), "复盘" to listOf("研究主题", "本机研究"), "我的" to listOf("本机资料库"))) {
                 screen.onNode(tab and hasText(page)).performClick()
-                waitFor(labels.first())
+                waitFor(labels.last())
                 assertEquals(header, screen.onNodeWithTag("brain-header").fetchSemanticsNode().boundsInRoot)
                 for (label in labels) assertEquals(label, edge + (if (!unfolded && label in listOf("暂无资料", "研究主题", "本机资料库")) 26f * screen.density.density else 0f), outerLeft(label), 1f)
                 val line = screen.onNodeWithTag("brain-first-line").fetchSemanticsNode().boundsInRoot
@@ -2373,6 +2373,34 @@ let x = 1
         shot("127-group")
     }
 
+    @Test fun reviewMovesNewTopicToTheHeaderAndKeepsShelfSources() {
+        start()
+        click("复盘")
+        waitFor("新建研究主题")
+        screen.onNodeWithText("新建").assertDoesNotExist()
+        screen.onNodeWithContentDescription("新建研究项目").assertDoesNotExist()
+        screen.onNodeWithText("从书架选材").performScrollTo().performClick()
+        waitFor("选择研究主题")
+        click("取消")
+        screen.onNodeWithText("新建研究主题").performScrollTo().performClick()
+        waitFor("名称")
+        screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("名称")).performTextInput("样例主题")
+        screen.onNodeWithText("新建").performScrollTo().performClick()
+        waitFor("研究材料")
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("继续研究")
+        val header = screen.onNodeWithTag("brain-header").fetchSemanticsNode().boundsInRoot
+        val action = screen.onNodeWithText("新建").fetchSemanticsNode().boundsInRoot
+        assertTrue(action.center.x > header.center.x && action.center.y in header.top..header.bottom)
+        screen.onNodeWithText("新建研究主题").assertDoesNotExist()
+        screen.onNodeWithContentDescription("新建研究项目").assertDoesNotExist()
+        screen.onNodeWithText("从书架选材").performScrollTo().performClick()
+        waitFor("选择研究主题")
+        click("取消")
+        screen.onNodeWithText("新建").performClick()
+        waitFor("新建研究项目")
+    }
+
     @Test fun asksTheLibraryAndWritesReviews() {
         start()
         // As if a model had answered on an earlier day.
@@ -2383,7 +2411,7 @@ let x = 1
         screen.onNodeWithText("复盘").performClick()
         waitFor("读书笔记")
         shot("60-look-back")
-        screen.onNodeWithText("复盘报告").performClick()
+        screen.onNodeWithText("复盘报告").performScrollTo().performClick()
         waitFor("写好的复盘会列在这里")
         shot("60-review")
         screen.onNodeWithText("阅读复盘").performClick()
@@ -2400,8 +2428,9 @@ let x = 1
         shot("61-write")
         screen.onNodeWithText("取消").performClick()
         screen.onNodeWithContentDescription("返回").performClick()
-        waitFor("向 Spark 提问")
-        screen.onNode(hasText("向 Spark 提问", substring = true)).performClick()
+        waitFor("向整个资料库提问，回答注明出处")
+        screen.onNodeWithText("向 Spark 提问").assertDoesNotExist()
+        screen.onNodeWithText("讨论").performScrollTo().performClick()
         waitFor("几篇都说要留白")
         shot("62-discussion")
         screen.onNodeWithText("怎样过早晨").performClick()
@@ -2418,7 +2447,7 @@ let x = 1
         wait { texts().any { "早晨要留白" in it.text } }
         repeat(3) { screen.onNodeWithContentDescription("返回").performClick(); screen.waitForIdle() }
         waitFor("读书笔记")
-        screen.onNodeWithText("复盘报告").performClick()
+        screen.onNodeWithText("复盘报告").performScrollTo().performClick()
         waitFor("历史报告")
         waitFor("讨论：早晨怎么过比较好？")
         shot("64-reviews")
@@ -2644,6 +2673,26 @@ let x = 1
         place.leave()
         assertNull(place.open)
         assertTrue((place.over as Place.Over.Materials).links === request.links)
+    }
+
+    @Test fun trackingShowsThePhoneReminderWords() {
+        val prefs = app.getSharedPreferences(TrackingAlarm.STORE, 0)
+        val store = Tracking(prefs)
+        store.schedule(java.time.DayOfWeek.WEDNESDAY, java.time.LocalTime.of(7, 30))
+        store.toggle(TrackingAlarm.ENABLED, true)
+        start()
+        waitFor("我的关注")
+        screen.onNode(hasText("我的关注") and androidx.compose.ui.test.hasClickAction()).performScrollTo().performClick()
+        waitFor("调整")
+        screen.onNodeWithText("调整").performScrollTo().performClick()
+        wait { screen.onAllNodesWithText("每日 07:30 提醒。").fetchSemanticsNodes().size == 1 }
+        screen.onNodeWithText("每周").performScrollTo().performClick()
+        wait { screen.onAllNodesWithText("每周三 07:30 提醒。").fetchSemanticsNodes().size == 1 }
+        screen.runOnUiThread { prefs.edit().putString("time", "22:00").remove("nextReminder").apply() }
+        wait { screen.onAllNodesWithText("检查时刻在免打扰时段内，提醒顺延。").fetchSemanticsNodes().size == 1 }
+        waitFor("提醒尚未安排。")
+        screen.onNodeWithText("手动").performScrollTo().performClick()
+        wait { screen.onAllNodesWithText("手动检查期间不发送提醒。").fetchSemanticsNodes().size == 1 }
     }
 
     @Test fun brainLocalReminderIsOptInAndCancellable() {
@@ -4029,7 +4078,7 @@ let x = 1
             back()
             waitFor("研究主题")
         }
-        screen.onNodeWithText("新建").performClick()
+        screen.onNodeWithText("新建研究主题").performScrollTo().performClick()
         waitFor("名称")
         screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("名称")).performTextInput("完整实验周期")
         capture("newTopic")

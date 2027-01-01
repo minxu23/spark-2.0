@@ -635,14 +635,14 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
     val study = research?.state?.collectAsStateWithLifecycle()?.value
     val service by session.connection.collectAsStateWithLifecycle()
     val back = rememberLookBack(connection)
-    val facets by connection.facets.state.collectAsStateWithLifecycle()
+    val projects = study?.projects
+    val firstProject = projects?.firstOrNull()
+    val newProject = { place.over = Place.Over.NewProject() }
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
-    LaunchedEffect(connection, stamp) { if (connection.hasFacets) connection.facets.load() }
     val reports = connection.list(ShelfFilter(category = "报告"))
     val written by reports.state.collectAsStateWithLifecycle()
     LaunchedEffect(reports, stamp) { if (!reports.state.value.loaded || reports.isStale) reports.reload() }
     val rows = place.reviewRows
-    val total = facets.value?.total
     val lead = when {
         research == null && service == null -> Lead("研究项目", "去连接 ›", "写下一个判断，用读过的文章检验它") { place.tab = Place.Tab.MINE }
         research == null -> Lead("研究项目", "暂不可用", "写下一个判断，用读过的文章检验它")
@@ -650,18 +650,21 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
             val waiting = study.agenda.sumOf { it.reviews.size }
             Lead(project.name, if (waiting > 1) "今天复核1/$waiting" else "今天复核", due.label, isDue = true) { place.look(Side.Judgement(project.id, due.id)) }
         }
-        study?.projects?.isNotEmpty() == true -> study.projects!!.first().let { Lead(it.name, "${shortDay(it.updated)}更新", it.topic) { place.look(Side.Project(it.id)) } }
-        study?.projects != null -> Lead("还没有研究项目", "新建", "写下一个判断，用读过的文章检验它") { place.over = Place.Over.NewProject() }
+        firstProject != null -> Lead(firstProject.name, "${shortDay(firstProject.updated)}更新", firstProject.topic) { place.look(Side.Project(firstProject.id)) }
+        projects != null -> Lead("本机研究", "", "想查证什么问题？")
         study?.problem != null -> Lead("研究项目", "重试", study.problem.orEmpty()) { scope.launch { research.load() } }
         else -> Lead("研究项目", "", "正在读取…")
     }
     // How much speaks for and against the judgement that waits.
     val counts = study?.reviews?.firstOrNull()?.let { (project, due) -> research?.let { evidenceLine(it, project.id, due.id) } }.orEmpty()
-    val buttons: @Composable RowScope.() -> Unit = { PictureButton(R.drawable.search, "搜索") { place.search() } }
+    val brain = Spark.colors.isCloudPalette
+    val buttons: @Composable RowScope.() -> Unit = {
+        if (!brain && firstProject != null) PlainLink("新建", newProject)
+        PictureButton(R.drawable.search, "搜索") { place.search() }
+    }
     BluePage(rows, covered, "复盘", buttons, pageTitle = {
-        BrainPageTitle("研究主题", research?.let { "新建" }) { place.over = Place.Over.NewProject() }
+        BrainPageTitle("研究主题", if (firstProject != null) "新建" else null, run = newProject)
     }) {
-        val brain = Spark.colors.isCloudPalette
         LazyColumn(Modifier.fillMaxSize(), rows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
             item("top") {
                 if (brain) BrainBlock {
@@ -683,9 +686,7 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                         }
                     }
                     HorizontalDivider(color = Spark.colors.rule)
-                    BrainLine("继续研究", if (session.episodes != null) "向 Spark 提问" else null) { place.talk() }
-                } else BlueTop("复盘", buttons, open = lead.open, openName = "打开${lead.name}",
-                        bar = if (session.episodes != null) ({ BlueField(total?.takeIf { it > 0 }?.let { "向${it}篇资料提问" } ?: "向资料库提问", send = true) { place.talk() } }) else null) {
+                } else BlueTop("复盘", buttons, open = lead.open, openName = "打开${lead.name}") {
                     Column(Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                             Text(lead.name, Modifier.weight(1f), Spark.colors.ink, fontWeight = FontWeight.Medium,
@@ -706,13 +707,16 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                         if (lead.isDue && counts.isNotEmpty()) Text(counts, Modifier.padding(top = 14.dp), Spark.colors.muted, style = Spark.meta)
                     }
                 }
+                if (projects?.isEmpty() == true) BrainBlock {
+                    Meta("写下问题，查找书架原文，再核对判断。")
+                    PrimaryButton("新建研究主题", run = newProject)
+                }
             }
             service?.takeIf { it.hasDiscussions }?.let { remote ->
                 item("syncedReviews") { SyncedDiscussions(remote, place) }
             }
             item("research") {
-                val projects = study?.projects
-                Recent("最近的研究", research?.let { "新建研究项目" }, { place.over = Place.Over.NewProject() }) {
+                Recent(if (firstProject != null) "继续研究" else "从资料开始") {
                     if (research == null) RecentNone(if (service == null) "连接 Spark 服务后可以使用" else "当前服务还不支持研究项目")
                     else if (study?.problem != null) RecentNone(study.problem.orEmpty())
                     // The judgement on the blue is not said again below.
@@ -722,10 +726,11 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                     }
                     AllRow("全部研究项目", projects?.size) { place.look(Side.Projects) }
                     if (brain && research != null) AllRow("待查证", study?.tasks?.size) { place.openTracking(TrackPage.DUE) }
+                    RecentRow("从书架选材", "其他研究", "在本机查证，再加入研究框架") {
+                        place.over = Place.Over.Materials()
+                    }
                 }
-            }
-            item("doors") {
-                if (Spark.colors.isCloudPalette) BrainBlock {
+                if (brain) BrainBlock {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                         PlainLink("读书笔记") { place.look(Side.Notes) }
                         PlainLink("复盘报告") { place.look(Side.Reports) }
@@ -733,6 +738,9 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                 } else Pair2 {
                     PaperTile("读书笔记", R.drawable.notes, back?.noted?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Notes) }
                     PaperTile("复盘报告", R.drawable.report, back?.reports?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Reports) }
+                }
+                if (session.episodes != null) BrainBlock {
+                    RecentRow("讨论", "", "向整个资料库提问，回答注明出处") { place.talk() }
                 }
             }
             item("reports") {
@@ -761,7 +769,7 @@ private fun evidenceLine(research: Research, project: String, thesis: String): S
 
 /** A card of the latest few, with the way to all of them below. */
 @Composable
-private fun Recent(title: String, add: String?, onAdd: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
+private fun Recent(title: String, add: String? = null, onAdd: () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.row().padding(horizontal = Blue.margin).padding(top = 12.dp).then(
         if (Spark.colors.isCloudPalette) Modifier else Modifier.clip(RoundedCornerShape(18.dp)).background(Spark.colors.soft).padding(horizontal = Blue.cardInset)
     )) {

@@ -297,7 +297,8 @@ private enum class Timing { SCHEDULE, QUIET }
     val context = LocalContext.current
     var problem by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Timing?>(null) }
-    val freq = store.plan.frequency
+    val plan = store.plan
+    val freq = plan.frequency
     fun arm() {
         problem = if (TrackingAlarm.schedule(context, reset = true)) null else "未能安排提醒，请检查系统设置。"
     }
@@ -315,9 +316,8 @@ private enum class Timing { SCHEDULE, QUIET }
         store.set("frequency", it)
         arm()
     }
+    val days = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
     if (freq != "手动") {
-        val days = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
-        val plan = store.plan
         val prefix = if (freq == "每周") days[plan.weekday.ordinal] + " " else ""
         BrainLine("检查时刻", prefix + plan.time) { editing = Timing.SCHEDULE }
         if (editing == Timing.SCHEDULE) {
@@ -347,10 +347,12 @@ private enum class Timing { SCHEDULE, QUIET }
     problem?.let { Note(it) }
     if (enabled) {
         Meta(when {
-            !TrackingAlarm.allowed(context) -> "系统通知已关闭，请在系统设置中允许。"
-            freq == "手动" -> "手动检查期间不发送定时提醒。"
-            else -> "按本机时间提醒，免打扰期间顺延。系统省电可能延迟通知。"
+            freq == "手动" -> "手动检查期间不发送提醒。"
+            store.quiet(plan.time) -> "检查时刻在免打扰时段内，提醒顺延。"
+            freq == "每周" -> "每${days[plan.weekday.ordinal]} ${plan.time} 提醒。"
+            else -> "每日 ${plan.time} 提醒。"
         })
+        if (!TrackingAlarm.allowed(context)) Meta("系统通知已关闭，请在系统设置中允许。")
         if (freq != "手动" && !store.scheduled()) Note("提醒尚未安排。", "重试") { enable(true) }
         val next = if (store.start > store.end) "次日 " else ""
         BrainLine("免打扰", "${store.start} 至 $next${store.end}") { editing = Timing.QUIET }
