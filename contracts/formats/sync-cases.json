@@ -12,7 +12,7 @@
     {"name": "记录丢了，Mac 已有新稿", "start": "原稿。", "ledger": "lost", "onMac": "Mac 新稿。", "known": {"text": "Mac 新稿。", "isCurrent": true}, "phone": "原稿。", "mac": "Mac 新稿。", "held": true},
     {"name": "记录丢了，两边都改了", "start": "原稿。", "ledger": "lost", "onMac": "Mac 新稿。", "onPhone": "手机稿。", "known": {"text": "Mac 新稿。", "isCurrent": true}, "phone": "手机稿。", "mac": "Mac 新稿。", "held": true},
     {"name": "记录丢了，Mac 记得手机拿到的旧稿", "start": "原稿。", "ledger": "lost", "onMac": "Mac 新稿。", "known": {"text": "原稿。", "isCurrent": false}, "phone": "Mac 新稿。", "mac": "Mac 新稿。", "held": false},
-    {"name": "记录坏了，什么都不动", "start": "原稿。", "ledger": "damaged", "onMac": "Mac 新稿。", "phone": "原稿。", "mac": "Mac 新稿。", "stops": true}
+    {"name": "记录坏了，两边的稿子都不动", "start": "原稿。", "ledger": "damaged", "onMac": "Mac 新稿。", "onPhone": "手机稿。", "known": {"text": "Mac 新稿。", "isCurrent": true}, "phone": "手机稿。", "mac": "Mac 新稿。"}
   ],
   "marks": [
     {"name": "Mac 上加的标签、星标和想法到手机", "start": {"tags": ["甲"]}, "onMac": {"tags": ["甲", "乙"], "starred": true, "reflection": "Mac 的想法"}, "phone": {"tags": ["甲", "乙"], "starred": true, "reflection": "Mac 的想法"}, "sent": {}},

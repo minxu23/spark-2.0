@@ -19,8 +19,7 @@ class SyncCasesTest {
     @Serializable class Known(val text: String, val isCurrent: Boolean)
     /** [ledger] is what became of the notes about earlier syncs: kept, lost or damaged. Without [held] either answer will do. */
     @Serializable class Text(val name: String, val start: String, val ledger: String = "kept", val onMac: String? = null, val onPhone: String? = null, val trashedOnMac: Boolean = false,
-                             val trashedOnPhone: Boolean = false, val known: Known? = null, val phone: String, val archived: Boolean = false, val mac: String?, val beside: List<String> = emptyList(), val held: Boolean? = null,
-                             val stops: Boolean = false)
+                             val trashedOnPhone: Boolean = false, val known: Known? = null, val phone: String, val archived: Boolean = false, val mac: String?, val beside: List<String> = emptyList(), val held: Boolean? = null)
     @Serializable data class Look(val tags: List<String> = emptyList(), val starred: Boolean = false, val reflection: String = "")
     @Serializable data class Sent(val tagged: List<String> = emptyList(), val untagged: List<String> = emptyList(), val starred: Boolean? = null, val reflection: String? = null)
     @Serializable class Marks(val name: String, val start: Look, val onMac: Look? = null, val onPhone: Look? = null, val phone: Look, val sent: Sent)
@@ -80,7 +79,8 @@ class SyncCasesTest {
             assertEquals(case.name, case.mac, mac.articles[id]?.body)
             assertEquals(case.name, case.beside, mac.beside)
             case.held?.let { held -> assertEquals(case.name, if (held) listOf(id) else emptyList(), session.mac!!.state.value.held.map { it.id }) }
-            assertEquals(case.name, case.stops, session.mac!!.state.value.problem != null)
+            // A phone may ask for pairing again when its notes are damaged, or compare everything anew.
+            if (case.ledger != "damaged") assertEquals(case.name, null, session.mac!!.state.value.problem)
         }
     }
 

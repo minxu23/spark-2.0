@@ -11,7 +11,7 @@ import Testing
         struct Text: Decodable {
             let name, start, phone: String
             let ledger, onMac, onPhone, mac: String?
-            let trashedOnMac, trashedOnPhone, archived, held, stops: Bool?
+            let trashedOnMac, trashedOnPhone, archived, held: Bool?
             let known: Known?
             let beside: [String]?
         }
@@ -89,7 +89,8 @@ import Testing
             #expect(await mac.copies[id]?.body == one.mac, "\(one.name)")
             #expect(await mac.beside == one.beside ?? [], "\(one.name)")
             if let held = one.held { #expect(session.mac?.held.map(\.id) == (held ? [id] : []), "\(one.name)") }
-            #expect((session.mac?.problem != nil) == (one.stops ?? false), "\(one.name)")
+            // A phone may ask for pairing again when its notes are damaged, or compare everything anew.
+            if one.ledger != "damaged" { #expect(session.mac?.problem == nil, "\(one.name)") }
         }
     }
 
