@@ -302,6 +302,20 @@ struct EpisodeDraft {
         transcript = String(original[body.upperBound...])
     }
 
+    /// 「翻译成中文」 leaves a quoted translation under each paragraph. When what remains without
+    /// them is exactly the recorded captions, organize those captions.
+    var withoutTranslations:EpisodeDraft {
+        guard transcriptMatchesCaption == false else {return self}
+        let captions = transcript.trimmingCharacters(in:.newlines).components(separatedBy:"\n\n")
+            .filter { !($0.hasPrefix("> ") && !$0.contains("\n")) }.joined(separator:"\n\n")
+        let stripped = EpisodeDraft(header:header,preface:preface,extracts:extracts,transcript:captions + "\n")
+        return stripped.transcriptMatchesCaption == true ? stripped : self
+    }
+
+    private init(header:[String], preface:String, extracts:String, transcript:String) {
+        (self.header, self.preface, self.extracts, self.transcript) = (header, preface, extracts, transcript)
+    }
+
     var titleHint:String {
         guard let row = header.first(where:{ $0.hasPrefix("title:") }) else {return ""}
         let field = row.dropFirst("title:".count)
@@ -376,7 +390,7 @@ struct EpisodeDraft {
 
 extension PodcastEdition {
     func document(original:String, overview:Overview, sections:[Section], translations:[String]) throws -> String {
-        let draft = try EpisodeDraft(original)
+        let draft = try EpisodeDraft(original).withoutTranslations
         let keys = draft.header.map { $0.prefix(while: { $0 != ":" }).trimmingCharacters(in:.whitespaces) }
         guard !keys.contains("spark_edition"),
               !source.contains(where: { $0.hasPrefix("## ") }),

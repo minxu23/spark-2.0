@@ -26,7 +26,7 @@ extension EpisodeWriter {
         generate:@Sendable (EpisodeNotes,String,@MainActor @Sendable (String)->Void) async throws -> String? = {
             try await $0.localSummary(model:$1,progress:$2)
         }) async throws {
-        let draft = try EpisodeDraft(original)
+        let draft = try EpisodeDraft(original).withoutTranslations
         try Task.checkCancellation()
         guard try Data(LibraryWriter.latest(library.location,path:path).utf8) == Data(original.utf8) else {
             throw LibraryWriter.Conflict()

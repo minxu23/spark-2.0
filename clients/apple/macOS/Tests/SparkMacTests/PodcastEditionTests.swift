@@ -313,3 +313,20 @@ extension PodcastEditionTests {
         #expect(result.contains("Keep ==this==") && result.contains("&t=141s) 乙"))
     }
 }
+
+extension PodcastEditionTests {
+    @Test func translatedButUnorganizedEpisodeCanStillBeOrganized() async throws {
+        let loc = try LibraryLocation(WorkflowTests().root())
+        let path = "Spark/播客/test.md"
+        let captions = "Alex: We supply chips.\n\nBob: Costs are falling."
+        let original = "---\nkind: \"播客\"\nspark_summary: pending\nspark_subtitles: true\nspark_transcript_sha256: "
+            + LibraryWriter.hash(captions) + "\n---\n\n# Test\n\n## 内容摘要（原文摘录）\n\n- Old\n\n## 整理稿\n\n"
+            + "Alex: We supply chips.\n\n> 旧译一\n\nBob: Costs are falling.\n\n> 旧译二\n"
+        try LibraryWriter.write(loc,path:path,text:original)
+        let library = try await LocalLibrary.load(LocalLibrary.scan(loc))
+        try await EpisodeWriter.completeSummary(library:library,path:path,original:original,model:"fixture",podcastPrompt:Self.mock)
+        let done = try LibraryWriter.latest(loc,path:path)
+        #expect(done.contains("spark_summary: complete") && !done.contains("旧译"))
+        #expect(done.contains("Alex: We supply chips.\n\n> 译文 Alex: We supply chips."))
+    }
+}
