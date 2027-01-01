@@ -39,17 +39,11 @@ struct QuoteRecord: View {
                 VStack(alignment: .leading, spacing: size * 0.4) {
                     ForEach(blocks.indices, id: \.self) { line(blocks[$0], marked) }
                 }
-                .font(.passage(size)).lineSpacing(size * 0.35).foregroundStyle(Color.tone(.ink))
+                .font(.passage(size)).lineSpacing(size * 0.35).foregroundStyle(Color.tone(.ink)).quotedLettering()
                 if !note.isEmpty { CommentBox(text: note, size: size - 1.5) }
             }
         }
         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
-    }
-
-    private func chinese(_ words: AttributedString) -> AttributedString {
-        var words = words
-        words.languageIdentifier = "zh-Hans"
-        return words
     }
 
     /// The same for bold words of a quote as in the article: a face without a bold of its own hands them to the system's.
@@ -63,7 +57,8 @@ struct QuoteRecord: View {
     }
 
     @ViewBuilder private func line(_ block: QuoteMarkup.Block, _ marked: Bool) -> some View {
-        let words = Text(strong(chinese(marked ? QuoteMarkup.inline(block.text) : AttributedString(block.text)), all: block.kind == .heading))
+        // No language mark: with it, these faces leave a wide gap after ， and 。, unlike in the article.
+        let words = Text(strong(marked ? QuoteMarkup.inline(block.text) : AttributedString(block.text), all: block.kind == .heading))
         if case .item(let marker) = block.kind {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(marker).frame(minWidth: 12, alignment: .trailing)
@@ -88,6 +83,15 @@ struct CommentBox: View {
         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12).padding(.vertical, 9)
         .background(Color.tone(.ink).opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+extension View {
+    /// For words quoted from an article in its face. The window marks its texts as Chinese, and `Text` then leaves a
+    /// wide gap after ， and 。 in these faces, which the article itself does not. The system's face keeps the mark,
+    /// so that it draws the Chinese forms.
+    func quotedLettering() -> some View {
+        typesettingLanguage(appearance.style.body == ReadingStyle.systemFont ? .explicit(.init(languageCode: .chinese, script: .hanSimplified)) : .automatic)
     }
 }
 

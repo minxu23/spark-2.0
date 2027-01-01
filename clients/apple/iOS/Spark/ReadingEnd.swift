@@ -49,7 +49,7 @@ struct ReadingEnd: View {
                     ForEach(all.prefix(Self.shown)) { one in
                         Button { if let block = page.spots[one.id]?.path.first { page.go(to: one.last.section, block: block) } else { openNotes() } } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(simplified: one.quote ?? "找不到这处原文").font(one.quote == nil ? nil : .passage(quoteSize)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(4)
+                                Text(verbatim: one.quote ?? "找不到这处原文").font(one.quote == nil ? nil : .passage(quoteSize)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(4).quotedLettering()
                                 if !one.note.isEmpty { Text(simplified: one.note).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(3) }
                             }
                             .multilineTextAlignment(.leading).padding(.vertical, 10)
