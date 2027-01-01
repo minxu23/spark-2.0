@@ -79,6 +79,35 @@ struct BrainPersistentIndexTests {
         #expect((try await index.hybridSearch("内部数据库延迟")).isEmpty)
     }
 
+    @Test func windowRefreshRetainsOtherDocsButHonorsDenialsAndUpdatesMetadata() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let index = BrainPersistentIndex(folder: dir)
+        let a = article("a", "旧标题", "checkpointing for durable execution and scheduling.")
+        let b = article("b", "全库保留", "窗口之外的计算资源。")
+        _ = try await index.sync(articles: [b,a])
+        let new = article("a", "新标题", a.sections[0], url: "https://doi.org/10.1023/841")
+        let delta = try await index.sync(articles: [new], mode: .delta)
+        #expect(delta.totalDocuments == 2 && delta.updated == 1 && delta.purged == 0)
+        let literal = try await index.hybridSearch("持久化执行", recall: .literal)
+        let expanded = try await index.hybridSearch("持久化执行", recall: .expanded)
+        #expect(literal.isEmpty)
+        #expect(expanded.first?.title == "新标题" && expanded.first?.provenance.doi == "doi:10.1023/841")
+        let vector = try await index.hybridSearch("durable execution", recall: .vector)
+        #expect(vector.first?.docID == "a" && vector.first?.lanes == ["vector"])
+        var restricted = new
+        restricted.documents[0].markdown = "---\n材料完整性: 仅摘要\n---\n正文"
+        var inspection = ResearchInspection()
+        inspection.observe(restricted)
+        restricted.documents[0].markdown = ""
+        let snapshot = try await ResearchIndex.build([restricted], inspection: inspection)
+        #expect(snapshot.persistentCandidates.isEmpty)
+        _ = try await index.sync(articles: [], hidden: ["a"], mode: .delta)
+        #expect(try await index.documentIDs() == ["b"])
+        _ = try await index.sync(articles: [])
+        #expect(try await index.documentIDs().isEmpty)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INDEX_BENCH"] == "1"))
     func sixThousandDocumentHybridSearchBenchmark() async throws {
         let dir = try tempDir()

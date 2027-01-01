@@ -333,9 +333,12 @@ struct DeepReportSheet: View {
                     var hybridBoost = [Article]()
                     if let library, let dbFolder = try? ResearchFiles.folder(library.location) {
                         let persistent = BrainPersistentIndex(folder: dbFolder)
-                        if (try? await persistent.sync(articles: candidates, hidden: hidden)) != nil,
+                        let usable = index.persistentCandidates
+                        let excluded = Set(candidates.map(\.id)).subtracting(usable.map(\.id))
+                        if (try? await persistent.sync(articles: usable, hidden: hidden.union(excluded),
+                                                      mode: coverage == nil ? .delta : .snapshot)) != nil,
                            let hits = try? await persistent.hybridSearch(query, limit: 12) {
-                            let byID = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                            let byID = Dictionary(usable.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                             hybridBoost = hits.compactMap { byID[$0.docID] }
                         }
                     }

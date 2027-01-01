@@ -126,6 +126,8 @@ actor BrainPersistentIndex {
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     private static let schema = """
+        CREATE TABLE IF NOT EXISTS brain_sync(id INTEGER PRIMARY KEY, epoch INTEGER);
+        INSERT OR IGNORE INTO brain_sync VALUES (1,0);
         CREATE TABLE IF NOT EXISTS documents(
           doc_id TEXT PRIMARY KEY,
           revision TEXT NOT NULL,
@@ -233,13 +235,16 @@ actor BrainPersistentIndex {
         return values
     }
 
-    static func ftsTokens(_ text: String) -> String {
+    static func ftsTokens(_ text: String, aliases: Bool = true) -> String {
         var items = [String]()
         var seen = Set<String>()
         ResearchIndex.tokenize(text) { token in
             if seen.insert(token).inserted { items.append(token) }
         }
-        for group in ResearchConcept.matches(text).values {
+        guard aliases else { return items.joined(separator: " ") }
+        let matches = ResearchConcept.matches(text)
+        for key in matches.keys.sorted() {
+            guard let group = matches[key] else { continue }
             for form in group {
                 ResearchIndex.tokenize(form) { token in
                     if seen.insert(token).inserted { items.append(token) }
@@ -263,39 +268,50 @@ actor BrainPersistentIndex {
         for pid in ids {
             try prepare(db, "DELETE FROM passages_fts WHERE rowid = ?") { stmt in
                 sqlite3_bind_int64(stmt, 1, pid)
-                _ = sqlite3_step(stmt)
+                guard sqlite3_step(stmt) == SQLITE_DONE else { throw ResearchFailure("撤销索引失败。") }
             }
             try prepare(db, "DELETE FROM passage_vectors WHERE passage_id = ?") { stmt in
                 sqlite3_bind_int64(stmt, 1, pid)
-                _ = sqlite3_step(stmt)
+                guard sqlite3_step(stmt) == SQLITE_DONE else { throw ResearchFailure("撤销索引失败。") }
             }
         }
         try prepare(db, "DELETE FROM passages WHERE doc_id = ?") { stmt in
             bind(stmt, index: 1, text: docID)
-            _ = sqlite3_step(stmt)
+            guard sqlite3_step(stmt) == SQLITE_DONE else { throw ResearchFailure("撤销索引失败。") }
         }
         try prepare(db, "DELETE FROM documents WHERE doc_id = ?") { stmt in
             bind(stmt, index: 1, text: docID)
-            _ = sqlite3_step(stmt)
+            guard sqlite3_step(stmt) == SQLITE_DONE else { throw ResearchFailure("撤销索引失败。") }
         }
         try prepare(db, "DELETE FROM checked_events WHERE doc_id = ?") { stmt in
             bind(stmt, index: 1, text: docID)
-            _ = sqlite3_step(stmt)
+            guard sqlite3_step(stmt) == SQLITE_DONE else { throw ResearchFailure("撤销索引失败。") }
         }
     }
 
-    /// Incrementally syncs authorized articles. Any previously indexed document that is
-    /// missing, folded, withheld, or no longer `modelAllowed` is immediately purged.
-    func sync(articles: [Article], hidden: Set<String> = []) async throws -> SyncReport {
+    enum SyncMode { case snapshot, delta }
+    enum Recall { case literal, expanded, vector, hybrid }
+
+    private static func epoch(_ db: OpaquePointer) throws -> Int64 {
+        try prepare(db, "SELECT epoch FROM brain_sync WHERE id=1") { stmt in
+            guard sqlite3_step(stmt) == SQLITE_ROW else { throw ResearchFailure("无法读取索引代次。") }
+            return sqlite3_column_int64(stmt, 0)
+        }
+    }
+
+    /// Missing IDs expire only on a full snapshot. Explicit denials win even on a page.
+    func sync(articles: [Article], hidden: Set<String> = [], mode: SyncMode = .snapshot) async throws -> SyncReport {
+        let counts = Dictionary(grouping: articles, by: \.id)
         let allowed = articles.filter {
-            !hidden.contains($0.id)
+            counts[$0.id]?.count == 1 && !hidden.contains($0.id)
                 && TopicSearch.eligible($0, includingGuides: false)
                 && ReviewPermission.forArticle($0, localLibrary: true) == .modelAllowed
                 && ResearchInspection.access($0) == .normal
-        }
+        }.sorted { $0.id < $1.id }
         let allowedIDs = Set(allowed.map(\.id))
-
-        let existingRevs: [String: String] = try open { db in
+        let (existingRevs, generation, removed) = try open { db in
+            try Self.exec(db, "BEGIN IMMEDIATE")
+            defer { if sqlite3_get_autocommit(db) == 0 { try? Self.exec(db, "ROLLBACK") } }
             var map = [String: String]()
             try Self.prepare(db, "SELECT doc_id, revision FROM documents") { stmt in
                 while sqlite3_step(stmt) == SQLITE_ROW {
@@ -303,11 +319,19 @@ actor BrainPersistentIndex {
                           let rev = sqlite3_column_text(stmt, 1) else { continue }
                     map[String(cString: id)] = String(cString: rev)
                 }
+                guard sqlite3_errcode(db) == SQLITE_DONE || sqlite3_errcode(db) == SQLITE_OK else {
+                    throw ResearchFailure("索引范围读取不完整。")
+                }
             }
-            return map
+            let expired = map.keys.filter {
+                !allowedIDs.contains($0) && (mode == .snapshot || hidden.contains($0) || counts[$0] != nil)
+            }
+            for id in expired { try Self.purgeDoc(db, docID: id) }
+            try Self.exec(db, "UPDATE brain_sync SET epoch=epoch+1 WHERE id=1")
+            let generation = try Self.epoch(db)
+            try Self.exec(db, "COMMIT")
+            return (map, generation, expired.count)
         }
-
-        let toPurge = existingRevs.keys.filter { !allowedIDs.contains($0) }
         var added = 0
         var updated = 0
         var reused = 0
@@ -326,6 +350,7 @@ actor BrainPersistentIndex {
         struct PreparedDoc {
             let prov: BrainDocumentProvenance
             let title: String
+            let revision: String
             let provJSON: String
             let passages: [PreparedPassage]
             let isUpdate: Bool
@@ -335,14 +360,17 @@ actor BrainPersistentIndex {
         let encoder = JSONEncoder()
         for article in allowed {
             try Task.checkCancellation()
-            let rev = ResearchArchive.fingerprint("revision", article.sections)
+            let rev = ResearchArchive.fingerprint("index-v2", [
+                embedder.modelKey, article.title, article.meta.speaker, ResearchIndex.work(article),
+                ResearchOrigin.address(article)?.absoluteString ?? ""
+            ] + article.sections)
             if existingRevs[article.id] == rev {
                 reused += 1
                 continue
             }
             let prov = BrainDocumentProvenance.extract(from: article)
             let provJSON = String(decoding: try encoder.encode(prov), as: UTF8.self)
-            let titleTokens = Self.ftsTokens(article.title)
+            let titleTokens = Self.ftsTokens(article.title, aliases: false)
             let windows = try ResearchIndex.passages(article)
             var preparedPassages = [PreparedPassage]()
             for w in windows {
@@ -357,25 +385,28 @@ actor BrainPersistentIndex {
                     prose: prose,
                     rawText: w.text,
                     titleTokens: titleTokens,
-                    bodyTokens: Self.ftsTokens(prose),
+                    bodyTokens: Self.ftsTokens(prose, aliases: false),
                     lang: lang.rawValue,
                     vector: vec
                 ))
             }
             let isUpdate = existingRevs[article.id] != nil
             if isUpdate { updated += 1 } else { added += 1 }
-            toWrite.append(PreparedDoc(prov: prov, title: article.title, provJSON: provJSON, passages: preparedPassages, isUpdate: isUpdate))
+            toWrite.append(PreparedDoc(prov: prov, title: article.title, revision: rev, provJSON: provJSON, passages: preparedPassages, isUpdate: isUpdate))
         }
 
         let (totalDocs, totalPassages): (Int, Int) = try open { db in
             try Self.exec(db, "BEGIN IMMEDIATE")
             do {
-                for id in toPurge { try Self.purgeDoc(db, docID: id) }
+                try Task.checkCancellation()
+                guard try Self.epoch(db) == generation else {
+                    throw ResearchFailure("索引已刷新，舍弃过期的写入。")
+                }
                 for doc in toWrite {
                     if doc.isUpdate { try Self.purgeDoc(db, docID: doc.prov.docID) }
                     try Self.prepare(db, "INSERT INTO documents(doc_id, revision, work_key, origin_key, title, provenance_json) VALUES(?,?,?,?,?,?)") { stmt in
                         Self.bind(stmt, index: 1, text: doc.prov.docID)
-                        Self.bind(stmt, index: 2, text: doc.prov.revision)
+                        Self.bind(stmt, index: 2, text: doc.revision)
                         Self.bind(stmt, index: 3, text: doc.prov.workKey)
                         Self.bind(stmt, index: 4, text: doc.prov.originKey)
                         Self.bind(stmt, index: 5, text: doc.title)
@@ -400,7 +431,7 @@ actor BrainPersistentIndex {
                             Self.bind(stmt, index: 3, text: p.bodyTokens)
                             guard sqlite3_step(stmt) == SQLITE_DONE else { throw ResearchFailure("写入 FTS5 索引失败。") }
                         }
-                        if let vec = p.vector {
+                        if let vec = p.vector, !vec.isEmpty {
                             try Self.prepare(db, "INSERT INTO passage_vectors(passage_id, lang, dim, vector) VALUES(?,?,?,?)") { stmt in
                                 sqlite3_bind_int64(stmt, 1, pid)
                                 Self.bind(stmt, index: 2, text: p.lang)
@@ -426,16 +457,16 @@ actor BrainPersistentIndex {
                 throw error
             }
         }
-        return SyncReport(added: added, updated: updated, reused: reused, purged: toPurge.count,
+        return SyncReport(added: added, updated: updated, reused: reused, purged: removed,
                           totalDocuments: totalDocs, totalPassages: totalPassages)
     }
 
-    func hybridSearch(_ query: String, limit: Int = 24) async throws -> [HybridHit] {
+    func hybridSearch(_ query: String, limit: Int = 24, recall: Recall = .hybrid) async throws -> [HybridHit] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, limit > 0 else { return [] }
         let queryLang = Self.detectLanguage(trimmed)
-        let queryVec = await embedder.embed(trimmed, language: queryLang)
-        let ftsQueryTokens = Self.ftsTokens(trimmed).split(separator: " ").prefix(24).map { "\"\($0)\"" }
+        let queryVec = (recall == .hybrid || recall == .vector) ? await embedder.embed(trimmed, language: queryLang) : nil
+        let ftsQueryTokens = Self.ftsTokens(trimmed, aliases: recall != .literal).split(separator: " ").prefix(24).map { "\"\($0)\"" }
         let ftsExpr = ftsQueryTokens.joined(separator: " OR ")
 
         let rawIDs = trimmed.matches(of: /10\.[0-9]{4,9}\/[^\s\)\]\>,;，。；：、”’」】（）]+/).map { "doi:" + String($0.0).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".\"'):")) }
@@ -493,8 +524,8 @@ actor BrainPersistentIndex {
 
             // Lane 1: FTS5 BM25
             var fts = [(Int64, Double)]()
-            if !ftsExpr.isEmpty {
-                try Self.prepare(db, "SELECT rowid, bm25(passages_fts, 2.5, 1.0) AS rank FROM passages_fts WHERE passages_fts MATCH ? ORDER BY rank LIMIT 80") { stmt in
+            if recall != .vector && !ftsExpr.isEmpty {
+                try Self.prepare(db, "SELECT rowid, bm25(passages_fts, 2.5, 1.0) AS rank FROM passages_fts WHERE passages_fts MATCH ? ORDER BY rank, rowid LIMIT 80") { stmt in
                     Self.bind(stmt, index: 1, text: ftsExpr)
                     while sqlite3_step(stmt) == SQLITE_ROW {
                         let pid = sqlite3_column_int64(stmt, 0)
@@ -506,7 +537,7 @@ actor BrainPersistentIndex {
 
             // Lane 2: Accelerate vDSP_dotpr dense vector scan across ALL passages
             var vecScored = [(Int64, Float)]()
-            if let qVec = queryVec {
+            if let qVec = queryVec, !qVec.isEmpty {
                 try Self.prepare(db, "SELECT passage_id, dim, vector FROM passage_vectors") { stmt in
                     while sqlite3_step(stmt) == SQLITE_ROW {
                         let pid = sqlite3_column_int64(stmt, 0)
@@ -517,13 +548,13 @@ actor BrainPersistentIndex {
                         if dot > 0.12 { vecScored.append((pid, dot)) }
                     }
                 }
-                vecScored.sort { $0.1 > $1.1 }
+                vecScored.sort { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }
                 if vecScored.count > 80 { vecScored = Array(vecScored.prefix(80)) }
             }
 
             // Lane 3: Explicit provenance / identifier match
             var originMatches = [Int64]()
-            if !rawIDs.isEmpty {
+            if recall == .hybrid && !rawIDs.isEmpty {
                 try Self.prepare(db, "SELECT p.passage_id, d.provenance_json FROM passages p JOIN documents d ON p.doc_id = d.doc_id") { stmt in
                     while sqlite3_step(stmt) == SQLITE_ROW {
                         let pid = sqlite3_column_int64(stmt, 0)

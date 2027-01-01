@@ -35,7 +35,7 @@ enum BrainAutoMonitor {
         baselines: [ResearchArchive],
         index: BrainPersistentIndex
     ) async throws -> EvaluationResult {
-        _ = try await index.sync(articles: articles, hidden: hidden)
+        _ = try await index.sync(articles: articles, hidden: hidden, mode: .delta)
         let eligible = articles.filter {
             !hidden.contains($0.id)
                 && TopicSearch.eligible($0, includingGuides: false)
