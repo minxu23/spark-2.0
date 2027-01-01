@@ -7,7 +7,7 @@ import Testing
 @MainActor struct BrainLimitationTests {
     typealias P = ResearchPipeline
 
-    private func run(_ relation:String) async throws -> (P.Report, leadMaterial:String, signMaterial:String) {
+    private func run(_ relation:String, judged:String? = nil) async throws -> (P.Report, leadMaterial:String, signMaterial:String) {
         let corpus = try ResearchCorpus([.init(title:"风场运行记录",paragraphs:["一号机功耗下降。","结论只适用于低风速。"])])
         let p = P(question:"能耗",corpus:corpus,limit:60,chapterLimit:1,tracking:true,policy:.atomic)
         var lead = "", sign = ""
@@ -20,7 +20,7 @@ import Testing
                 return #"{"chapter":\#(n),"title":"记录","paragraphs":[{"observations":[{"text":"一号机功耗下降。","cardIDs":["F1"]}],"analysis":"下降值得复核。","analysisKind":"观点","dependsOn":[]}]}"#
             case .consistency: return #"{"routes":[{"cardID":"X1","claims":["C1.1","C2.1"]}]}"#
             case .review,.recheck:
-                let rows = ["C1.1","C2.1"].filter { req.context.contains($0+"【") }.map { #"{"id":"\#($0)","observationsSupported":true,"reason":"原句支持","counterStatus":[{"cardID":"X1","status":"unclosed","reason":"正文未写风速条件"}],"irrelevant":[],"irrelevantReason":""}"# }
+                let rows = ["C1.1","C2.1"].filter { req.context.contains($0+"【") }.map { #"{"id":"\#($0)","observationsSupported":true,"reason":"原句支持","counterStatus":[{"cardID":"X1","status":"unclosed","relation":"\#(judged ?? "")","reason":"正文未写风速条件"}],"irrelevant":[],"irrelevantReason":""}"# }
                 return "{\"reviews\":["+rows.joined(separator:",")+"]}"
             case .revise: return #"{"edits":[]}"#
             case .summary:
@@ -54,6 +54,16 @@ import Testing
         // The lead writer and the signer are told, so neither drops the limit.
         #expect(lead.contains("局限：结论只适用于低风速"))
         #expect(sign.contains("局限：结论只适用于低风速"))
+    }
+
+    /// The reviewer may find that a card labelled as a contradiction only
+    /// bounds this claim. Only that label can be relaxed, never same origin.
+    @Test func aPairJudgedAsALimitIsPrintedAndDoesNotBlock() async throws {
+        let (report,_,_) = try await run("contradicts",judged:"bounds")
+        #expect(report.versions?.signingComplete == true)
+        #expect(report.markdown.contains("原文：「结论只适用于低风速。」 [E2]"))
+        let (same,_,_) = try await run("sameOrigin",judged:"bounds")
+        #expect(same.versions?.signingComplete == false)
     }
 
     @Test(arguments:["contradicts","sameOrigin"])

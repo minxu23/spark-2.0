@@ -114,6 +114,15 @@ extension ResearchPipeline {
             let cardID: String
             let status: String
             let reason: String
+            /// The reviewer's own call for this claim and card. The card's
+            /// label was given once, before any claim was written.
+            var relation: String? = nil
+
+            /// A missing or unknown call keeps the card's label.
+            func isLimit(_ card: AtomicCounterCard?) -> Bool {
+                status == "unclosed" && (card?.relation == .bounds
+                    || card?.relation == .contradicts && relation == "bounds")
+            }
         }
         /// One observation (O1…) or the analysis (A).
         struct PartCheck: Decodable {
@@ -659,8 +668,9 @@ extension ResearchPipeline {
                     引述和观点须能从本句或同段前文看出说话方，看不出的判不通过。数值与倍数须看得出衡量的是什么，看不出的判不通过。
                     若提供旧判断和退修理由，须验证新表述已解决原问题。每个 C 编号恰好一项。对每项逐一核对本批全部 X 卡，共 \(packet.count) 张。逐个给出简明具体理由，不添加清单以外编号。若本批无反证，counterStatus 为空数组。
                     与该判断无关的卡不要写进 counterStatus，只把编号列入 irrelevant，并在 irrelevantReason 写一句共同理由；没有则给空数组和空字符串。每张卡在两处合计恰好出现一次。
+                    标为 contradicts 的卡若 unclosed，须就这一对判断和卡填 relation：contradicts 表示卡中原句与本判断不能同时成立（同一主体、指标和条件下结论相反或否定它）；bounds 表示原句只限定适用范围、前提或提示风险，本判断在它写明的范围内仍可成立。拿不准填 contradicts。reason 须说明依据。其他情况 relation 照卡上的标注填。
                     addressed 表示已明确处理，unclosed 表示未解决，irrelevant 仅适用于不涉及该判断且有具体理由的反证。
-                    返回 {"reviews":[{"id":"C1.1","observationsSupported":true,"reason":"具体理由","parts":[{"part":"O1","supported":true,"reason":""}],"counterStatus":[{"cardID":"X1","status":"addressed","reason":"理由"}],"irrelevant":["X2"],"irrelevantReason":"指标不同"}]}。
+                    返回 {"reviews":[{"id":"C1.1","observationsSupported":true,"reason":"具体理由","parts":[{"part":"O1","supported":true,"reason":""}],"counterStatus":[{"cardID":"X1","status":"addressed","relation":"contradicts","reason":"理由"}],"irrelevant":["X2"],"irrelevantReason":"指标不同"}]}。
                     """, body + "\n反证\n" + counters, ask, progress, detail: "逐项核对 " + batch.map(\.id).joined(separator: "、"),
                     counterIDs:packet.map(\.id),jsonSchema: AtomicSchemas.review) { raw in
                     var reply = try proseAnswer(AtomicReviewReply.self, raw)
@@ -951,7 +961,7 @@ extension ResearchPipeline {
             try await revisionRound(parts.flatMap(\.items).filter { item in
                 guard let verdict = decisions[item.id] else { return false }
                 return !verdict.observationsSupported || numericIssues[item.id] != nil || verdict.counterStatus.contains {
-                    $0.status == "unclosed" && counterMap[$0.cardID]?.relation != .bounds
+                    $0.status == "unclosed" && !$0.isLimit(counterMap[$0.cardID])
                 }
             })
             // Observations still unsupported come out. The analysis never does,
@@ -1003,7 +1013,7 @@ extension ResearchPipeline {
         // block signing. Contradictions and same-origin notes still do.
         var limits = [String:[AtomicCounterCard]]()
         func isLimit(_ check: AtomicReviewReply.CounterCheck) -> Bool {
-            check.status == "unclosed" && counterMap[check.cardID]?.relation == .bounds
+            check.isLimit(counterMap[check.cardID])
         }
         for s in parts.indices {
             for i in parts[s].items.indices {
