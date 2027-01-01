@@ -640,7 +640,7 @@ extension LibraryJobs {
                                     rows[i].error=Task.isCancelled ? "原稿已保存 · 可继续整理" : "原稿已保存 · "+EpisodeWriter.summaryFailure(error)
                                 } else {
                                     if Task.isCancelled {break outer}
-                                    rows[i].error=(error as? LibraryWriter.Failure)?.errorDescription ?? (error as? NoCaptionTracks)?.errorDescription ?? "未能保存，请重新刷新后重试"
+                                    rows[i].error=(error as? LibraryWriter.Failure)?.errorDescription ?? (error as? NoCaptionTracks)?.errorDescription ?? "未能保存："+error.localizedDescription
                                 }
                                 if !Task.isCancelled { failed+=1 }
                             }

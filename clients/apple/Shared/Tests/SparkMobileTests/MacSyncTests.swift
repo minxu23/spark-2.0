@@ -25,6 +25,9 @@ actor FakeMac {
     var puts = Int.max
     /// What came from the phone, once this Mac takes it.
     var takes = false, isLooking = false
+    /// As the real one: a change is written, and one of another text than the present one is laid beside it.
+    var keepsBoth = false
+    private(set) var beside = [String]()
     /// The subscriptions. Nil for a Spark that does not know them yet.
     var feeds: [MacShare.Feed]?
     var feedsGone = [String]()
@@ -88,6 +91,18 @@ actor FakeMac {
                 states[change.id, default: .init()].reading = reading
             }
             changes.append(change)
+            if keepsBoth {
+                if let present = article(change.id), present.text != change.base {
+                    if !change.isTrash { beside.append(change.body) }
+                    return reply(200, try JSONEncoder().encode(MacShare.Done(change.isTrash ? .passed : .copied)))
+                }
+                if change.isTrash { copies[change.id] = nil } else {
+                    gone.removeAll { $0 == change.id }
+                    var copy = copies[change.id] ?? PhoneCopy.Article()
+                    (copy.title, copy.category, copy.body) = (change.title, change.category, change.body)
+                    copies[change.id] = copy
+                }
+            }
             return reply(200, try JSONEncoder().encode(MacShare.Done(.written)))
         case "note" where takes:
             notes.append(try JSONDecoder().decode(MacShare.Note.self, from: request.httpBody!))

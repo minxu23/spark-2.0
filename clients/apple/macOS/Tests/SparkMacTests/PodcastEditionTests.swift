@@ -168,6 +168,52 @@ struct PodcastEditionTests {
         #expect(translations.isEmpty)
     }
 
+    @Test func cutOffOrUnreadableSummaryIsAskedAgain() async throws {
+        let edition = try PodcastEdition(body:"芯片供应增加。")
+        var chapters = 0, overviews = 0
+        let (overview,_) = try await edition.recap(progress:{_ in}) { task,part in
+            if task.contains("tldr") {
+                overviews += 1
+                if overviews == 1 { return #"{"tldr":"芯片供"# }
+                #expect(task.contains("上一次的回复"))
+            } else {
+                chapters += 1
+                if chapters == 1 { throw ModelConnection.Truncated() }
+            }
+            return try await Self.mock(task,part)
+        }
+        #expect(chapters == 2 && overviews == 2)
+        #expect(overview.tldr == "芯片供应增加")
+    }
+
+    @Test func summaryGivesUpAfterTwoCutOffReplies() async throws {
+        let edition = try PodcastEdition(body:"芯片供应增加。")
+        var calls = 0
+        await #expect(throws:ModelConnection.Truncated.self) {
+            _ = try await edition.recap(progress:{_ in}) { _,_ in calls += 1; throw ModelConnection.Truncated() }
+        }
+        #expect(calls == 2)
+    }
+
+    @Test func cutOffTranslationBatchIsSplit() async throws {
+        let edition = try PodcastEdition(body:"First.\n\nSecond.")
+        let lines = try await edition.translations(store:nil,progress:{_ in}) { task,part in
+            let batch = try JSONDecoder().decode([String:String].self,from:Data(part.utf8))
+            if batch.count > 1 { throw ModelConnection.Truncated() }
+            return try await Self.mock(task,part)
+        }
+        #expect(lines == ["译文 First.","译文 Second."])
+    }
+
+    @Test func modelReplyIsCheckedBeforeItIsRead() throws {
+        let cut = Data(#"{"choices":[{"finish_reason":"length","message":{"content":""}}]}"#.utf8)
+        #expect(throws:ModelConnection.Truncated.self) { try ModelConnection.jsonReply(cut,provider:.router) }
+        let claude = Data(#"{"stop_reason":"max_tokens","content":[{"type":"text","text":"{"}]}"#.utf8)
+        #expect(throws:ModelConnection.Truncated.self) { try ModelConnection.jsonReply(claude,provider:.claude) }
+        let wrapped = Data(#"{"choices":[{"finish_reason":"stop","message":{"content":"结果如下：{\"text\":\"好\"}"}}]}"#.utf8)
+        #expect(try ModelConnection.jsonReply(wrapped,provider:.router) == #"{"text":"好"}"#)
+    }
+
     @Test func resumeAfterBadBatch() async throws {
         let edition = try PodcastEdition(body:"A.\n\nB.")
         let loc = try LibraryLocation(WorkflowTests().root())
@@ -265,5 +311,22 @@ extension PodcastEditionTests {
         let summary = PodcastEdition.Overview(tldr:"小结",guests:[],topics:[],points:["要点"],views:["观点"],predictions:nil)
         let result = try doc.document(original:text,overview:summary,sections:[.init(title:"甲",points:["一"]),.init(title:"乙",points:["二"])],translations:["译一","译二"])
         #expect(result.contains("Keep ==this==") && result.contains("&t=141s) 乙"))
+    }
+}
+
+extension PodcastEditionTests {
+    @Test func translatedButUnorganizedEpisodeCanStillBeOrganized() async throws {
+        let loc = try LibraryLocation(WorkflowTests().root())
+        let path = "Spark/播客/test.md"
+        let captions = "Alex: We supply chips.\n\nBob: Costs are falling."
+        let original = "---\nkind: \"播客\"\nspark_summary: pending\nspark_subtitles: true\nspark_transcript_sha256: "
+            + LibraryWriter.hash(captions) + "\n---\n\n# Test\n\n## 内容摘要（原文摘录）\n\n- Old\n\n## 整理稿\n\n"
+            + "Alex: We supply chips.\n\n> 旧译一\n\nBob: Costs are falling.\n\n> 旧译二\n"
+        try LibraryWriter.write(loc,path:path,text:original)
+        let library = try await LocalLibrary.load(LocalLibrary.scan(loc))
+        try await EpisodeWriter.completeSummary(library:library,path:path,original:original,model:"fixture",podcastPrompt:Self.mock)
+        let done = try LibraryWriter.latest(loc,path:path)
+        #expect(done.contains("spark_summary: complete") && !done.contains("旧译"))
+        #expect(done.contains("Alex: We supply chips.\n\n> 译文 Alex: We supply chips."))
     }
 }
