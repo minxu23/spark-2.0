@@ -314,9 +314,17 @@ class SitePageTest {
         assertEquals(listOf("随手记", null), library.entry(note)!!.let { listOf(it.category, it.page) })
 
         pdf = listOf("")
-        val scan = connection.collect(Clip("a.pdf", files = listOf(NamedFile("a.pdf", PDF))))
-        soon("scan") { connection.clipper!!.states.value[scan]?.reason == Paper.SCANNED }
-        assertEquals(1, library.entry(scan)!!.files.size)
+        assertEquals(id, connection.collect(Clip("a.pdf", files = listOf(NamedFile("a.pdf", PDF)))))
+        val scannedFile = NamedFile("a.pdf", "%PDF-1.4 scanned".toByteArray())
+        val scanId = connection.collect(Clip("a.pdf", files = listOf(scannedFile)))
+        assertNotEquals(id, scanId)
+        assertNotEquals(note, scanId)
+        soon("scan") { connection.clipper!!.states.value[scanId]?.reason == Paper.SCANNED }
+        assertEquals("a.pdf", library.entry(scanId)!!.files.single().name)
+        assertTrue(scannedFile.data.contentEquals(library.file(scanId, "a.pdf")))
+        assertTrue(PDF.contentEquals(library.file(note, "a.pdf")))
+        assertTrue(PDF.contentEquals(library.file(id, "my_paper.pdf")))
+        assertEquals(body, library.content(id).body)
     }
 
     @Test fun aPaperFromTheWebBringsItsFileAndIsReadWithoutItsReferences() = runTest {

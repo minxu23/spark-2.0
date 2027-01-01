@@ -415,7 +415,16 @@ internal fun ColumnScope.ProjectPassage(file: ResearchFile, id: String, position
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), rows, PaddingValues(bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 item { Wide { Text(text.title, Modifier.padding(vertical = 14.dp), style = Spark.heading) } }
-                itemsIndexed(parts) { index, part -> Wide { Column(Modifier.padding(vertical = 7.dp).then(if (chosen != null && index in chosen) Modifier.background(Spark.colors.mark) else Modifier)) { PlainArticle(part, Spark.body.copy(fontFamily = readingQuoteFamily(), fontWeight = FontWeight.Normal)) } } }
+                itemsIndexed(parts) { index, part ->
+                    Wide {
+                        val highlighted = chosen != null && index in chosen
+                        val quote = if (highlighted) Modifier.background(Spark.colors.mark, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp) else Modifier
+                        Column(Modifier.fillMaxWidth().padding(vertical = 7.dp).then(quote)) {
+                            PlainArticle(part, Spark.body.copy(fontFamily = readingQuoteFamily(), fontWeight = FontWeight.Normal))
+                        }
+                    }
+                }
             }
         }
     }
@@ -448,7 +457,9 @@ private fun rememberSaving(failed: String = "没有保存"): Saving {
 @Composable
 private fun Saving.Bottom(title: String, enabled: Boolean = true, run: () -> Unit) {
     problem?.let { Text(it, color = Spark.colors.warm) }
-    PrimaryButton(if (busy) "正在保存…" else title, enabled && !busy, run)
+    val label = if (busy) "正在保存…" else title
+    if (Spark.colors.isCloudPalette) SaveButton(label, enabled && !busy, run)
+    else PrimaryButton(label, enabled && !busy, run)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -610,7 +621,7 @@ internal fun ReviewResearchScreen(over: Place.Over.Review, place: Place, close: 
             if (action != ReviewAction.EDIT) {
                 val keep = action == ReviewAction.KEEP
                 Meta("第 ${one.rev} 版 · ${ResearchWords.status(one.text("status"))}")
-                Text(one.text("statement"), style = Spark.body)
+                Text(one.text("statement"), style = brainHeadline(place))
                 Meta(if (keep) "只记录到研究日记，保留原判断和复核日期。" else "只更改下次复核日期。")
                 if (keep) {
                     LimitedField(keepReason, { keepReason = it }, "暂时保留的理由", "理由", 2000)
@@ -634,7 +645,7 @@ internal fun ReviewResearchScreen(over: Place.Over.Review, place: Place, close: 
                 Meta("当前判断")
                 Text(one.text("statement"), style = Spark.body)
                 Meta("修订后 · 第 ${one.rev + 1} 版")
-                Text(draft.trim(), style = Spark.sub)
+                Text(draft.trim(), style = brainHeadline(place))
                 Meta("测量范围 · " + range.trim().ifEmpty { "未另行指定" })
                 comparison?.let { CycleChart(it) }
                 Meta("理由 · " + reason.trim())

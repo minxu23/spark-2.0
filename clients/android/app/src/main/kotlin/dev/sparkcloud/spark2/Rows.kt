@@ -308,7 +308,7 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
                         val shown = if (isClosed) emptyList() else day.items.filter { it.key in kept }
                         if (!isClosed && shown.isEmpty() && !isLast) return@forEach
                         item("day ${day.id}") {
-                            FoldingTitle(if (today && day.id == "$date") "最新" else day.title, if (isLast && state.hasMore) "" else "${day.items.size}篇", !isClosed) { place.closed[list] = if (isClosed) closed - day.id else closed + day.id }
+                            FoldingTitle(if (today && day.id == "$date") "最新" else day.title, if (isLast && state.hasMore) "" else "${day.items.size}篇", !isClosed, compactDate = Spark.colors.isCloudPalette) { place.closed[list] = if (isClosed) closed - day.id else closed + day.id }
                         }
                         lines(shown, true)
                         if (isLast) following(isClosed)
@@ -328,11 +328,11 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
 
 /** A title that opens and closes what stands under it. */
 @Composable
-fun FoldingTitle(title: String, detail: String, isOpen: Boolean, modifier: Modifier = Modifier, turn: () -> Unit) =
+fun FoldingTitle(title: String, detail: String, isOpen: Boolean, modifier: Modifier = Modifier, compactDate: Boolean = false, turn: () -> Unit) =
     Row(modifier.widthIn(max = Blue.listWidth).fillMaxWidth().clickable(onClickLabel = if (isOpen) "收起" else "展开", role = Role.Button, onClick = turn)
-            .semantics(mergeDescendants = true) { heading(); stateDescription = if (isOpen) "已展开" else "已收起" }.padding(horizontal = if (Spark.colors.isCloudPalette) Blue.margin else 21.dp).padding(top = 14.dp).heightIn(min = 48.dp),
+            .semantics(mergeDescendants = true) { heading(); stateDescription = if (isOpen) "已展开" else "已收起" }.padding(horizontal = if (Spark.colors.isCloudPalette) Blue.margin else 21.dp).padding(top = if (compactDate) 2.dp else 14.dp).heightIn(min = 48.dp),
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = Spark.heading)
+        Text(title, Modifier.weight(1f), style = if (compactDate) Spark.note else Spark.heading)
         if (detail.isNotEmpty()) Meta(detail)
         Icon(painterResource(R.drawable.chevron), null, Modifier.size(18.dp).rotate(if (isOpen) 90f else 0f), Spark.colors.muted)
     }
@@ -366,6 +366,18 @@ private fun marked(text: String, words: SearchWords?, before: String = ""): Anno
     }
 }
 
+private val leadUrl = Regex("""(?i)https?://[^\s，。；、<>）]+""")
+private val generatedLead = Regex("""^[-*•]?\s*(?:生成时间|更新时间|收录时间|发布时间)\s*[:：]\s*\d{4}[-年/.]""")
+private val leadLabel = Regex("""^[-*•]?\s*(?:来源|作者|原文链接|原文|标题|链接|网址)\s*[:：]\s*""")
+private val extraSpaces = Regex("""\s{2,}""")
+
+// Clean only the list preview. Keep saved text, explicit notes and search hits verbatim.
+internal fun shelfExcerpt(lead: String): String = lead.lineSequence()
+    .map { leadLabel.replaceFirst(it.trim(), "") }
+    .filterNot { generatedLead.containsMatchIn(it) }
+    .map { extraSpaces.replace(leadUrl.replace(it, ""), " ").trim() }
+    .filter { it.isNotEmpty() }.joinToString(" ")
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), work: RowWork? = null, place: Place, show: () -> Unit) {
@@ -395,7 +407,7 @@ fun ItemRow(connection: Connection, listed: ShelfItem, look: Listed = Listed(), 
                         Text(marked(item.title, look.words), Modifier.semantics { item.read?.let { stateDescription = if (it) "已读" else "未读" } }, style = Spark.row,
                              fontWeight = if (item.read == true) FontWeight.Normal else FontWeight.Medium,
                              color = if (item.read == true) Spark.colors.muted else Spark.colors.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        val note = look.note ?: if (look.hasNote) item.lead else ""
+                        val note = look.note ?: if (look.hasNote && hit == null) remember(item.lead) { shelfExcerpt(item.lead) } else ""
                         if (hit != null) Text(marked(hit.excerpt, look.words, hit.place.label), Modifier.padding(top = 3.dp), style = Spark.note, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         else if (note.isNotEmpty()) Text(note, Modifier.padding(top = 3.dp), Spark.colors.muted, style = Spark.note, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(Modifier.padding(top = if (Spark.colors.isCloudPalette) 4.dp else 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {

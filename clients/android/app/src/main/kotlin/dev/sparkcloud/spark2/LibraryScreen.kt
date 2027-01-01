@@ -295,7 +295,26 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
     }
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         val search: @Composable () -> Unit = { if (place.shape != Shape.OPEN || !Spark.colors.isCloudPalette) PictureButton(R.drawable.search, "搜索") { place.search(part) } }
-        if (archive) SubTop("全部资料", back, end = search)
+        val categoryPage = Spark.colors.isCloudPalette && connection.isLocal && !archive &&
+            part.category.isNotEmpty() && part.category in shelfCategories &&
+            part == ShelfFilter(category = part.category, paperFormat = part.paperFormat)
+        if (categoryPage) {
+            BrainBlock {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BackButton(back)
+                    val label = if (part.paperFormat == null) facets.value?.let { count(part, it) } else null
+                    BrainLine(label ?: part.category, "选材",
+                        focus = if (bySource || state.filter != part || focused.isEmpty()) null else ({ place.focusKey = focused.first().key })
+                    ) { place.over = Place.Over.Materials() }
+                }
+            }
+            if (bySource) {
+                BrainBlock {
+                    SourceSearch(place)
+                    ShelfDirectoryTabs(place, part.category)
+                }
+            } else BrainShelfSearch(place, local = true, scope = part)
+        } else if (archive) SubTop("全部资料", back, end = search)
         else if (connection.hasFacets) key(part.source.isEmpty()) { SubTop(part.title, back, siblings(part, connection, place, (facets.value?.lists?.shared ?: 0) > 0), search) } else MainTop("书架", search)
         if (info) {
             BrainBlock {
@@ -304,19 +323,35 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
                     BrainTab("按文章", !bySource) { place.picks["info.mode"] = "articles" }
                 }
             }
-            if (bySource) return@Column InformationSources(connection, place)
+            if (bySource) return@Column InformationSources(connection, place, showSearch = !categoryPage)
         }
-        Row(Modifier.widthIn(max = Blue.listWidth).fillMaxWidth().padding(horizontal = Blue.margin).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        if (!categoryPage) Row(Modifier.widthIn(max = Blue.listWidth).fillMaxWidth().padding(horizontal = Blue.margin).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text(if (state.filter == part && part.paperFormat == null) facets.value?.let { count(part, it) }.orEmpty() else "", color = Spark.colors.muted, style = Spark.status)
             if (state.filter == part && focused.isNotEmpty()) FocusLink { place.focusKey = focused.first().key }
             ListMenu(connection, list, place, work, rows)
         }
-        if (connection.isLocal && part.category == "论文") {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 21.dp), Arrangement.spacedBy(18.dp)) {
-                for ((name, format) in listOf("全部" to null, "有 PDF" to ShelfFilter.PaperFormat.PDF, "仅文字" to ShelfFilter.PaperFormat.TEXT)) {
-                    BrainTab(name, part.paperFormat == format) { place.open(part.copy(paperFormat = format)) }
+        if (categoryPage || connection.isLocal && part.category == "论文") {
+            Row(Modifier.widthIn(max = Blue.listWidth).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Blue.margin), Arrangement.spacedBy(18.dp)) {
+                val counts = if (part.category == "论文" && connection.isLocal) {
+                    val changes by connection.changes.collectAsStateWithLifecycle()
+                    key(connection, changes, stamp, part) {
+                        androidx.compose.runtime.produceState<Pair<Int, Int>?>(null) {
+                            value = try { connection.paperCounts(part) } catch (_: dev.sparkcloud.spark2.core.LocalLibrary.Problem) { null }
+                        }.value
+                    }
+                } else null
+                if (part.category == "论文") for ((name, format) in listOf("全部" to null, "有 PDF" to ShelfFilter.PaperFormat.PDF, "仅文字" to ShelfFilter.PaperFormat.TEXT)) {
+                    val total = counts?.let { (all, pdf) ->
+                        when (format) {
+                            null -> all
+                            ShelfFilter.PaperFormat.PDF -> pdf
+                            ShelfFilter.PaperFormat.TEXT -> all - pdf
+                        }
+                    }
+                    BrainTab(name, part.paperFormat == format, total) { place.open(part.copy(paperFormat = format)) }
                 }
-                PlainLink("导入") { place.over = Place.Over.PaperImport() }
+                if (part.category == "论文") PlainLink("导入") { place.over = Place.Over.PaperImport() }
+                if (categoryPage) ListMenu(connection, list, place, work, rows)
             }
         }
         Rows(connection, list, place, rows, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload(""); connection.refreshGuests() }, groupByDay = look.shelfByDay, empty = {
@@ -397,7 +432,7 @@ private fun SearchScreen(connection: Connection, place: Place, find: Place.Find,
         SearchField(find, showCancel = !panel) { place.endSearch() }
         if (inShelf) BrainBlock {
             ShelfCategories(find.scope.category) { category ->
-                find.applyScope(find.scope.copy(category = category, source = ""), order)
+                find.applyScope(find.scope.inDirectory(category).copy(source = ""), order)
             }
         }
         if (connection.isLocal && !find.filtering) BrainBlock {

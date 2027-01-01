@@ -5,6 +5,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.*
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -43,11 +47,15 @@ internal fun BrainDetail(
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                Top(title, { if (close == "返回") BackButton(onClose) else PlainButton(close, run = onClose) }, action)
+            Row(Modifier.weight(1f).heightIn(min = 48.dp).padding(start = Blue.margin - 12.dp, end = Blue.margin),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (close == "返回") BackButton(onClose) else PlainButton(close, run = onClose)
+                Text(title, Modifier.weight(1f).padding(horizontal = 6.dp).semantics { heading() },
+                    color = Spark.colors.accent, style = Spark.note, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                action?.invoke()
             }
             if (hasRail) {
-                VerticalDivider(Modifier.height(58.dp), color = Spark.colors.rule)
+                VerticalDivider(Modifier.height(48.dp), color = Spark.colors.rule)
                 Spacer(Modifier.width(detailRailWidth))
             }
         }

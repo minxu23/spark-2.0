@@ -1,5 +1,24 @@
 package dev.sparkcloud.spark2.core
 
+/** Fallback for shelf records without a local body or programme folder. */
+internal fun mediaOverviewTitle(category: String?, title: String, source: String?): Boolean {
+    if (category == "会议") return title.startsWith("大会总结") || title.isNotBlank() && title == source
+    if (category != "播客") return false
+    if (source.isNullOrBlank()) return title == "节目总结" || title.endsWith(" 节目总结")
+    return programmeSummaryName(title, source)
+}
+
+internal fun programmeSummaryName(title: String, source: String): Boolean {
+    // Keep the directory's existing comparison: a folder cannot bear every sign of a name.
+    fun letters(text: String) = text.filter(Char::isLetterOrDigit)
+    val rest = letters(title).replace(letters(source), "")
+    return title == source || rest.isEmpty() || rest == "节目总结" || rest == "总结"
+}
+
+/** Legacy service identifiers sometimes preserve the episode or talk folder. */
+internal fun isMediaDetailPath(id: String): Boolean =
+    id.startsWith("local:") && id.split('/').any { it == "speech" || it == "notes" || it == "transcripts" }
+
 /** The same programme, or a single edition of a conference, across old and new library layouts. */
 data class MediaSource(val series: String, val year: String = "") {
     val title get() = if (year.isEmpty()) series else "$series $year"

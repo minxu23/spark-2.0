@@ -76,7 +76,17 @@ fun StyleScreen(place: Place, close: () -> Unit) {
 
 /** The type, the space and the colours of articles. */
 @Composable
+private fun AppearanceChoices(appearance: Appearance) {
+    val style = appearance.style
+    Panel {
+        Choices("外观", appearance.look.title, DayNight.entries, { it.title }) { appearance.look = it }
+        Choices("文章底色", style.sheet.title, ReadingStyle.Sheet.entries, { it.title }) { appearance.style = style.copy(sheet = it) }
+    }
+}
+
+@Composable
 fun StyleChoices(appearance: Appearance) {
+    AppearanceChoices(appearance)
     val style = appearance.style
     val fonts = appearance.fonts
     val context = LocalContext.current
@@ -112,10 +122,6 @@ fun StyleChoices(appearance: Appearance) {
         Turn("两端对齐", style.justified) { appearance.style = style.copy(justified = it) }
         if (style.justified && !canSpreadHan) Meta("这台手机的系统版本只能对齐外文，中文要 Android 15 以上。")
         Turn("标题用主题色", style.tinted) { appearance.style = style.copy(tinted = it) }
-    }
-    Panel {
-        Choices("外观", appearance.look.title, DayNight.entries, { it.title }) { appearance.look = it }
-        Choices("文章底色", style.sheet.title, ReadingStyle.Sheet.entries, { it.title }) { appearance.style = style.copy(sheet = it) }
     }
     PlainButton("恢复默认版式") { appearance.style = ReadingStyle() }
     Meta("版式只存在这台手机上。文字大小还会跟随系统设置。")

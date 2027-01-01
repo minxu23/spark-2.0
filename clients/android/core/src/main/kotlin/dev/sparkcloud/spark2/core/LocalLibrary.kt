@@ -483,6 +483,14 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         BrowsingOptions(years, sources, matching.count { scope.source.isEmpty() || it.source == scope.source })
     }
 
+    /** Count all papers and the PDF subset in the same snapshot, independent of pagination. */
+    internal suspend fun paperCounts(scope: ShelfFilter, own: Map<String, State>, guests: Guests.Snapshot?): Pair<Int, Int> = work {
+        val (library, states) = lists(own, guests)
+        val input = scope.copy(category = "论文", paperFormat = null).payload.mapValues { JsonPrimitive(it.value) }
+        val rows = chosen(JsonObject(input), library, states, ShelfOrder.NEWEST)
+        rows.size to rows.count { library.hasPdf(it) }
+    }
+
     internal suspend fun informationSources(own: Map<String, State>, guests: Guests.Snapshot?): List<ShelfFacets.Count> = work {
         val (library, states) = lists(own, guests)
         library.present().filter { it.category == "信息" && it.source.isNotBlank() }.groupBy { it.source }
@@ -1093,11 +1101,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     private fun isAbout(entry: Entry, away: Boolean): Boolean {
         if (entry.source.isEmpty() || entry.category !in GATHERED) return false
         val named = entry.title == entry.source
-        // 「节目名」 or 「节目名 节目总结」, and no more: an episode may begin with the name of its programme and have such a part too.
-        // A folder cannot bear every sign of a name, so only letters and numbers are compared.
-        fun letters(text: String) = text.filter(Char::isLetterOrDigit)
-        val rest = letters(entry.title).replace(letters(entry.source), "")
-        val summarizes = named || rest == "" || rest == "节目总结" || rest == "总结"
+        val summarizes = entry.category == "播客" && programmeSummaryName(entry.title, entry.source)
         fun says(words: String): Boolean {
             // What lies only on a service cannot be read here, so its name decides.
             if (away) return if (entry.category == "播客") summarizes else named
@@ -1532,6 +1536,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     private fun JsonObject.word(name: String) = this[name]?.jsonPrimitive?.content.orEmpty()
 
     /** What the filters leave, in the order that was asked for. */
+    private fun Joined.hasPdf(entry: Entry): Boolean =
+        rows[entry.id]?.let { it.pdfName != null } ?: entry.files.any { it.name.endsWith(".pdf", true) }
+
     private fun chosen(input: JsonObject, lists: Joined, states: Map<String, State>, order: ShelfOrder): List<Entry> {
         val today = input["today"]?.jsonPrimitive?.longOrNull ?: 0
         val category = input.word("category")
@@ -1545,7 +1552,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val fold = input.word("fold").takeIf { it.isNotEmpty() }?.let { decodeOrNull<Where>(it) }
         return lists.present(order).filter { entry ->
             val state = states[entry.id]
-            entry.inScope(year, month, opened, state) && (format.isEmpty() || (entry.files.any { it.name.endsWith(".pdf", true) } == (format == "PDF"))) &&
+            entry.inScope(year, month, opened, state) && (format.isEmpty() || (lists.hasPdf(entry) == (format == "PDF"))) &&
                 entry.updated >= today && (category.isEmpty() || entry.category == if (category == ShelfFilter.UNCATEGORIZED) "" else category) &&
                 (source.isEmpty() || entry.source == source) && (fold == null || fold.matches(Organizer.subject(entry, null))) &&
                 // As the topics count them.
@@ -1562,6 +1569,13 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         }.let { rows -> if (order == ShelfOrder.UNREAD) rows.partition { states[it.id]?.read != true }.let { (unread, read) -> unread + read } else rows }
     }
 
+    private fun isShelfOverview(entry: Entry): Boolean {
+        if (entry.category !in GATHERED || entry.number != null || entry.singleEpisode) return false
+        if (entry.audio != null || entry.video != null || entry.feed != null || isMediaDetailPath(entry.id)) return false
+        if (entry.source.isBlank()) return mediaOverviewTitle(entry.category, entry.title, null)
+        return isAbout(entry, Guests.key(entry.id).isAway)
+    }
+
     private fun shelf(input: JsonObject, lists: Joined, states: Map<String, State>): ShelfPage {
         val order = ShelfOrder.entries.firstOrNull { it.key == input.word("order") } ?: ShelfOrder.NEWEST
         var rows = chosen(input, lists, states, order)
@@ -1576,6 +1590,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             fun isRead(entry: Entry) = states[entry.id]?.read == true
             rows = if (order == ShelfOrder.UNREAD) rows.filter { if (isRead(it) != number < 0) isRead(it) else sorting.compare(it, last.copy(updated = abs(number))) > 0 }
                    else rows.dropWhile { sorting.compare(it, last) <= 0 }
+        }
+        // Resolve only enough visible rows for the page and its continuation.
+        if (input.word("hideMediaSummaries") == "true") {
+            rows = rows.asSequence().filterNot(::isShelfOverview)
+                .take(PAGE + 1).toList()
         }
         val next = rows.getOrNull(PAGE - 1)?.takeIf { rows.size > PAGE }
         return ShelfPage(rows.take(PAGE).map { lists.row(it, states[it.id]) }, next?.let {

@@ -179,7 +179,7 @@ private fun Long.localTime() = Instant.ofEpochSecond(this).atZone(ZoneId.systemD
     val close = { if (settings) over.settings = false else place.tracker = null }
     BackHandler(enabled = !covered && place.open == null, onBack = close)
     key(page) {
-        Page {
+        Page(scroll = if (settings) over.settingsScroll else over.scroll) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 BackButton(close)
                 Text(page.title, style = Spark.sub)

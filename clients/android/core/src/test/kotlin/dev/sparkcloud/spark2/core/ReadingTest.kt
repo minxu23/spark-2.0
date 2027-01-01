@@ -25,6 +25,24 @@ class ReadingTest {
     private fun TestScope.connection() = connect(service).connection.value!!
     private val ShelfList.ids get() = state.value.items.map { it.id }
 
+    @Test fun remoteShelfSkipsSummaryPagesAndStopsAtACycle() = runTest {
+        val meeting = row("大会总结：论坛") + ("category" to "会议")
+        val show = row("春天 节目总结") + mapOf("category" to "播客", "source" to "春天")
+        service.shelfPages["|"] = page(meeting, next = "1")
+        service.shelfPages["|1"] = page(show, next = "2")
+        val path = "local:播客/春天/notes/春天.md"
+        val episode = row(path) + mapOf("category" to "播客", "source" to "春天", "title" to "春天")
+        service.shelfPages["|2"] = page(episode, episode + mapOf("id" to "ep2", "number" to 2))
+        val list = connection().shelf
+        list.reload()
+        assertEquals(listOf(path, "ep2"), list.ids)
+        service.shelfPages["|2"] = page(meeting, next = "1")
+        list.reload()
+        assertFalse(list.state.value.hasMore)
+        assertTrue(list.ids.isEmpty())
+        assertNull(list.state.value.problem)
+    }
+
     @Test fun pagesJoinWithoutRepeatsAndStop() = runTest {
         service.shelfPages["|"] = page(row("a"), row("a", kind = "job"), next = "1")
         service.shelfPages["|1"] = page(row("a"), row("b"), next = "1")

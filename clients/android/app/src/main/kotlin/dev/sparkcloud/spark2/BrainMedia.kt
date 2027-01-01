@@ -57,6 +57,12 @@ private fun catalog(index: MediaIndex, query: String, names: Set<String>, filter
             "零星学习" -> talk.item.studyPlaylist
             else -> true
         } && (matches || talk.title.contains(words, true) || talk.item.key in search.first)
+        if (meeting) {
+            val materials = group.all.filter(::includes).distinctBy { it.key }
+            if (!matches && materials.isEmpty()) return@mapNotNull null
+            materials.forEach { entries.add(MediaIndex.Row(group, it)) }
+            return@mapNotNull group
+        }
         val visible = if (matches && filter != "单集收录" && filter != "零星学习") group else {
             val talks = group.talks.filter(::includes)
             val shorts = group.shorts.filter(::includes)
@@ -69,7 +75,7 @@ private fun catalog(index: MediaIndex, query: String, names: Set<String>, filter
     return Catalog(groups, entries.distinctBy { it.talk.key }.sortedByDescending { it.talk.moment }, search.second)
 }
 
-private fun MediaIndex.podcastTopics(feeds: List<Feed>): Map<String, String> {
+internal fun MediaIndex.podcastTopics(feeds: List<Feed>): Map<String, String> {
     val labels = feeds.filter { it.kind == "播客" }.associate { it.title to it.group.trim() }
     return sources.associate { group ->
         val label = (sequenceOf(group.name) + group.aliases.asSequence()).mapNotNull { labels[it] }.firstOrNull { it.isNotBlank() }
@@ -111,8 +117,7 @@ internal fun ColumnScope.BrainMedia(connection: Connection, place: Place, catego
     val topics = remember(index, state?.feeds, meeting) {
         if (meeting) emptyMap() else index.podcastTopics(state?.feeds.orEmpty())
     }
-    val pinnedShows = rememberPins(connection.isLocal && !meeting)
-    val pins = pinnedShows.names
+    val pins = rememberPins(connection.isLocal && !meeting).names
     val pinned = place.picks.containsKey(prefix + "pinned")
     val topic = place.picks[prefix + "topic"]?.takeIf { it in topics.values }
     val caption = if (pinned) "已固定" else topic
@@ -137,12 +142,27 @@ internal fun ColumnScope.BrainMedia(connection: Connection, place: Place, catego
             if (place.over is Place.Over.PodcastScope) place.over = Place.Over.PodcastScope(options, counts, caption)
         }
     }
-    val shown = remember(result, topic, topics, pinned, pins) {
-        result?.filtered(topics, topic, pinned, pins)
+    val byName = place.picks[prefix + "order"] == "name"
+    val shown = remember(result, topic, topics, pinned, pins, byName) {
+        result?.filtered(topics, topic, pinned, pins)?.let { rows ->
+            if (!byName) rows else rows.copy(
+                groups = rows.groups.sortedWith(compareByDescending<Gathering> { it.name in pins }.thenBy { it.media.title.ifBlank { it.title } }),
+                entries = rows.entries.sortedBy { it.talk.title })
+        }
+    }
+    if (place.focusKey != null) {
+        val queue = remember(index, place.shelfQueue) {
+            val wanted = place.shelfQueue
+            val found = index.sources.asSequence().flatMap { it.all.asSequence() }
+                .map { it.item }.filter { it.key in wanted }.associateBy { it.key }
+            wanted.mapNotNull(found::get)
+        }
+        FocusReading(place, connection, queue)
+        return
     }
 
     val label = if (meeting) "按会议" else "按节目"
-    val detail = if (meeting) "按议题" else "按单集"
+    val detail = if (meeting) "按资料" else "按单集"
     var choosing by remember(category) { mutableStateOf(false) }
     val wide = place.shape == Shape.OPEN && place.aside
     if (!meeting && place.picks.containsKey("media.requestTopics")) LaunchedEffect(Unit) {
@@ -153,16 +173,39 @@ internal fun ColumnScope.BrainMedia(connection: Connection, place: Place, catego
     Box(Modifier.fillMaxWidth().weight(1f)) {
         Column(Modifier.fillMaxSize().padding(end = if (wide) detailRailWidth else 0.dp)) {
             BrainBlock {
+                val total = if (byTalk) shown?.entries?.size else shown?.groups?.size
+                val count = when (total) {
+                    null -> category
+                    0 -> "没有匹配的内容"
+                    else -> "$total " + when {
+                        meeting && byTalk -> "篇资料"
+                        meeting -> "场会议"
+                        byTalk -> "期单集"
+                        else -> "档节目"
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BackButton { place.open(null) }
+                    BrainLine(count, if (connection.isLocal) "选材" else null,
+                        focus = shown?.entries?.takeIf { it.isNotEmpty() }?.let { entries ->
+                            { place.startShelfFocus(entries.take(FOCUS_LIMIT).map { it.talk.item }) }
+                        }) { place.over = Place.Over.Materials() }
+                }
                 SearchCapsule(query, { place.picks[prefix + "query"] = it }, if (meeting) "搜索会议或议题" else "搜索单集标题、正文或节目")
-                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
+                ShelfDirectoryTabs(place, category)
+                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
                     BrainTab(label, !byTalk) { place.picks.remove(prefix + "mode") }
                     BrainTab(detail, byTalk) { place.picks[prefix + "mode"] = "talk" }
+                    BrainTab(if (byName) "按标题" else "最近更新", byName) {
+                        if (byName) place.picks.remove(prefix + "order") else place.picks[prefix + "order"] = "name"
+                    }
                     if (!meeting) {
                         BrainTab(filter.ifBlank { "全部收录" }, filter.isNotEmpty()) {
                             place.over = Place.Over.PodcastScope(options, emptyMap(), caption)
                         }
                         if (!wide) BrainTab(caption ?: "分类", caption != null) { choosing = true }
                     } else if (!wide) BrainTab(filter.ifBlank { "年份" }, filter.isNotEmpty()) { choosing = true }
+                    if (connection.isLocal) BrainTab(if (meeting) "全部会议" else "全部单集", false) { place.picks["media.collection"] = category }
                     BrainTab("推荐", false) { place.picks["media.featured"] = category }
                 }
                 HorizontalDivider(color = Spark.colors.rule)
@@ -170,32 +213,28 @@ internal fun ColumnScope.BrainMedia(connection: Connection, place: Place, catego
             if (shown == null) Working("正在读取…")
             else MediaListing(connection, place, "$category 目录 $byTalk") {
                 shown.warning?.let { warning -> item { Note(warning) } }
-                val total = if (byTalk) shown.entries.size else shown.groups.size
-                item { BrainBlock {
-                    BrainLine(if (total == 0) "没有匹配的内容" else "$total " + when {
-                        meeting && byTalk -> "个议题"
-                        meeting -> "场会议"
-                        byTalk -> "期单集"
-                        else -> "档节目"
-                    }, if (meeting) "全部会议" else "全部单集") { place.picks["media.collection"] = category }
-                } }
                 if (byTalk) items(shown.entries, key = { it.talk.key.toString() }) {
                     TalkRow(connection, place, it.talk, recentSource = it.group.media.title)
                 } else items(shown.groups, key = { it.name }) { group ->
                     BrainBlock {
                         Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { open(group) }
-                            .padding(vertical = 14.dp), Arrangement.spacedBy(5.dp)) {
+                            .padding(vertical = 12.dp), Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(group.media.title.ifBlank { group.title }, Modifier.weight(1f), style = Spark.body, fontWeight = FontWeight.Medium)
-                                Meta(if (meeting) "${group.talks.size} 个议题" else "${group.talks.size + group.shorts.size} 期")
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    (group.latest ?: group.shorts.firstOrNull() ?: group.overview)?.let { Meta(it.title) }
-                                    topics[group.name]?.let { Meta(it) }
+                                val yearColor = Spark.colors.warm
+                                val title = androidx.compose.ui.text.buildAnnotatedString {
+                                    append(group.media.title.ifBlank { group.title })
+                                    if (meeting && group.media.year.isNotBlank()) {
+                                        addStyle(androidx.compose.ui.text.SpanStyle(color = yearColor), length - group.media.year.length, length)
+                                    }
                                 }
-                                if (!meeting) pinnedShows.Action(group.name)
+                                Text(title, Modifier.weight(1f), style = Spark.body, fontWeight = FontWeight.Medium)
+                                if (group.name in pins) Meta("已固定 · ")
+                                Meta(if (meeting) "${group.all.distinctBy { it.key }.size} 篇" else "${group.talks.size + group.shorts.size} 期")
                             }
+                            val latest = group.latest ?: group.shorts.firstOrNull() ?: group.overview
+                            val line = listOfNotNull(topics[group.name]?.takeUnless { it == "未分类" }, latest?.title).joinToString(" · ")
+                            if (line.isNotBlank()) Text(line, style = Spark.meta, color = Spark.colors.muted,
+                                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
                         HorizontalDivider(color = Spark.colors.rule)
                     }

@@ -52,6 +52,68 @@ class LocalLibraryTest {
         fail("not refused: $kind")
     }
 
+    @Test fun allShelfLeavesSummaryOnlyLibraryAvailableToSearchAndCategories() = runTest {
+        val library = library()
+        library.bring(LocalLibrary.Brought("大会总结：论坛", "正文", "会议", "", 500, emptyList(), "me"), "a", null)
+        library.bring(LocalLibrary.Brought("早茶", "## 节目总结", "播客", "早茶", 499, emptyList(), "me"), "b", null)
+        val host = connection(library)
+        assertTrue(host.ids().isEmpty())
+        assertFalse(host.shelf.state.value.hasMore)
+        assertEquals(listOf("a"), host.ids(ShelfFilter(category = "会议")))
+        assertEquals(listOf("b"), host.ids(query = "早茶"))
+        assertTrue(host.ids().isEmpty())
+        assertEquals(listOf("a", "b"), host.client.shelf().items.map { it.id })
+    }
+
+    @Test fun allShelfSkipsMediaSummariesBeforePaging() = runTest {
+        val library = library()
+        suspend fun put(id: String, title: String, category: String, body: String, updated: Long) {
+            library.bring(LocalLibrary.Brought(title, body, category, "论坛", updated, emptyList(), "me"), id, null)
+        }
+        put("show", "论坛", "播客", "## 节目总结", 500)
+        put("meeting", "大会总结 论坛", "会议", "大会内容", 499)
+        put("episode", "论坛 12 期", "播客", "## 节目总结", 498)
+        put("talk", "讨论总结", "会议", "发言", 497)
+        put("clip", "大会总结", "剪藏", "文章", 496)
+        repeat(98) { put("doc$it", "论文 $it", "论文", "正文", it.toLong() + 1) }
+        val host = connection(library)
+        val first = host.ids()
+        assertEquals(100, first.size)
+        assertEquals(listOf("episode", "talk", "clip"), first.take(3))
+        host.shelf.loadMore()
+        assertEquals(first + "doc0", host.shelf.state.value.items.map { it.id })
+        assertNull(host.shelf.state.value.next)
+        assertEquals(setOf("show", "episode"), host.ids(ShelfFilter(category = "播客")).toSet())
+        assertEquals(setOf("meeting", "talk"), host.ids(ShelfFilter(category = "会议")).toSet())
+        assertEquals(setOf("meeting", "clip"), host.ids(query = "大会总结").toSet())
+    }
+
+    @Test fun paperCountsIgnoreFormatButKeepTheSourceAndExcludeOtherCategories() = runTest {
+        val library = library()
+        val pdf = NamedFile("first.PDF", "%PDF-1.4 sample".toByteArray())
+        library.collect(Clip("带附件论文", files = listOf(pdf)))
+        library.bring(LocalLibrary.Brought("文字论文", "文字", "论文", "甲", 800, emptyList(), "me"), "text", null)
+        library.bring(LocalLibrary.Brought("普通文章", "正文", "剪藏", "甲", 900, emptyList(), "me"), "clip", null)
+        val host = connection(library)
+        val papers = ShelfFilter(category = "论文", paperFormat = ShelfFilter.PaperFormat.TEXT)
+        assertEquals(2 to 1, host.paperCounts(papers))
+        assertEquals(1 to 0, host.paperCounts(papers.copy(source = "甲")))
+        assertEquals(1, host.ids(papers).size)
+        assertEquals(1, host.ids(papers.copy(paperFormat = ShelfFilter.PaperFormat.PDF)).size)
+    }
+
+    @Test fun paperCountsUseTheDisplayedGuestVersion() = runTest {
+        val library = library()
+        val row = ShelfItem(ResourceKind.DOC, "visitor", "访客论文", 1, 800,
+            category = "论文", pdfName = "visitor.pdf", away = ShelfItem.Away.OWN)
+        val meld = Guests.Meld(guests = mapOf(Guests.name(row.key) to Guests.Alone(row, emptyList())))
+        val guests = Guests.Snapshot(meld, emptyMap(), true, 800)
+        val scope = ShelfFilter(category = "论文")
+        assertEquals(1 to 1, library.paperCounts(scope, emptyMap(), guests))
+        assertEquals(1, library.browsingOptions(emptyMap(), guests, scope.copy(paperFormat = ShelfFilter.PaperFormat.PDF)).count)
+        assertEquals(0 to 0, library.paperCounts(scope, emptyMap(), null))
+    }
+
     @Test fun independentPdfRetainsOriginalWhenRenamed() = runTest {
         val library = library()
         val pdf = NamedFile("source.pdf", "%PDF-1.4\nfirst".toByteArray())

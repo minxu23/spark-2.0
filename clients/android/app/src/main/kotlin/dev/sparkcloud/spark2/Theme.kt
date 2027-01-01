@@ -332,9 +332,10 @@ val LocalRoom = compositionLocalOf { 0.dp }
 
 /** A scrolling column that stays readable on a wide screen. */
 @Composable
-fun Page(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-    Box(modifier.fillMaxSize().verticalScroll(rememberScrollState()), Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 562.dp).fillMaxWidth().padding(21.dp).padding(bottom = LocalRoom.current), Arrangement.spacedBy(20.dp), content = content)
+fun Page(modifier: Modifier = Modifier, scroll: androidx.compose.foundation.ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) =
+    Box(modifier.fillMaxSize().verticalScroll(scroll), Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 562.dp).fillMaxWidth().padding(horizontal = Blue.margin, vertical = if (Spark.colors.isCloudPalette) 12.dp else 21.dp)
+            .padding(bottom = LocalRoom.current), Arrangement.spacedBy(if (Spark.colors.isCloudPalette) 14.dp else 20.dp), content = content)
     }
 
 @Composable

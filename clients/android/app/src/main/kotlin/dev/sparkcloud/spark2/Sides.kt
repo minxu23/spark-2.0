@@ -179,7 +179,10 @@ fun talk(place: Place, covered: Boolean): (@Composable () -> Unit)? {
 @Composable
 fun ReviewScreen(connection: Connection, place: Place, covered: Boolean) = Listing(connection, place, covered, talk(place, covered)) {
     val look = place.look
-    if (look != null) SidePage(connection, place, look, covered) else ReviewOverview(connection, place, covered)
+    val tracker = place.tracker
+    if (look != null) SidePage(connection, place, look, covered)
+    else if (tracker != null) TrackScreen(session, place, tracker, connection, covered)
+    else ReviewOverview(connection, place, covered)
 }
 
 /** Read again whenever something was marked, read or tagged. */
@@ -193,7 +196,7 @@ internal fun rememberLookBack(connection: Connection, tried: () -> Unit = {}): L
 }
 
 @Composable
-internal fun Wide(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = 21.dp), content = content)
+internal fun Wide(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(horizontal = Blue.margin), content = content)
 
 /** Opens the article at these words. */
 private fun MobileSession.show(connection: Connection, quote: LookBack.Quote, place: Place) {
