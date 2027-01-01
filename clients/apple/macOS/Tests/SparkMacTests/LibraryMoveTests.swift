@@ -125,16 +125,16 @@ import Testing
         // Without an article for most texts nothing happens, and the old library stays open.
         try write(numbers.mapValues { _ in "none" })
         try await open(new)
-        #expect(session.workspace.local?.location.folder.path == old.path)
+        #expect(session.workspace.local?.location.folder.path == (try LibraryLocation(old)).folder.path)
         guard case .failure = session.phase else { Issue.record("没有说明原因"); return }
         session.cancel()
 
         try write(numbers)
         try await open(new)
-        #expect(session.workspace.local?.location.folder.path == new.path && session.workspace.local?.articles.count == 3)
+        #expect(session.workspace.local?.location.folder.path == (try LibraryLocation(new)).folder.path && session.workspace.local?.articles.count == 3)
         #expect(ReadingJournal(try LibraryLocation(new), defaults: defaults).flag("star", id) == true)
         try await open(old)
-        #expect(session.workspace.local?.location.folder.path == old.path)
+        #expect(session.workspace.local?.location.folder.path == (try LibraryLocation(old)).folder.path)
         #expect(ReadingJournal(try LibraryLocation(old), defaults: defaults).flag("star", id) == true)
     }
 
