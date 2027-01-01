@@ -26,6 +26,22 @@ import Testing
         #expect(try await LocalLibrary.scan(location).files.count == 2)
     }
 
+    @Test func aLongerListDoesNotBringTheBackCatalogue() async throws {
+        let (location, workspace, jobs) = try await start()
+        let feed = Subscription(title: "样例来源", kind: "信息", url: URL(string: "https://example.invalid/rss")!)
+        func entry(_ key: String, _ day: String) -> FeedParser.Entry {
+            FeedParser.Entry(title: key, body: "样例正文" + key, key: key, published: day + "T08:00:00Z")
+        }
+        jobs.subscriptions = [feed]
+        // Seen before, but nothing of it was saved.
+        jobs.results[feed.id] = try FeedResult.checking([entry("甲", "2027-01-01")], feed: feed,
+            library: try #require(workspace.local), previous: [], index: EpisodeIndex(try #require(workspace.local)))
+        let old = (1...30).map { entry("旧\($0)", "2026-03-\(String(format: "%02d", $0))") }
+        jobs.checkSubscriptions([feed], workspace: workspace, read: { _, _ in [entry("甲", "2027-01-01")] + old })
+        await jobs.task?.value
+        #expect(try await LocalLibrary.scan(location).files.isEmpty)
+    }
+
     @Test func whatWasMovedAwayStaysAwayAndLaterItemsStillArrive() async throws {
         let (location, workspace, jobs) = try await start()
         let feed = Subscription(title: "样例来源", kind: "信息", url: URL(string: "https://example.invalid/rss")!)

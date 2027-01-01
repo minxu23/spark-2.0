@@ -1027,6 +1027,11 @@ enum LocalTasks {
                                 index:&index,authorized:{ [self] in authorized() && stillScheduled(feed) })
                             guard authorized() else {return}
                             results[feed.id]=shelf.rows
+                            // Reloaded first, so that the next source sees what was written here.
+                            if shelf.stored>0 {
+                                currentLibrary=try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:currentLibrary)
+                                index=EpisodeIndex(currentLibrary)
+                            }
                             throw LibraryWriter.Failure(partial.message)
                         }
                     }

@@ -12,12 +12,18 @@ extension LibraryJobs {
         let nothingSaved = !rows.contains { $0.status != .pending }
             && !SubscriptionHistory(feed, library: library).records.values.contains { $0.ok }
         let now = Date()
+        // A source may lengthen its list. What is older than the newest seen before did not just arrive.
+        let newestSeen = previous.compactMap { FeedParser.Entry.day($0.published) }.max()
+        func isRecent(_ row: FeedResult) -> Bool {
+            guard let newestSeen else { return true }
+            return FeedParser.Entry.day(row.published).map { $0 >= newestSeen } ?? false
+        }
         let open = rows.filter { row in
             let isOpen = row.status == .pending && row.error == nil && row.ignored != true && row.awaitingTranscription != true
             // A text without a date that was not there at the last check is new too.
             let undated = !feed.isYouTube && !previous.isEmpty && row.uncertain == true
                 && FeedParser.Entry.day(row.published) == nil
-            let fresh = row.waiting || (isOpen && (undated || (nothingSaved && row.uncertain != true)))
+            let fresh = row.waiting || (isOpen && (undated || (nothingSaved && row.uncertain != true && isRecent(row))))
             // What the automatic subtitles will fetch stays for them. A link would keep them from it for good.
             return fresh && !feed.eligible(row, now: now)
         }
@@ -33,6 +39,8 @@ extension LibraryJobs {
         let new = Set(open.map(\.id)).subtracting(previous.map(\.id)).subtracting(remembered)
         defer { if !shelved.isEmpty { keepShelvedIDs(shelved, of: feed) } }
         guard !new.isEmpty, authorized() else { return (rows, 0) }
+        // Without a saved item or a date to measure from, a check brings the newest ones only.
+        let capped = previous.isEmpty || nothingSaved || open.contains { new.contains($0.id) && $0.uncertain == true }
         var rows = rows, stored = 0
         func failed(_ title: String, _ error: any Error) {
             log.insert(feed.title + " · " + title + " · 没有收进书架，留在待选：" + error.localizedDescription, at: 0)
@@ -42,10 +50,13 @@ extension LibraryJobs {
             let keys = Set(rows.filter { new.contains($0.id) }.compactMap(\.subscriptionKey))
             var seen = Set<String>()
             batch = batch.filter { seen.insert($0.identity).inserted && keys.contains($0.identityHash(feed)) }
-            if previous.isEmpty { batch = Array(FeedParser.Entry.newestFirst(batch).prefix(FeedBoundary.limit)) }
+            if capped { batch = Array(FeedParser.Entry.newestFirst(batch).prefix(FeedBoundary.limit)) }
             guard !batch.isEmpty else { return (rows, 0) }
+            // Counted as they are written, so that a save that fails halfway still shows what it wrote.
+            var written = Set<String>()
             func take(_ saved: [FeedResult]) {
                 for item in saved {
+                    written.insert(item.id)
                     guard let i = rows.firstIndex(where: { $0.subscriptionKey == item.subscriptionKey }) else { continue }
                     rows[i] = item
                     remember([item])
@@ -58,14 +69,13 @@ extension LibraryJobs {
                         try Task.checkCancellation()
                     }, checkpoint: { saved in take(saved) })
                 take(saved)
-                stored = saved.count
             } catch { if !(error is CancellationError) { failed("新内容", error) } }
-            return (rows, stored)
+            return (rows, written.count)
         }
         var chosen = rows.indices.filter { i in
             new.contains(rows[i].id) && !(feed.kind == "播客" && feed.skipShorts == true && rows[i].short == true)
         }
-        if previous.isEmpty { chosen = Array(chosen.prefix(FeedBoundary.limit)) }
+        if capped { chosen = Array(chosen.prefix(FeedBoundary.limit)) }
         var reserved = Set<String>()
         for i in chosen {
             guard authorized(), !Task.isCancelled else { break }
