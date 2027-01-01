@@ -22,6 +22,18 @@
     {"name": "手机上去掉的从 Mac 去掉", "start": {"tags": ["甲", "乙"], "starred": true, "reflection": "旧"}, "onPhone": {"tags": ["甲"]}, "phone": {"tags": ["甲"]}, "sent": {"untagged": ["乙"], "starred": false, "reflection": ""}},
     {"name": "一边去掉，另一边加上", "start": {"tags": ["甲"]}, "onMac": {"tags": []}, "onPhone": {"tags": ["甲", "丙"]}, "phone": {"tags": ["丙"]}, "sent": {"tagged": ["丙"]}}
   ],
+  "reading": [
+    {"name": "Mac 上读到的位置到手机", "onMac": {"fraction": 0.5, "updated": 2000}, "phone": {"fraction": 0.5, "updated": 2000}},
+    {"name": "手机上读到的位置到 Mac", "onPhone": {"fraction": 0.4, "updated": 3000, "pending": true}, "phone": {"fraction": 0.4, "updated": 3000}, "sent": {"fraction": 0.4, "updated": 3000}},
+    {"name": "Mac 更晚读过", "onPhone": {"fraction": 0.4, "updated": 3000}, "onMac": {"fraction": 0.9, "updated": 5000}, "phone": {"fraction": 0.9, "updated": 5000}},
+    {"name": "往回读也算最近一次", "onPhone": {"fraction": 0.9, "updated": 3000}, "onMac": {"fraction": 0.1, "updated": 5000}, "phone": {"fraction": 0.1, "updated": 5000}},
+    {"name": "手机时钟慢，离线读的仍算数", "onPhone": {"fraction": 0.4, "updated": 3000, "pending": true}, "onMac": {"fraction": 0.9, "updated": 5000}, "phone": {"fraction": 0.4, "updated": 5001}, "sent": {"fraction": 0.4, "updated": 5001}},
+    {"name": "旧版 Mac 不收进度", "supports": false, "onPhone": {"fraction": 0.4, "updated": 3000, "pending": true}, "phone": {"fraction": 0.4, "updated": 3000}},
+    {"name": "不合理的进度不要", "onMac": {"fraction": 1.5, "updated": 2000}}
+  ],
+  "quotes": [
+    {"name": "原句数目对不上就等，不当成删除", "quote": "同文", "nth": 1, "count": 2, "note": "第二处", "texts": ["同文。", "同文。\n\n同文。\n\n同文。", "无原句。", "同文。\n\n同文。"], "paragraph": 1}
+  ],
   "same": [
     {"name": "链接、标题、时间都相同", "here": [{"title": "每周一读", "link": "https://a.example/1", "text": "正文。", "published": 1790000000}], "there": {"title": "每周一读", "link": "https://a.example/1", "body": "Mac 的正文。", "published": 1790000000}, "twin": 0},
     {"name": "Mac 只知道日期", "here": [{"title": "每周一读", "link": "https://a.example/1", "text": "正文。", "published": 1790000000}], "there": {"title": "每周一读", "link": "https://a.example/1", "body": "Mac 的正文。", "published": 1789948800}, "twin": 0},

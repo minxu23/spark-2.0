@@ -1,0 +1,15 @@
+{
+  "about": "「今天」的值得关注：新收的资料命中关注的名称时提醒一次，写明原因。转载不提醒，更正提醒。shown 依次是提醒的资料和原因。",
+  "follows": ["电网"],
+  "cases": [
+    {"name": "命中关注", "arrive": [{"id": "a", "title": "甲", "revision": "1", "topics": ["电网"]}], "shown": ["a followed"]},
+    {"name": "没有命中", "arrive": [{"id": "a", "title": "甲", "revision": "1", "topics": []}], "shown": []},
+    {"name": "同源转载不提醒", "arrive": [{"id": "a", "title": "甲", "revision": "1", "origin": "x", "topics": ["电网"]}, {"id": "b", "title": "转载甲", "revision": "2", "origin": "x", "topics": ["电网"]}], "shown": ["a followed"]},
+    {"name": "原文一字不差，没有出处也算转载", "arrive": [{"id": "a", "title": "甲", "revision": "1", "origin": "x", "topics": ["电网"]}, {"id": "b", "title": "乙", "revision": "1", "topics": ["电网"]}], "shown": ["a followed"]},
+    {"name": "同源更正要提醒", "arrive": [{"id": "a", "title": "甲", "revision": "1", "origin": "x", "topics": ["电网"]}, {"id": "b", "title": "更正：甲", "revision": "2", "origin": "x", "topics": ["电网"]}], "shown": ["a followed", "b correction"]},
+    {"name": "更正的转载不再提醒", "arrive": [{"id": "a", "title": "更正：甲", "revision": "2", "origin": "x", "topics": ["电网"]}, {"id": "b", "title": "更正：甲", "revision": "2", "origin": "x", "topics": ["电网"]}], "shown": ["a correction"]},
+    {"name": "改错字不提醒", "arrive": [{"id": "a", "kind": "revised", "title": "甲", "revision": "2", "topics": ["电网"]}], "shown": []},
+    {"name": "删掉后不再显示", "arrive": [{"id": "a", "title": "甲", "revision": "1", "topics": ["电网"]}, {"id": "a", "kind": "removed"}], "shown": []},
+    {"name": "删掉再放回来不重复提醒", "arrive": [{"id": "a", "title": "甲", "revision": "1", "topics": ["电网"]}, {"id": "a", "kind": "removed"}, {"id": "a", "kind": "granted", "title": "甲", "revision": "1", "topics": ["电网"]}], "shown": []}
+  ]
+}

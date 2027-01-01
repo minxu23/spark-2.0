@@ -1,0 +1,30 @@
+{
+  "about": "研究任务、资料范围、成员权限、进度的格式。Mac、Team 和 Cloud 共用。金额单位是百万分之一美元。",
+  "kinds": ["topic", "tracking"],
+  "places": ["mac", "team", "cloud"],
+  "states": ["waiting", "running", "paused", "refused", "failed", "finished"],
+  "refusals": ["stranger", "material", "localOnly", "consent"],
+  "task": {
+    "id": "6F9619FF-8B86-D011-B42D-00C04FC964FF",
+    "kind": "topic",
+    "question": "合成问题",
+    "place": "cloud",
+    "scope": {"space": "s", "member": "m", "materials": [{"material": "a", "revision": "r1"}]},
+    "consent": {"usesCloudModel": true, "limit": 1000000, "until": 2000}
+  },
+  "progress": {"task": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "number": 2, "state": "running", "done": 1, "all": 4, "spent": 120000, "at": 1500},
+  "cases": [
+    {"name": "可以开始", "refusal": null},
+    {"name": "换了人", "member": "other", "refusal": "stranger"},
+    {"name": "换了空间", "space": "other", "refusal": "stranger"},
+    {"name": "资料不在了", "missing": true, "refusal": "material"},
+    {"name": "资料改过", "revision": "r2", "refusal": "material"},
+    {"name": "资料待核", "health": "withheld", "refusal": "material"},
+    {"name": "只供阅读", "permission": "readOnly", "refusal": "material"},
+    {"name": "只能留在本机", "permission": "localOnly", "refusal": "localOnly"},
+    {"name": "本机模型可以用只留本机的资料", "permission": "localOnly", "place": "mac", "usesCloudModel": false, "consent": false, "refusal": null},
+    {"name": "本机也不能把它交给外面的模型", "permission": "localOnly", "place": "mac", "refusal": "localOnly"},
+    {"name": "没有同意", "consent": false, "refusal": "consent"},
+    {"name": "同意过期", "now": 2000, "refusal": "consent"}
+  ]
+}

@@ -118,6 +118,7 @@ struct MorningPage: View {
         let desk = MorningDesk.inWindow(chrome)
         desk.reset()
         desk.store = MorningStore.open(in: session, for: connection)
+        desk.watch = connection.isLocal ? session.library.map(PhoneWatch.of) : nil
         if session.current === connection && phase == .active { Task { await loadTopics() } }
     }
 
@@ -160,6 +161,7 @@ struct MorningPage: View {
                 desk.decisions = decisions.map { [report.id: $0] } ?? [:]
             } else { desk.decisions = [:] }
             desk.source = requested
+            if let watch = desk.watch { await watch.check(desk.followed) }
         }
     }
 
@@ -305,7 +307,10 @@ struct MorningHighlights: View {
     @ScaledMetric(relativeTo: .title) private var tabletTitle = 30.0
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    @State private var allFound = false
     private var list: ShelfList { connection.today }
+    /// The article that stands at the top already.
+    private var bulletinItem: String? { cards.lead?.id }
     @Environment(MobileSession.self) private var session
     private var desk: MorningDesk { MorningDesk.inWindow(chrome) }
     private var report: ResearchArchive? { cards.report }
@@ -478,9 +483,10 @@ struct MorningHighlights: View {
         }
         let resumes = showsContent ? cards.resumes : []
         let elsewhere = showsContent ? items.elsewhere : nil
-        let otherItems = showsContent ? cards.otherItems : []
+        let found = showsContent && phase == .active ? (desk.watch?.rows(desk.followed) ?? []).filter { $0.item.local != bulletinItem } : []
+        let otherItems = showsContent ? cards.otherItems.filter { item in !found.contains { $0.item.local == item.id } } : []
         let draft = showsContent && connection.isLocal && phase == .active && desk.blocked.isEmpty ? catalog.drafts.first : nil
-        let count = resumes.count + otherItems.count + [discovery != nil, question != nil, elsewhere != nil, draft != nil].filter { $0 }.count
+        let count = resumes.count + found.count + otherItems.count + [discovery != nil, question != nil, elsewhere != nil, draft != nil].filter { $0 }.count
 
         TodaySectionHeading("值得关注", count: count, action: "管理关注") {
             if connection.isLocal { desk.open(.following, for: report) } else { chrome.sheet = .following }
@@ -490,6 +496,20 @@ struct MorningHighlights: View {
                 .font(.callout).foregroundStyle(Color.tone(.muted))
                 .padding(.vertical, 10)
         }
+        ForEach(found.prefix(allFound ? found.count : 3)) { row in
+            StudyLine(label: row.item.reason == .correction ? "有更正" : "新资料", title: row.title, detail: row.item.words) {
+                desk.watch?.finish(row)
+                let key = ShelfItem.Key(kind: .doc, id: row.item.local)
+                if connection.page(key) == nil { _ = connection.page(kind: .doc, id: row.item.local, title: row.title, updated: 0) }
+                place.today = key
+            }
+            .contextMenu {
+                Button("已阅", systemImage: "checkmark") { desk.watch?.finish(row) }
+                Button("明天再看", systemImage: "clock") { desk.watch?.postpone(row, until: Calendar.current.startOfDay(for: .now.addingTimeInterval(86_400))) }
+            }
+        }
+        if found.count > 3 { Button(allFound ? "收起" : "全部\(found.count)条") { allFound.toggle() }.buttonStyle(RoomyButton()) }
+        if let problem = desk.watch?.problem { FormWords(problem) }
         if let discovery {
             StudyLine(label: "新线索", title: discovery.discoveryTitle, detail: "背景材料 · " + discovery.studyTitle) {
                 desk.open(.discovery, for: discovery)

@@ -6,6 +6,9 @@ struct TodayView: View {
     @State private var checkedLibrary: UUID?
     @State private var libraryAvailable = false
 
+    /// The way back to the panel that looked only while the page was open: `defaults write <app> Spark.Today.EarlierPanel -bool YES`.
+    private static let keepsEarlierPanel = UserDefaults.standard.bool(forKey: "Spark.Today.EarlierPanel")
+
     var body: some View {
         TimelineView(.everyMinute) { tick in
             if let library = workspace.local {
@@ -49,7 +52,9 @@ struct TodayView: View {
                 }
             }
             if edition.pendingCount > 0, let jobs = workspace.jobs { waiting(edition, jobs) }
-            if let jobs = workspace.jobs, let library = workspace.local, workspace.isLocal {
+            if workspace.isLocal, let watch = workspace.watch, !Self.keepsEarlierPanel {
+                TodayNoteworthy(workspace: workspace, watch: watch)
+            } else if let jobs = workspace.jobs, let library = workspace.local, workspace.isLocal {
                 BrainTodayPanel(workspace: workspace, jobs: jobs, location: library.location,
                                 ids: edition.updates.prefix(40).map(\.id)).id(library.generation)
             }
