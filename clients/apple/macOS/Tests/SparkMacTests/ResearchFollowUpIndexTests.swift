@@ -22,4 +22,3 @@ struct ResearchFollowUpIndexTests {
         #expect(records.allSatisfy { ["first","other"].contains($0.document) })
     }
 }
-

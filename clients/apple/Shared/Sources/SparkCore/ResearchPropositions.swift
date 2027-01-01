@@ -73,4 +73,3 @@ extension ResearchPipeline {
         return result
     }
 }
-

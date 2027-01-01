@@ -65,4 +65,3 @@ extension ResearchPipeline {
         return (edited,lead)
     }
 }
-

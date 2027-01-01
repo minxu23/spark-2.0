@@ -157,4 +157,3 @@ extension ResearchPipeline {
         return fresh
     }
 }
-

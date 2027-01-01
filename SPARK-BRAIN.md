@@ -2,13 +2,23 @@
 
 [功能清单](docs/产品规格/Spark%20Brain/能力清单.md)　·　[架构图](docs/产品规格/Spark%20Brain/Spark%20Brain.html)　·　[开发计划](docs/产品规格/Spark%20Brain/后续规划.md)　·　[移动端交互原型](design/prototypes/移动端交互重构/Brain/Spark%20Brain.html)　·　[设计规格](design/system/mobile-brain/开发设计说明.md)
 
-这个工作树从本机主线 `eb17eb04` 建立。新增引擎与测试沿用现有 Swift 包目录。主线的书架、服务端研究项目、快速复盘和洞察长报告继续保留。未来对研究主题、选材、证据、校准和主动跟踪的开发集中在此处。
+**当前进展 · V66**　[实测与修复记录](docs/审查记录/Spark%20Brain%20V66%20原生研究实测.md)　·　[各模块交付边界](docs/产品规格/Spark%20Brain/能力清单.md)
+
+一次本机无人运行在 4 分 02 秒生成完整初稿，13 分 31 秒保留阶段稿，未完成整稿终审和正式签发。实测版本为 `aad8c239`，复裁原段、旧引文隔离和待核依赖修复为 `95ce5660`。后者只做了离线验证。两个版本均保留现有书架、快速复盘、服务端研究项目和长报告功能。
 
 ## 研究主题
 
-[最新交接与验收边界](docs/审查记录/Spark%20Brain%20V62.md)　·　[性能实测](docs/审查记录/Spark%20Brain%20V61.md)　·　[主题页](clients/apple/Shared/Sources/SparkCore/BrainTopicPage.swift)　·　[反证盲读](clients/apple/Shared/Sources/SparkCore/ResearchBlindReading.swift)　·　[逐句依据和未决问题](clients/apple/Shared/Sources/SparkMobile/TopicEvidenceView.swift)
+[V62 交接与验收边界](docs/审查记录/Spark%20Brain%20V62.md)　·　[V61 性能实测](docs/审查记录/Spark%20Brain%20V61.md)　·　[主题页](clients/apple/Shared/Sources/SparkCore/BrainTopicPage.swift)　·　[反证盲读](clients/apple/Shared/Sources/SparkCore/ResearchBlindReading.swift)　·　[逐句依据和未决问题](clients/apple/Shared/Sources/SparkMobile/TopicEvidenceView.swift)
 
-在 Mac 研究主题中选择「联合证据与独立反证（实验）」。进入研究档案，展开「主题判断与证据关系」，可复查未决事项、判断所依赖的原段、反证去向和历次交付。iPad 和 iPhone 的本机档案复用同一套主题页。
+在 Mac 研究主题中可选择「分类型审阅与增量复核（实验）」使用 V66 的审阅流程。原有「联合证据与独立反证（实验）」仍保留。整库自动补证需要显式提供已授权的本机快照。进入研究档案，展开「主题判断与证据关系」，可复查未决事项、判断所依赖的原段、反证去向和历次交付。iPad 和 iPhone 的本机档案复用同一套主题页。
+
+| 批次 | 开发结果与复核记录 |
+|---|---|
+| [V62](docs/审查记录/Spark%20Brain%20V62%20本机实测.md) | 首轮本机端到端诊断，区分累计耗时和恢复间隔 |
+| [V63](docs/审查记录/Spark%20Brain%20V63%20本机实测.md) | 自主选材、反证盲读和分阶段交付，记录冷启动与断点差别 |
+| [V64](docs/审查记录/Spark%20Brain%20V64%20离线复核.md) | 复裁绑定、局部补查、按需重建导读 |
+| [V65](docs/审查记录/Spark%20Brain%20V65%20主编与证据复核.md) | 逐条退修、作者申诉、主编裁决和暂缓 |
+| [V66](docs/审查记录/Spark%20Brain%20V66%20原生研究实测.md) | 命题、同源、补证、签发与调度。审阅收敛和跨题召回仍待解决 |
 
 ## 从一篇材料到修订一条判断
 
