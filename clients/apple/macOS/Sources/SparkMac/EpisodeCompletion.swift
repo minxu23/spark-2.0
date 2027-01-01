@@ -198,7 +198,9 @@ struct EpisodeCompletionBar: View {
                 }
                 Spacer()
                 if jobs.busy {
-                    if started {
+                    if !started {
+                        Text("另一项任务正在进行，完成后可以点。").foregroundStyle(.secondary)
+                    } else {
                         ProgressView().controlSize(.small)
                         Text(jobs.importProgress).lineLimit(1).foregroundStyle(.secondary)
                         Button("停止") { jobs.task?.cancel() }
