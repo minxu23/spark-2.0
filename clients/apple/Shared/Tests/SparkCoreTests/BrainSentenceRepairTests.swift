@@ -7,7 +7,7 @@ import Testing
 /// is then removed; a failed analysis is never removed.
 @MainActor struct BrainSentenceRepairTests {
     typealias P = ResearchPipeline
-    final class Fake { var revisions = 0; var prompts = [String](); var reversed = false; var partial = false }
+    final class Fake { var revisions = 0; var prompts = [String](); var reversed = false; var partial = false; var refusals = 0 }
 
     /// `failing` names the part the reviewer rejects while `still` holds.
     private func run(_ fake:Fake, failing:[String], still:@escaping (_ context:String, _ revisions:Int)->Bool) async throws -> P.Report {
@@ -52,7 +52,9 @@ import Testing
                     let id = String(line.split(separator:" ").first ?? "")
                     if id.hasPrefix("H") || id.hasPrefix("S") || id.hasPrefix("I") { ids.append(id) }
                 }
-                return "{\"checks\":["+ids.map { #"{"id":"\#($0)","pass":true,"reason":"忠于正文"}"# }.joined(separator:",")+"]}"
+                let refuse = fake.refusals > 0
+                if refuse { fake.refusals -= 1 }
+                return "{\"checks\":["+ids.map { #"{"id":"\#($0)","pass":\#(!refuse),"reason":"\#(refuse ? "章名越过正文" : "")"}"# }.joined(separator:",")+"]}"
             default: throw ResearchFailure(invalidResponse:"到此为止")
             }
         })
@@ -121,5 +123,18 @@ import Testing
         let report = try await run(fake,failing:[]) { _,_ in false }
         #expect(report.versions?.signingComplete == false)
     }
-}
 
+    @Test func oneRefusalRewritesTheLeadAndSignsAgain() async throws {
+        let fake = Fake()
+        fake.refusals = 1
+        let report = try await run(fake,failing:[]) { _,_ in false }
+        #expect(report.versions?.signingComplete == true)
+    }
+
+    @Test func aSecondRefusalStands() async throws {
+        let fake = Fake()
+        fake.refusals = 2
+        let report = try await run(fake,failing:[]) { _,_ in false }
+        #expect(report.versions?.signingComplete == false)
+    }
+}
