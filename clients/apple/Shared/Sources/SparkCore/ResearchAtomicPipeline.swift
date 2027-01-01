@@ -166,6 +166,20 @@ extension ResearchPipeline {
         para.analysis?.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty == false
     }
 
+    /// An observation that names no speaker: the paragraph opens on "that
+    /// article", or a quotation is introduced by its topic alone.
+    static func wordingFaults(_ observations: [String]) -> [(index: Int, reason: String)] {
+        observations.enumerated().compactMap { index, text in
+            if index == 0, text.range(of: "^\\s*该(文|材料|报告|演讲|访谈|帖)", options: .regularExpression) != nil {
+                return (index, "段首指代没有先行词，须写明资料或说话方。")
+            }
+            if text.range(of: "(有关|关于)[^，。；：]{0,20}的原话(是|为)", options: .regularExpression) != nil {
+                return (index, "引述没有写明说话方。")
+            }
+            return nil
+        }
+    }
+
     private static func partNames(_ para: AtomicParagraphInput) -> [String] {
         para.observations.indices.map { "O\($0 + 1)" } + (hasAnalysis(para) ? ["A"] : [])
     }
@@ -616,29 +630,33 @@ extension ResearchPipeline {
         }
 
         var formerReasons = [String:[String:String]]()
-        func inspect(_ batch: [Unit], stage: Stage, previous: [String:String] = [:]) async throws -> [Verdict] {
+        typealias Job = (batch: [Unit], packet: [AtomicCounterCard])
+        func counterText(_ card: AtomicCounterCard, _ batch: [Unit]) -> String {
+            let priorNotes = batch.compactMap { item in
+                formerReasons[item.id]?[card.id].map { item.id+" 原异议 "+$0 }
+            }
+            return ([card.rendered(using:bank)]+priorNotes).joined(separator:"\n")
+        }
+        func jobs(_ batch: [Unit], previous: [String:String]) throws -> [Job] {
+            let body = batch.map { render($0) + (previous[$0.id].map { "\n原异议与旧判断：" + $0 } ?? "") }.joined(separator: "\n")
+            let targets = Set(batch.map(\.id))
+            let relevant = counterCards.filter { !targets.isDisjoint(with:routes[$0.id] ?? []) }
+            let groups = try Self.packets(relevant,room:22500-body.count,render: { counterText($0, batch) })
+            let packets = Self.verdictBatches(groups,width:max(1,44/batch.count))
+            return (packets.isEmpty ? [[]] : packets).map { (batch, $0) }
+        }
+        func inspect(_ job: Job, stage: Stage, previous: [String:String]) async throws -> [Verdict] {
+            let (batch, packet) = job
             let body = batch.map { item in
                 render(item) + (previous[item.id].map { "\n原异议与旧判断：" + $0 } ?? "")
             }.joined(separator: "\n")
-            let targets = Set(batch.map(\.id))
-            let relevant = counterCards.filter { !targets.isDisjoint(with:routes[$0.id] ?? []) }
-            func counterText(_ card: AtomicCounterCard) -> String {
-                let priorNotes = batch.compactMap { item in
-                    formerReasons[item.id]?[card.id].map { item.id+" 原异议 "+$0 }
-                }
-                return ([card.rendered(using:bank)]+priorNotes).joined(separator:"\n")
-            }
-            let groups = try Self.packets(relevant,room:22500-body.count,render:counterText)
-            let width = max(1,44/batch.count)
-            let packets = Self.verdictBatches(groups,width:width)
-            var replies = [String:[Verdict]]()
-            for packet in packets.isEmpty ? [[]] : packets {
-                let counters = packet.map(counterText).joined(separator: "\n")
+                let counters = packet.map { counterText($0, batch) }.joined(separator: "\n")
                 let expected = Set(packet.map(\.id))
                 let values: [Verdict] = try await request(stage, """
                     \(direction)
                     逐条核对每一句与绑定原文。主体、指标、单位、方向、条件、对照均须一致。区分实测和归因，标明推论的前提。原句前的资料标题只用于核对主体归属。
                     “分项”里的每一项（观测 O1… 与推论 A）都在 parts 里给一次结论，通读全段后一次列全所有问题；parts 里不通过的写明原因，通过项的 reason 留空；每条 review 自身的 reason 必填。
+                    每项观测须写明说话方（人、机构或资料名）；只说“原话是”、或段首用“该文”“该材料”而前面无所指，判不通过。数值与倍数须写明衡量的是什么，缺对象判不通过。
                     若提供旧判断和退修理由，须验证新表述已解决原问题。每个 C 编号恰好一项。对每项逐一核对本批全部 X 卡，共 \(packet.count) 张。逐个给出简明具体理由，不添加清单以外编号。若本批无反证，counterStatus 为空数组。
                     与该判断无关的卡不要写进 counterStatus，只把编号列入 irrelevant，并在 irrelevantReason 写一句共同理由；没有则给空数组和空字符串。每张卡在两处合计恰好出现一次。
                     addressed 表示已明确处理，unclosed 表示未解决，irrelevant 仅适用于不涉及该判断且有具体理由的反证。
@@ -663,26 +681,30 @@ extension ResearchPipeline {
                     }
                     return reply.reviews
                 }
-                for row in values { replies[row.id,default:[]].append(row) }
-            }
+            return values
+        }
+        func merge(_ batch: [Unit], _ replies: [String:[Verdict]]) -> [Verdict] {
             return batch.compactMap { item in
                 guard let checks = replies[item.id], !checks.isEmpty else { return nil }
                 // A split review passes a part only when every reply does. A
                 // reply that skips parts leaves only the whole-claim verdict.
                 let names = paragraphs[item.id].map(Self.partNames) ?? []
                 let complete = checks.allSatisfy { Set($0.parts?.map(\.part) ?? []) == Set(names) }
-                let listed = checks.flatMap { $0.parts ?? [] }
+                var listed = checks.flatMap { $0.parts ?? [] }
+                // Wording faults a reviewer has let through before.
+                let faults = Self.wordingFaults(paragraphs[item.id]?.observations.map(\.text) ?? [])
+                listed += faults.map { .init(part: "O\($0.index + 1)", supported: false, reason: $0.reason) }
                 // A list that skips a part passes nothing: unless it names what
                 // failed, the claim counts as not reviewed.
                 if !complete && checks.contains(where: { $0.parts != nil }) && listed.allSatisfy(\.supported) { return nil }
                 let flaggedNames = names.filter { name in listed.contains { $0.part == name && !$0.supported } }
                 let shown = complete ? names : flaggedNames
                 let parts: [AtomicReviewReply.PartCheck]? = shown.isEmpty ? nil : shown.map { name in
-                    let all = checks.flatMap { $0.parts ?? [] }.filter { $0.part == name }
+                    let all = listed.filter { $0.part == name }
                     return .init(part: name, supported: all.allSatisfy(\.supported),
                                  reason: all.filter { !$0.supported }.map(\.reason).joined(separator:"，"))
                 }
-                let flagged = checks.contains { $0.parts?.contains { !$0.supported } == true }
+                let flagged = listed.contains { !$0.supported }
                 return Verdict(id: item.id, observationsSupported: !flagged && checks.allSatisfy(\.observationsSupported),
                                parts: parts, reason: checks.map(\.reason).joined(separator:"，"), counterStatus: checks.flatMap(\.counterStatus))
             }
@@ -705,18 +727,29 @@ extension ResearchPipeline {
             let batches = Self.verdictBatches(packets,width:width)
             // Batches judge different claims, so they may run together when
             // the run allows it. Answers are applied in batch order.
-            let answers: [(rows:[Verdict], missed:[String])] = try await independent(batches, update:{ _ in }) { group in
+            // Every counter packet is its own call, so one batch with many
+            // cards does not hold the others up.
+            let planned = try batches.map { try jobs($0, previous: old) }
+            let answers: [[Verdict]?] = try await independent(planned.flatMap { $0 }, update:{ _ in }) { job in
                 do {
-                    let rows = try await inspect(group, stage: stage, previous: old)
-                    self.stream.checked(rows.map(\.id))
-                    return (rows,[])
+                    return try await inspect(job, stage: stage, previous: old)
                 } catch let error where (error as? ResearchFailure)?.invalidResponse == true || error is OutputTruncated {
-                    return ([],group.map(\.id))
+                    return nil
                 }
             }
-            for answer in answers {
-                for row in answer.rows { decisions[row.id] = row }
-                if !answer.missed.isEmpty { journal.log.append("审阅返回不完整，保留待核：" + answer.missed.joined(separator: "、")) }
+            var next = 0
+            for (batch, list) in zip(batches, planned) {
+                let own = answers[next..<next + list.count]
+                next += list.count
+                guard !own.contains(where: { $0 == nil }) else {
+                    journal.log.append("审阅返回不完整，保留待核：" + batch.map(\.id).joined(separator: "、"))
+                    continue
+                }
+                var replies = [String:[Verdict]]()
+                for row in own.compactMap({ $0 }).joined() { replies[row.id,default:[]].append(row) }
+                let rows = merge(batch, replies)
+                for row in rows { decisions[row.id] = row }
+                stream.checked(rows.map(\.id))
             }
             let unanswered = items.filter { decisions[$0.id] == nil }
             if retry && !unanswered.isEmpty { try await reviewBatches(unanswered, stage: stage, old: old, retry: false) }
@@ -940,6 +973,8 @@ extension ResearchPipeline {
                     trimmed.insert(item.id)
                     // Sentence numbers moved, so the old objections are not repeated.
                     prior[item.id] = item.id + " 此前删去无原文支持的句子，请整段重审。"
+                        + "推论 A 不得再依赖删去的内容：用到其中任何现象、名称、例子或判断，而保留的观测里没有，A 判不通过。删去的句子："
+                        + String(dropped.joined(separator: " ").prefix(1200))
                     setAside(item.id)
                     numericIssues[item.id] = nil
                     paragraphs[item.id] = shorter

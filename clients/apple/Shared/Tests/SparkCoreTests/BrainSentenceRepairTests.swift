@@ -7,7 +7,7 @@ import Testing
 /// is then removed; a failed analysis is never removed.
 @MainActor struct BrainSentenceRepairTests {
     typealias P = ResearchPipeline
-    final class Fake { var revisions = 0; var prompts = [String](); var reversed = false; var partial = false; var refusals = 0 }
+    final class Fake { var revisions = 0; var prompts = [String](); var reversed = false; var partial = false; var refusals = 0; var cutFailsAnalysis = false }
 
     /// `failing` names the part the reviewer rejects while `still` holds.
     private func run(_ fake:Fake, failing:[String], still:@escaping (_ context:String, _ revisions:Int)->Bool) async throws -> P.Report {
@@ -29,6 +29,7 @@ import Testing
                     let names = block.contains("\nO2 ") ? ["O1","O2","A"] : ["O1","A"]
                     let parts = (fake.partial ? ["O1"] : names).map { name -> String in
                         let bad = failing.contains(name) && still(block,fake.revisions)
+                            || fake.cutFailsAnalysis && name == "A" && block.contains("删去的句子：二号机")
                         return #"{"part":"\#(name)","supported":\#(!bad),"reason":"\#(bad ? "原句没有这个说法" : "")"}"#
                     }
                     rows.append(#"{"id":"\#(id)","observationsSupported":true,"reason":"逐项核对","parts":[\#(parts.joined(separator:","))],"counterStatus":[],"irrelevant":[],"irrelevantReason":""}"#)
@@ -90,6 +91,23 @@ import Testing
         #expect(!report.markdown.contains("二号机功耗"))
         #expect(report.markdown.contains("第1章第1段删去 1 句未获原文支持的表述"))
         #expect(report.versions?.signingComplete == true)
+    }
+
+    /// The reviewer is told what was cut, so an analysis still resting on it
+    /// can be failed, and then the claim does not pass.
+    @Test func theRecheckAfterARemovalNamesWhatWasCut() async throws {
+        let fake = Fake()
+        fake.cutFailsAnalysis = true
+        let report = try await run(fake,failing:["O2"]) { block,_ in block.contains("\nO2 二号机") }
+        #expect(first(report)?.observations == ["一号机功耗下降。"])
+        #expect(report.versions?.signingComplete == false)
+        #expect(report.unresolved.contains { $0.hasPrefix("C1.1 ") })
+    }
+
+    @Test func aQuotationWithoutASpeakerNeverPasses() {
+        #expect(P.wordingFaults(["该文指出损耗正在下降。"]).map(\.index) == [0])
+        #expect(P.wordingFaults(["运行记录写明一号机功耗下降。","有关冷却侧的原话是“几乎到了拐点”。"]).map(\.index) == [1])
+        #expect(P.wordingFaults(["运行记录写明一号机功耗下降。","该记录未给出原因。","值班员的原话是“已停机”。"]).isEmpty)
     }
 
     @Test func aFailedAnalysisIsNeverRemoved() async throws {
