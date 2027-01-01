@@ -122,7 +122,7 @@ class Research(Shelf):
         super().setUp()
         self.reply = dict(text="单价下降。[1]", sourceIndices=[0], usage=[1000, 1000])
         self.space.worker = Worker(answer=self.answered)
-        self.space.research = dict(daily=20 * DOLLAR, price=(5, 25))
+        self.space.research = dict(daily=20 * DOLLAR, price=(5, 25), stated=False)
         self.choose(self.alice)
         self.put(self.alice, "a", "第一段。\n\n第二段。")
         self.hook = None
@@ -304,13 +304,13 @@ class Research(Shelf):
 
     def test_the_day_has_a_limit_for_each_member(self):
         del self.reply["usage"]
-        one = research_tasks.worst((5, 25), 100, "research")
-        self.space.research = dict(daily=one + 10_000, price=(5, 25))
+        one = research_tasks.worst((5, 25), 100, 2, "research")
+        self.space.research = dict(daily=one + 10_000, price=(5, 25), stated=False)
         task = self.task()
         self.call(self.alice, "research_start", task=task)
         self.run_all()
         self.assertEqual((self.state(task)["state"], len(self.space.worker.seen)), ("failed", 1))   # a report is over the limit of any day
-        self.space.research = dict(daily=research_tasks.worst((5, 25), 200, "report"), price=(5, 25))
+        self.space.research = dict(daily=research_tasks.worst((5, 25), 200, 2, "report"), price=(5, 25), stated=False)
         task = self.task()
         self.call(self.alice, "research_start", task=task)
         self.run_all()
@@ -320,8 +320,17 @@ class Research(Shelf):
         self.assertEqual(self.state(task)["state"], "refused")   # the consent ended in the meantime
 
     def test_the_worst_case_covers_both_requests(self):
-        self.assertGreaterEqual(research_tasks.worst((5, 25), 12_000, "research"), 2 * (24_000 * 5 + 12_000 * 25))
-        self.assertLess(research_tasks.worst(research_tasks.PRICE, research_tasks.REPORT, "report"), research_tasks.DAILY)
+        from packages.episodes import answers
+        said = "字" * 200
+        task = dict(kind="research", question=said, history=[], materials=[dict(title=said, text=said)] * 60)
+        size = 60 * 2 * len(said.encode()) + len(said.encode())
+        sent = []
+        with self.assertRaises(Exception):
+            answers.write(task, lambda asked, room: sent.append((len(asked.encode()), room)) or "没有出处")
+        room = research_tasks.ROOM["research"]
+        self.assertEqual([one[1] for one in sent], [room, room])
+        self.assertGreater(research_tasks.worst((5, 25), size, 60, "research"), sum(one[0] * 5 + one[1] * 25 for one in sent))
+        self.assertLess(research_tasks.worst(research_tasks.PRICE, research_tasks.REPORT * 3, 50, "report"), research_tasks.DAILY)
 
     def test_after_a_restart_the_step_is_done_again_and_its_cost_stays(self):
         task = self.task()
@@ -423,9 +432,9 @@ class Research(Shelf):
 
     def test_what_the_administrator_sets(self):
         self.assertIsNone(research_tasks.settings({}))
-        self.assertEqual(research_tasks.settings(dict(SPARK_RESEARCH="1")), dict(daily=research_tasks.DAILY, price=research_tasks.PRICE))
+        self.assertEqual(research_tasks.settings(dict(SPARK_RESEARCH="1")), dict(daily=research_tasks.DAILY, price=research_tasks.PRICE, stated=False))
         self.assertEqual(research_tasks.settings(dict(SPARK_RESEARCH="1", SPARK_RESEARCH_DAILY_USD="0.5", SPARK_RESEARCH_PRICE_USD="1,2")),
-                         dict(daily=500_000, price=(1.0, 2.0)))
+                         dict(daily=500_000, price=(1.0, 2.0), stated=True))
         for wrong in (dict(SPARK_RESEARCH_DAILY_USD="x"), dict(SPARK_RESEARCH_DAILY_USD="nan"), dict(SPARK_RESEARCH_DAILY_USD="-1"), dict(SPARK_RESEARCH_PRICE_USD="1")):
             with self.subTest(wrong), patch("builtins.print"):
                 self.assertIsNone(research_tasks.settings(dict(wrong, SPARK_RESEARCH="1")))
@@ -446,10 +455,44 @@ class Research(Shelf):
         with patch.object(manage, "SETTINGS", file):
             self.assertEqual(manage.settings(), dict(SPARK_PORT="18762", SPARK_QUOTA="100", SPARK_RESEARCH="1", SPARK_RESEARCH_PRICE_USD="3,15"))
 
+    def test_the_bill_of_the_provider_counts(self):
+        self.reply["cost"] = 1234
+        task = self.task()
+        self.call(self.alice, "research_start", task=task)
+        self.run_all()
+        self.assertEqual((self.state(task)["spent"], self.spent()), (2468, 2468))
+
+    def test_a_model_without_a_known_price_gets_nothing(self):
+        for choice, price in ((dict(provider="anthropic", model="claude-opus-5-6"), [4, 20]), (dict(provider="anthropic", model="claude-haiku-4-5-20251001"), [1, 5]),
+                              (dict(provider="anthropic", model="claude-unknown-9"), []), (dict(provider="compatible", base="https://example.com/v1"), [])):
+            with self.subTest(choice["model"] if "model" in choice else "compatible"):
+                self.choose(self.alice, **choice)
+                self.assertEqual(self.call(self.alice, "capabilities")["research"]["price"], price)
+                if not price:
+                    self.refused("price_unknown", self.alice, "research_start", task=self.task())
+        self.space.research["stated"] = True
+        self.assertEqual(self.call(self.alice, "capabilities")["research"]["price"], [5, 25])
+
+    def test_openrouter_is_told_the_highest_price(self):
+        task = self.task()
+        self.call(self.alice, "research_start", task=task)
+        self.run_all()
+        self.assertEqual(self.space.worker.seen[0]["most"], [5, 25])
+        sent = []
+        reply = json.dumps(dict(choices=[dict(message=dict(content="好"))])).encode()
+        for provider in ("openrouter", "anthropic"):
+            try:
+                models.complete(dict(CHOICE, provider=provider), "x", 10, post=lambda url, headers, body: sent.append(json.loads(body)) or (200, {}, reply), most=[5, 25])
+            except Exception:
+                pass   # the other provider answers in another form
+        self.assertEqual([one.get("provider") for one in sent], [dict(max_price=dict(prompt=5, completion=25, request=0)), None])
+
     def test_the_count_of_the_provider_is_passed_on(self):
         for provider, content, count in (
-                ("anthropic", dict(content=[dict(type="text", text="好")], usage=dict(input_tokens=3, output_tokens=4, cache_read_input_tokens=2)), [5, 4]),
-                ("openrouter", dict(choices=[dict(message=dict(content="好"))], usage=dict(prompt_tokens=3, completion_tokens=4)), [3, 4]),
+                ("anthropic", dict(content=[dict(type="text", text="好")], usage=dict(input_tokens=3, output_tokens=4, cache_read_input_tokens=2)), (5, 4, None)),
+                ("openrouter", dict(choices=[dict(message=dict(content="好"))], usage=dict(prompt_tokens=3, completion_tokens=4, cost=.0125)), (3, 4, 12_500)),
+                ("openrouter", dict(choices=[dict(message=dict(content="好"))], usage=dict(prompt_tokens=3, completion_tokens=4, cost=.001, is_byok=True,
+                                                                                          cost_details=dict(upstream_inference_cost=.01))), (3, 4, 11_000)),
                 ("openrouter", dict(choices=[dict(message=dict(content="好"))]), None)):
             told = []
             models.complete(dict(CHOICE, provider=provider), "x", 10, post=lambda *_: (200, {}, json.dumps(content).encode()), used=told.append)

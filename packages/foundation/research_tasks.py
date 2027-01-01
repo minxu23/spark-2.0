@@ -22,8 +22,13 @@ DAILY = 3_000_000  # millionths of a US dollar for one member in 24 hours, unles
 DAY = 86_400
 LONGEST_CONSENT = 366 * DAY
 WHOLE = 400_000    # characters that one task may read
-# Dollars for a million tokens, in and out. The provider's own price is unknown here, so the administrator can set another one.
+# Dollars for a million tokens, in and out. OpenRouter is asked to refuse whatever costs more, so there this is a ceiling.
 PRICE = (5, 25)
+# What Anthropic asks by itself, 2027-01-01: https://platform.claude.com/docs/en/about-claude/pricing . A model that is not here has no known price.
+ANTHROPIC = {"claude-fable-5-2": (8, 40), "claude-fable-5-1": (10, 50), "claude-fable-5": (10, 50),
+             "claude-opus-5-6": (4, 20), "claude-opus-5-5": (4, 20), "claude-opus-5": (5, 25), "claude-opus-4-8": (5, 25), "claude-opus-4-7": (5, 25),
+             "claude-opus-4-6": (5, 25), "claude-opus-4-5": (5, 25), "claude-sonnet-5-6": (2, 10), "claude-sonnet-5-5": (2, 10), "claude-sonnet-5": (2, 10),
+             "claude-sonnet-4-6": (3, 15), "claude-haiku-5-5": (.5, 2.5), "claude-haiku-4-5": (1, 5)}
 ROOM = dict(research=12_000, report=16_000)
 KEPT = 200         # tasks of one member
 ENDED = ("refused", "failed", "finished")
@@ -60,16 +65,29 @@ def settings(environ):
         # A slip here must not keep the whole service from starting, and nothing is spent on a guess.
         print("研究任务的上限或价格写错了，研究任务没有打开", flush=True)
         return None
-    return dict(daily=limit, price=prices)
+    return dict(daily=limit, price=prices, stated=bool(price))
 
 
-def capabilities(space, available, role, paired):
+def price_of(space, choice):
+    """What the chosen model costs at most, or None when nobody can say. Without a price there is no limit to keep, so nothing is sent."""
+    if choice["provider"] == "anthropic":
+        known = ANTHROPIC.get(re.sub(r"-20\d{6}$", "", choice["model"]))
+        if known:
+            return known
+    elif choice["provider"] == "openrouter":
+        return space.research["price"]
+    return space.research["price"] if space.research["stated"] else None
+
+
+def capabilities(space, available, role, paired, db, me):
     on = bool(available and space.research and role in ("owner", "member"))
+    choice = chosen(space, db, me) if on and not paired else None
+    price = price_of(space, choice) if choice else None
     return dict(version=1, topic=bool(on and not paired and space.own_models), tracking=bool(on and not paired), daily=space.research["daily"] if on else 0,
                 # A smaller limit than this cannot pay for a report.
-                least=worst(space.research["price"], REPORT, "report") if on else 0,
-                # Dollars for a million tokens, in and out, by which costs are counted. The real bill comes from the provider.
-                price=list(space.research["price"]) if on else [])
+                least=worst(price, REPORT * 3, reports.SOURCES, "report") if price else 0,
+                # Dollars for a million tokens of the chosen model, in and out, at most. Empty when it is not known, and then no topic starts.
+                price=list(price or ()))
 
 
 # MARK: The member's side
@@ -141,6 +159,7 @@ def _start(space, db, me, data, now):
     if task["kind"] == "topic":
         choice = chosen(space, db, me)
         require(choice, 409, "model_unavailable")
+        require(price_of(space, choice), 409, "price_unknown")
         model = fingerprint(name(choice))
     else:
         materials.update(db, me, now, found)
@@ -207,18 +226,24 @@ def _member(space, db, row, now):
         raise Refused("stranger")
 
 
-def worst(price, letters, kind):
-    """What a step costs at most: its draft, and once more with the draft to correct the citations. A character takes two tokens at most."""
-    sent, room = letters * 2 + 2_000, ROOM[kind]
+def worst(price, size, count, kind):
+    """What a step costs at most: its draft, and once more with the draft to correct the citations.
+
+    No model makes more tokens of a text than it has bytes. Each of the sources has a few words around it."""
+    sent, room = size + count * 100 + 5_000, ROOM[kind]
     return math.ceil((2 * sent + room) * price[0] + 2 * room * price[1])
 
 
-def _settle(space, db, row, work, usage, now):
-    """Put what the provider counted in the place of the estimate. Without its numbers the estimate stays."""
-    if not (type(usage) is list and len(usage) == 2 and all(type(n) is int and 0 <= n < 10_000_000 for n in usage) and any(usage)):
+def _settle(db, row, work, found):
+    """Put what it really cost in the place of the most that it could cost. Without the provider's numbers that stays."""
+    usage, bill = found.get("usage"), found.get("cost")
+    if type(bill) is int and bill > 0:
+        cost = bill
+    elif type(usage) is list and len(usage) == 2 and all(type(n) is int and 0 <= n < 10_000_000 for n in usage) and any(usage):
+        cost = math.ceil(usage[0] * work["price"][0] + usage[1] * work["price"][1])
+    else:
         return row
-    price = space.research["price"]
-    less = work["cost"] - math.ceil(usage[0] * price[0] + usage[1] * price[1])
+    less = work["cost"] - cost
     db.execute("UPDATE research_costs SET spent=max(0,spent-?) WHERE rowid=?", (less, work["receipt"]))
     db.execute("UPDATE research_tasks SET spent=max(0,spent-?) WHERE num=?", (less, row["num"]))
     return db.execute("SELECT * FROM research_tasks WHERE num=?", (row["num"],)).fetchone()
@@ -283,6 +308,8 @@ def _prepare(space, db, row, task, now):
     if not choice or fingerprint(name(choice)) != row["model"]:
         # The member agreed to another model, or took the key away.
         raise Refused("consent")
+    price = price_of(space, choice)
+    require(price, 409, "price_unknown")
     require(not storage.full(db, row["member"]), 413, "storage_limit")
     (steps, skipped), step = _plan(db, row, task, now), row["done"]
     if step < len(steps):
@@ -303,7 +330,7 @@ def _prepare(space, db, row, task, now):
                     sources.append(places[place])
         if not sources:
             return _nothing(db, row, now)
-    cost = worst(space.research["price"], sum(len(one["quote"]) + len(one["title"]) for one in sources) + len(task["question"]), kind)
+    cost = worst(price, sum(len((one["quote"] + one["title"]).encode()) for one in sources) + len(task["question"].encode()), len(sources), kind)
     if row["spent"] + cost > task["consent"]["limit"]:
         raise Refused("consent")
     today = db.execute("SELECT coalesce(sum(spent),0) FROM research_costs WHERE member=? AND at>?", (row["member"], now - DAY)).fetchone()[0]
@@ -316,8 +343,8 @@ def _prepare(space, db, row, task, now):
     db.execute("DELETE FROM research_costs WHERE at<=?", (now - 2 * DAY,))
     receipt = db.execute("INSERT INTO research_costs VALUES(?,?,?)", (row["member"], now, cost)).lastrowid
     _tell(db, row["num"], now, state="running", spent=row["spent"] + cost, whole=len(steps) + 1)
-    return dict(num=row["num"], cost=cost, receipt=receipt, question=task["question"], model=row["model"], step=step, sources=sources, skipped=skipped,
-                payload=dict(version=1, stage="answer", model=choice, kind=kind, question=task["question"], history=[],
+    return dict(num=row["num"], cost=cost, price=price, receipt=receipt, question=task["question"], model=row["model"], step=step, sources=sources, skipped=skipped,
+                payload=dict(version=1, stage="answer", model=choice, most=list(price), kind=kind, question=task["question"], history=[],
                              materials=[dict(title=one["title"], text=one["quote"]) for one in sources]))
 
 
@@ -380,7 +407,7 @@ def tick(space, clock=time.time, stop=None):
             if row is None:
                 return True
             require(not problem, 409, "model")
-            _keep(space, db, _settle(space, db, row, work, found.get("usage"), now), work, found, now)
+            _keep(space, db, _settle(db, row, work, found), work, found, now)
         except Refused as refused:
             _tell(db, work["num"], now, state="refused", refusal=str(refused))
         except Problem as failure:
