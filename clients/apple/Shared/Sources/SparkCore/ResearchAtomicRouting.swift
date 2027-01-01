@@ -30,6 +30,8 @@ extension ResearchPipeline {
         let schema = """
         {"type":"object","properties":{"routes":{"type":"array","items":{"type":"object","properties":{"cardID":{"type":"string"},"claims":{"type":"array","items":{"type":"string"}}},"required":["cardID","claims"],"additionalProperties":false}}},"required":["routes"],"additionalProperties":false}
         """
+        // Cards the routing pass itself placed. A shared passage is not a match.
+        var matched = Set<String>()
         // Each packet sees every claim in its block. Never lose an ambiguous
         // counter just because the routing model returned bad IDs.
         for block in try Self.packets(items,room:11000,render:{ $0.proof }) {
@@ -51,15 +53,21 @@ extension ResearchPipeline {
                         }
                         return reply.routes
                     }
-                    for entry in values { routes[entry.cardID,default:[]].formUnion(entry.claims) }
+                    for entry in values {
+                        routes[entry.cardID,default:[]].formUnion(entry.claims)
+                        if !entry.claims.isEmpty { matched.insert(entry.cardID) }
+                    }
                 } catch let error where (error as? ResearchFailure)?.invalidResponse == true || error is OutputTruncated {
-                    for card in packet { routes[card.id,default:[]].formUnion(permitted) }
+                    for card in packet {
+                        routes[card.id,default:[]].formUnion(permitted)
+                        matched.insert(card.id)
+                    }
                 }
             }
         }
         // A card that matched nothing anywhere is not closed by routing:
         // every claim gets it.
-        for card in cards where routes[card.id]?.isEmpty != false { routes[card.id] = all }
+        for card in cards where !matched.contains(card.id) { routes[card.id] = all }
         guard routes.count == cards.count, routes.values.allSatisfy({ !$0.isEmpty }) else {
             throw ResearchFailure("反证未全部分配，不能签发。")
         }

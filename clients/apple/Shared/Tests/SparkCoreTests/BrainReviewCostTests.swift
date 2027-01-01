@@ -33,7 +33,7 @@ import Testing
         let bank = P.SentenceBank(corpus.batches.flatMap { $0 })
         let cards = (1...4).map { P.AtomicCounterCard(id:"X\($0)",passage:1,sentences:[1],relation:.bounds,summary:"边界") }
         // Two claim blocks: each claim alone nearly fills one routing block.
-        let items = (1...4).map { P.Unit(id:"C1.\($0)",section:1,kind:"观点",text:String(repeating:"很长的记录。",count:800),evidence:[],dependencies:[],revision:1) }
+        let items = (1...4).map { P.Unit(id:"C1.\($0)",section:1,kind:"观点",text:String(repeating:"很长的记录。",count:800),evidence:$0 == 4 ? [1] : [],dependencies:[],revision:1) }
         let engine = P(question:"验收",corpus:corpus,limit:20,tracking:true,policy:.atomic)
         var blocks = 0
         let routes = try await engine.routeCounters(cards,to:items,bank:bank,ask:{ req in
@@ -46,7 +46,8 @@ import Testing
             return "{\"routes\":["+rows.joined(separator:",")+"]}"
         },progress:{ _ in })
         #expect(blocks > 1)
-        #expect(routes["X1"] == ["C1.1"])
+        // C1.4 shares the cards' passage. That link alone is not a match.
+        #expect(routes["X1"] == ["C1.1","C1.4"])
         #expect(["X2","X3","X4"].allSatisfy { routes[$0]?.count == 4 })
     }
 
