@@ -313,11 +313,14 @@ struct CollectLinks: View {
     }
 
     /// Saves what was read in the window, the same way as any other collected page.
-    private func keep(_ page: WebCapture.Page, from url: URL) {
+    private func keep(_ page: WebCapture.Page, from url: URL) -> String? {
+        // Another task may have started while the window was open. The page stays there until it can be kept.
+        guard let library = workspace.local, jobs.accepts(library.location) else { return "正在处理其他任务，稍后再点「读取这一页」。" }
         let sent = jobs.linkDraft, links = LinkIntake(url.absoluteString)
         jobs.linkDraft = ""
         jobs.collect(links, filing, workspace: workspace, approval: nil, read: { _ in .init(page: page, isPaper: false, pdf: nil) })
         if jobs.busy { done() } else { jobs.linkDraft = sent }
+        return jobs.busy ? nil : "没有开始保存，请稍后再试。"
     }
 
     @ViewBuilder private func episodes(_ approval: ModelConnection?) -> some View {

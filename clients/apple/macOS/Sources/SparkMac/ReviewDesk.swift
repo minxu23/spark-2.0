@@ -271,8 +271,18 @@ private struct ReviewPages: View {
 
     @ViewBuilder private var marked: some View {
         ColumnHeading("划线最多的主题")
-        ForEach(facts.marked.prefix(6)) { topic in ColumnLine(title: topic.name, detail: "\(topic.count) 处") { workspace.show(.marks(topic.name)) } }
-        if facts.marked.isEmpty { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+        let shown = facts.marked.filter { workspace.jobs?.organization.isWrong($0.name) != true }
+        ForEach(shown.prefix(6)) { topic in ColumnLine(title: topic.name, detail: "\(topic.count) 处") { workspace.show(.marks(topic.name)) } }
+        if shown.isEmpty { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+        if let jobs = workspace.jobs {
+            ForEach(jobs.organization.wrongNow(), id: \.self) { name in
+                HStack(spacing: 8) {
+                    Text("\(name)，暂不显示").font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
+                    Spacer(minLength: 0)
+                    PageLink("撤销") { change(jobs) { $0.allowAgain(name) } }.accessibilityLabel("重新显示\(name)")
+                }.frame(minHeight: 34)
+            }
+        }
     }
 
     @ViewBuilder private var alike: some View {

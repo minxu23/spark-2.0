@@ -11,9 +11,10 @@ struct ProvingPage: Identifiable {
 /// this same page. Spark neither answers for them nor signs in, and forgets the cookies when the window closes.
 struct ProofPageSheet: View {
     let url: URL
-    let accept: (WebCapture.Page) -> Void
+    /// Why the page could not be kept, or nil when it was.
+    let accept: (WebCapture.Page) -> String?
     @State private var view: WKWebView?
-    @State private var guide = WebGuide()
+    @State private var guide = ProofGuide()
     @State private var reading = false
     @State private var problem = ""
     @State private var request: Task<Void, Never>?
@@ -31,10 +32,9 @@ struct ProofPageSheet: View {
                     request = Task {
                         defer { reading = false }
                         do {
-                            let page = try await SitePages.proven(from: view, for: url)
+                            let page = try await SitePages.proven(from: view, for: url, first: guide.first)
                             try Task.checkCancellation()
-                            accept(page)
-                            dismiss()
+                            if let refusal = accept(page) { problem = refusal } else { dismiss() }
                         } catch is CancellationError {
                         } catch { problem = error.localizedDescription }
                     }
@@ -50,6 +50,15 @@ struct ProofPageSheet: View {
             view = .passing(guide, to: url)
         }
         .onDisappear { request?.cancel(); view?.stopLoading() }
+    }
+}
+
+/// Notes which article the window showed first.
+private final class ProofGuide: WebGuide {
+    private(set) var first: String?
+    override func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+        super.webView(view, didFinish: navigation)
+        if first == nil { first = view.url.flatMap(SitePages.articleName) }
     }
 }
 

@@ -45,7 +45,9 @@ extension SitePages {
     public nonisolated static func asksProof(_ url: URL) -> Bool { takesProof(url) }
 
     /// The article the person has open in this view, after answering what its site asked.
-    public static func proven(from view: WKWebView, for url: URL) async throws -> WebCapture.Page {
+    /// `first` is the article that the window showed first. The person may have gone on to another from there.
+    public static func proven(from view: WKWebView, for url: URL, first: String? = nil) async throws -> WebCapture.Page {
+        if let first, view.url.flatMap(articleName) != first { throw Failure("现在打开的是另一篇，没有读取。请关掉窗口重新打开。") }
         guard let page = try await read(view, for: url) else { throw Failure("现在打开的不是这篇文章的网页，没有读取。") }
         return captured(page, at: articleURL(url) ?? url)
     }

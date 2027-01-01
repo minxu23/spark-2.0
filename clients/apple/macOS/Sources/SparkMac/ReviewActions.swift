@@ -105,6 +105,14 @@ struct Organization: Codable {
     wrongTopics?[topic].map { now.timeIntervalSince($0) < Self.wrongDays * 86_400 } == true
   }
 
+  mutating func allowAgain(_ topic: String) {
+    wrongTopics?[topic] = nil
+    if wrongTopics?.isEmpty == true { wrongTopics = nil }
+  }
+
+  /// Those still held back.
+  func wrongNow(now: Date = Date()) -> [String] { (wrongTopics ?? [:]).keys.filter { isWrong($0, now: now) }.sorted() }
+
   mutating func callWrong(_ topic: String, now: Date = Date()) {
     var all = (wrongTopics ?? [:]).filter { now.timeIntervalSince($0.value) < Self.wrongDays * 86_400 }
     all[topic] = now
