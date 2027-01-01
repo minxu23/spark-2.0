@@ -239,8 +239,9 @@ struct PersonalServerTests {
         // The first round may have been the one above, so this takes one more.
         await settle(sync)
         #expect(share.active.first?.label == "合成手机" && share.active.first?.synced != nil)
-        // Only the new one was loaded.
-        #expect(await asked.take().filter { $0 == "article" }.count == 1)
+        // The new one was loaded. The two that came by cable were asked for once as well: equal digests say nothing
+        // about the summary, so the phone compares with the article itself. The second round asked for none again.
+        #expect(await asked.take().filter { $0 == "article" }.count == 3)
         func entry(_ title: String) async throws -> SparkMobile.LocalLibrary.Entry { try #require(try await library.all().first { $0.title == title }) }
         #expect(try await library.all().count == 3)
 
