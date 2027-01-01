@@ -702,6 +702,13 @@ extension ResearchPipeline {
             for id in prior.keys {
                 for card in shown[id] ?? [] { routes[card,default:[]].insert(id) }
             }
+            // A rewrite can make a counter relevant that was never routed to this
+            // claim. Route again against the whole current body, so a card is not
+            // forced onto a rewritten claim, and keep only the rewritten ones.
+            if !prior.isEmpty {
+                let fresh = try await routeCounters(counterCards,to:parts.flatMap(\.items),bank:bank,ask:ask,progress:progress)
+                for (card,claims) in fresh { routes[card,default:[]].formUnion(claims.intersection(prior.keys)) }
+            }
             let changed = draft.affected(by: Set(prior.keys))
             let recheck = parts.flatMap(\.items).filter { changed.contains($0.id) }
             var previous = prior

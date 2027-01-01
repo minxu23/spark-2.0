@@ -240,4 +240,44 @@ import Testing
         }
         #expect(recheck.contains("[X4]"))
     }
+
+    @Test func aRewrittenClaimGetsCountersItWasNeverShown() async throws {
+        let p = try engine(["单机节能。","集群节能。","低载节能。","跨场未知。","高载无效。"])
+        var routed = 0
+        var recheck = ""
+        await #expect(throws:Stop.self) {
+            _ = try await p.runTeam(team,send:{ _,req in
+                switch req.stage {
+                case .read: return facts([1,1,1,2])
+                case .challenge:
+                    let rows = (1...4).map { #"{"passage":5,"sentences":[1],"relation":"bounds","summary":"约束\#($0)"}"# }
+                    return "{\"counters\":["+rows.joined(separator:",")+"]}"
+                case .write: return req.prompt.contains("只写第1章")
+                    ? chapter(1,"节能记录",[("单机节能。",["F1"]),("集群节能。",["F2"]),("低载节能。",["F3"])])
+                    : chapter(2,"跨场未知",[("跨场未知。",["F4"])])
+                case .consistency:
+                    routed += 1
+                    // X4 only becomes relevant to C1.1 once it has been rewritten.
+                    let rows = (1...4).map { n in
+                        let claims = n < 4 ? #""C1.1""# : (req.context.contains("高载下同样有效") ? #""C1.1","C2.1""# : #""C2.1""#)
+                        return #"{"cardID":"X\#(n)","claims":[\#(claims)]}"#
+                    }
+                    return "{\"routes\":["+rows.joined(separator:",")+"]}"
+                case .review:
+                    let ids = ["C1.1","C1.2","C1.3","C2.1"].filter { req.context.contains($0+"【") }
+                    let cards = (1...4).map { "X\($0)" }.filter { req.context.contains("["+$0+"]") }
+                    if ids.contains("C1.1") { #expect(!cards.contains("X4")) }
+                    return verdicts(ids,cards,unsupported:["C1.1"])
+                case .revise: return #"{"edits":[{"id":"C1.1","analysisKind":"观点","observations":[{"text":"单机节能。","cardIDs":["F1"]}],"analysis":"高载下同样有效。"}]}"#
+                case .recheck:
+                    recheck += req.context
+                    return verdicts(["C1.1"],(1...4).map { "X\($0)" }.filter { req.context.contains("["+$0+"]") })
+                case .summary: throw Stop()
+                default: throw ResearchFailure("意外调用")
+                }
+            })
+        }
+        #expect(routed == 2)
+        #expect(recheck.contains("[X4]"))
+    }
 }
