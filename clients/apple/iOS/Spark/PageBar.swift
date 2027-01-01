@@ -66,6 +66,16 @@ struct PageToolsKey: PreferenceKey {
     }
 }
 
+/// A page that asks for the system's bar on iPhone and iPad. On an open Duo it must not, or the strip with the dial moves.
+private struct SystemBar: ViewModifier {
+    let shown: Bool
+    @Environment(\.sparkForm) private var form
+
+    func body(content: Content) -> some View {
+        content.toolbar(shown && form != .duo ? .visible : .hidden, for: .navigationBar)
+    }
+}
+
 extension EnvironmentValues {
     /// Whether a `PageBar` stands over this page, so that its buttons belong there and not in the system's bar.
     @Entry var standsInPageBar = false
@@ -74,6 +84,9 @@ extension EnvironmentValues {
 extension View {
     /// For a page that is pushed. Its buttons must come from `pageTools` and `pageMiddle`, or the Duo does not show them.
     func pageBar() -> some View { modifier(PageBar()) }
+
+    /// The system's bar, except on an open Duo, where the page draws its own.
+    func systemBar(_ shown: Bool = true) -> some View { modifier(SystemBar(shown: shown)) }
 
     /// The buttons of a page, at the end of its bar.
     func pageTools<Tools: View>(_ placement: ToolbarItemPlacement = .topBarTrailing, @ViewBuilder _ tools: () -> Tools) -> some View {

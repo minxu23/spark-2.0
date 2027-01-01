@@ -148,7 +148,7 @@ struct CatalogSourceDetail: View {
         .background(Color.tone(.paper))
         .sparkInlineHeader()
         .navigationDestination(item: selected) { key in
-            if let page = connection.page(key) { ReaderView(page: page).toolbar(.visible, for: .navigationBar) }
+            if let page = connection.page(key) { ReaderView(page: page).systemBar() }
         }
         .sheet(isPresented: $following) {
             if let subscriptions = session.subscriptions {

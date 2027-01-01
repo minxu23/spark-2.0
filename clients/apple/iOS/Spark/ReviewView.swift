@@ -101,7 +101,7 @@ struct ReviewView: View {
             .background(Color.tone(.paper))
             .navigationDestination(item: $place.review) { choice in
                 destination(choice)
-                    .toolbar(choice.usesStudyBar ? .hidden : .visible, for: .navigationBar)
+                    .systemBar(!choice.usesStudyBar)
                     .navigationBarTitleDisplayMode(.inline)
             }
         }

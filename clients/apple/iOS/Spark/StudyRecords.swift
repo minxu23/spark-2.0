@@ -254,7 +254,7 @@ struct StudyRecord: View {
                 StudyBar(back: backText, title: detail == .proofs ? t("逐条核对", "Check passages") : t("复核判断", "Review claims"), goBack: goBack) { EmptyView() }
             }
         }
-        .navigationDestination(item: $desk.detailSource) { ReaderView(page: $0).toolbar(.visible, for: .navigationBar) }
+        .navigationDestination(item: $desk.detailSource) { ReaderView(page: $0).systemBar() }
         .task(id: available) { await verify() }
         .onChange(of: desk.archive?.id) { _, id in
             if id == nil { verified = false }
