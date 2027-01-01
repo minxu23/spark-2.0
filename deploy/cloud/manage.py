@@ -41,6 +41,8 @@ WEBROOT = Path("/var/www/spark-cloud")
 DISK_RESERVE = 1024 * 1024 * 1024
 STATE_FILES = ("service.sqlite", "owner.token")
 DEFAULTS = {"SPARK_PORT": "18762", "SPARK_QUOTA": "100"}
+# Off unless the administrator writes them. An upgrade keeps them.
+OPTIONAL = {"SPARK_RESEARCH": r"[01]", "SPARK_RESEARCH_DAILY_USD": r"[0-9]{1,4}(\.[0-9]{1,2})?", "SPARK_RESEARCH_PRICE_USD": r"[0-9]{1,4}(\.[0-9]{1,2})?,[0-9]{1,4}(\.[0-9]{1,2})?"}
 
 # Open models that recognize speech on this server. The checksums make sure that nobody exchanged them.
 MODELS_FROM = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
@@ -199,10 +201,10 @@ def settings():
     if SETTINGS.exists():
         for line in SETTINGS.read_text().splitlines():
             key, separator, value = line.partition("=")
-            if separator and key.strip() in values:
+            if separator and (key.strip() in DEFAULTS or key.strip() in OPTIONAL and value.strip()):
                 values[key.strip()] = value.strip()
     for key, value in values.items():
-        need(re.fullmatch(r"[1-9][0-9]{0,8}", value), f"{SETTINGS} 中的 {key} 应为正整数。")
+        need(re.fullmatch(OPTIONAL.get(key, r"[1-9][0-9]{0,8}"), value), f"{SETTINGS} 中的 {key} " + ("写错了，请按更新说明填写。" if key in OPTIONAL else "应为正整数。"))
     need(1024 <= int(values["SPARK_PORT"]) <= 65535, f"{SETTINGS} 中的 SPARK_PORT 应在 1024 至 65535 之间。")
     return values
 

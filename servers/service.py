@@ -17,7 +17,7 @@ from queue import Empty, SimpleQueue
 from . import transport
 
 from packages.episodes import speech
-from packages.foundation import relays, review_answers
+from packages.foundation import relays, research_tasks, review_answers
 from packages.foundation.tasks import Stopped
 from packages.foundation.turns import Turns
 from packages.foundation.workspace import DEFAULT_QUOTA, Problem, Workspace, require
@@ -235,6 +235,8 @@ def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
             thread.start()
         from packages.foundation import automation
         scheduler = automation.start(space, stop) if mode in ("team","cloud") else None
+        space.research = research_tasks.settings(os.environ) if mode in ("team", "cloud") else None
+        researcher = research_tasks.start(space, stop)
         session = Session(space, secret)
         try:
             with space.kept_open():
@@ -244,6 +246,8 @@ def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
             stop.set()
             if scheduler:
                 scheduler.join()
+            if researcher:
+                researcher.join()
             if space.own_models:
                 # The work goes on after the next start, and what was already answered is saved.
                 execute.stopping.set()
