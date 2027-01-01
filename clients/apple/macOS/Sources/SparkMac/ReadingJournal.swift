@@ -46,7 +46,7 @@ struct ReadingJournal {
     }
     var preferences:UserDefaults? {defaults}
     private let defaults: UserDefaults?
-    fileprivate let key: String
+    let key: String
     private var rows: [Row] = []
     private var pages: [String: Int] = [:]
     private var flags: [String: Bool] = [:]
@@ -638,7 +638,12 @@ extension ReadingJournal {
                 guard let bytes = value as? Data else { throw LibraryIssue.changed }
                 _ = try decoder.decode([Row].self, from: bytes)
             default:
-                guard suffix.hasPrefix(".annotations."), let bytes = value as? Data else { throw LibraryIssue.changed }
+                guard let bytes = value as? Data else { throw LibraryIssue.changed }
+                // What could not be read was set aside as it is.
+                if suffix.hasSuffix(".unreadable") { continue }
+                // How far an article was read that is no longer among the latest 300.
+                if suffix.hasPrefix(".progress.") { _ = try decoder.decode(MacShare.Reading.self, from: bytes); continue }
+                guard suffix.hasPrefix(".annotations.") else { throw LibraryIssue.changed }
                 _ = try decoder.decode([LocalMark].self, from: bytes)
             }
         }

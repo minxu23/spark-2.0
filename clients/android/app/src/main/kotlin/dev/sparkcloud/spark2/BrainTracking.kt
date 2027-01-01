@@ -79,15 +79,20 @@ internal class Tracking(private val prefs: SharedPreferences) {
     suspend fun schedule(file: ResearchFile, project: String, one: ResearchRecord, date: LocalDate?): String? {
         val key = "wait/$project/${one.id}"
         val before = baseline(project, one.id)
-        if (date == null && before < 0) {
+        fun restore() {
+            if (before < 0) prefs.edit().remove(key).apply()
+            else prefs.edit().putInt(key, before).apply()
+        }
+        if (date == null) {
             val seq = file.state.value.proofs("thesis", one.id).maxOfOrNull { it.link.seq } ?: 0
             if (!withContext(Dispatchers.IO) { prefs.edit().putInt(key, seq).commit() }) {
-                prefs.edit().remove(key).apply()
+                restore()
                 return "等待条件未能保存，复核日期未更改。"
             }
         }
         val error = file.reschedule(one, date)
-        if ((error != null && before < 0) || (date != null && error == null)) prefs.edit().remove(key).apply()
+        if (date == null && error != null) restore()
+        if (date != null && error == null) prefs.edit().remove(key).apply()
         return error
     }
 }
@@ -119,18 +124,23 @@ private fun Long.localTime() = Instant.ofEpochSecond(this).atZone(ZoneId.systemD
         }
         if (sources != null && (active.isNotEmpty() || sources.problem != null || sources.damaged > 0)) {
             val count = active.count { it.checkedSince(window, now.toEpochSecond()) }
-            val missing = count < active.size || sources.problem != null || sources.damaged > 0
+            val missing = !sources.loaded || count < active.size || sources.problem != null || sources.damaged > 0
+            // What a source brings goes to the shelf at once. Only what could not be stored still waits.
             val pending = active.sumOf { subs.candidates(it).size }
+            val fresh = window?.let { since -> active.count { (it.arrived ?: 0) >= since } } ?: 0
             val title = when {
                 sources.progress != null -> "正在检查来源"
-                window == null -> "手动检查"
                 missing -> "检查未完成"
+                window == null -> "手动检查"
                 pending > 0 -> "有 $pending 篇待选资料"
+                fresh > 0 -> "$fresh 个来源有新内容"
                 task || state?.reviews?.isNotEmpty() == true || lead != null || watched.isNotEmpty() || state?.loading == true || state?.problem != null -> "已检查"
-                else -> "关注的事项暂无新变化"
+                else -> "已检查的来源暂无新内容"
             }
             Text(title, style = brainHeadline(place))
             Meta("已核对 $count / ${active.size} 个来源")
+            if (sources.damaged > 0) Note("有 ${sources.damaged} 个来源无法读取。")
+            sources.problem?.let { Note(it) }
             if (missing) active.firstOrNull { it.failure != null }?.let { Meta("${it.title} · ${it.failure}") }
             PlainLink(if (missing && window != null) "补查来源" else "查看检查记录") { show(TrackPage.CHECKS) }
         }
@@ -162,11 +172,15 @@ private fun Long.localTime() = Instant.ofEpochSecond(this).atZone(ZoneId.systemD
                 Meta(when { paused -> "等待新证据 · 跟踪已暂停"; new -> "有新证据"; else -> "等待新证据" })
                 if (paused) PlainLink("恢复跟踪") { store.toggle("paused/${project.id}", false) }
             } else {
-                Meta("已复核 · 第 $revision 版")
+                Meta(if (revision == one.rev) "已复核 · 第 $revision 版" else "复核后有更新 · 当前第 ${one.rev} 版")
                 Text(one.text("statement"), style = brainHeadline(place))
                 Meta(one.text("reason"))
             }
-            PlainLink(if (waiting) "现在复核" else "查看复核结果") { place.look(Side.Judgement(project.id, one.id)) }
+            PlainLink(when {
+                waiting -> "现在复核"
+                revision == one.rev -> "查看复核结果"
+                else -> "查看当前判断"
+            }) { place.look(Side.Judgement(project.id, one.id)) }
         }
     }
 }

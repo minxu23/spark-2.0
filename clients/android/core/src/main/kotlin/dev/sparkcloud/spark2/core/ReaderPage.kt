@@ -377,9 +377,52 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         store.change(item.key, shows = false) {
             val new = it.copy(places = it.places + (section to ReadingPlace(paragraph, seal, line.part?.start ?: 0)), section = section, moved = connection.session.now(),
                               part = row.toFloat() / now.rows.getValue(section).size)
-            if (connection.isLocal) new else new.of(digest).copy(seen = (saved ?: now.document).version, unsent = connection.sync.isOn)
+            if (connection.isLocal) new.read(if (section == ReadingSection.BODY) ends(now).getOrElse(line.block) { 1.0 } else 0.0) else new.of(digest).copy(seen = (saved ?: now.document).version, unsent = connection.sync.isOn)
         }
         if (!connection.isLocal) reportSoon()
+    }
+
+    /** For the person's other devices. The later one counts there, so this is always later than what came from them. */
+    private fun ReadingRecord.read(fraction: Double): ReadingRecord {
+        val now = connection.session.now()
+        val prior = personalReading?.takeIf { it.isValid(now) }?.updated ?: 0
+        return copy(personalReading = MacShare.Reading(fraction, maxOf(now * 1000, prior + 1)), pendingReading = true)
+    }
+
+    private var measured: Pair<List<ArticleBlock>, List<Double>>? = null
+
+    /** How much of the text has been read at the end of each block, as the Mac and the iPhone count it: by the characters of the original. */
+    private fun ends(now: State): List<Double> {
+        val blocks = now.blocks[ReadingSection.BODY].orEmpty()
+        measured?.let { (of, ends) -> if (of === blocks) return ends }
+        fun words(block: ArticleBlock): String = when (val kind = block.kind) {
+            is ArticleBlock.Kind.Heading -> ArticleText.plain(kind.text)
+            is ArticleBlock.Kind.Paragraph -> ArticleText.plain(kind.text)
+            is ArticleBlock.Kind.Item -> ArticleText.plain(kind.text)
+            is ArticleBlock.Kind.Footnote -> ArticleText.plain(kind.text)
+            is ArticleBlock.Kind.Code -> kind.text
+            is ArticleBlock.Kind.Formula -> kind.text
+            is ArticleBlock.Kind.Quote -> kind.blocks.joinToString("\n", transform = ::words)
+            is ArticleBlock.Kind.Table -> (kind.header + kind.rows.flatten()).joinToString("", transform = ArticleText::plain)
+            is ArticleBlock.Kind.Image, ArticleBlock.Kind.Rule -> ""
+        }
+        var total = 0
+        val sums = blocks.mapIndexed { index, block ->
+            if (now.bilinguals[ReadingSection.BODY]?.shows(index, Bilingual.Language.ORIGINAL) != false) total += maxOf(24, words(block).trimSpaces().length)
+            total
+        }
+        return sums.map { it.toDouble() / maxOf(1, total) }.also { measured = blocks to it }
+    }
+
+    /** Another device of the person read on. Its place is known by how much lies above it only. */
+    private var restored: MacShare.Reading? = null
+
+    private fun restore(now: State, record: ReadingRecord): Int? {
+        val reading = record.personalReading?.takeIf { connection.isLocal && record.section == null && it.isValid(connection.session.now()) && it != restored } ?: return null
+        val ends = ends(now)
+        if (ends.isEmpty()) return null
+        restored = reading
+        return now.row(ReadingSection.BODY, ends.indexOfFirst { it >= reading.fraction }.takeIf { it >= 0 } ?: ends.lastIndex).also { places[ReadingSection.BODY] = it }
     }
 
     fun show(section: ReadingSection) {
@@ -542,7 +585,12 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
             if (offline) _state.update { it.copy(problem = "正在阅读离线副本。") }
             if ((saved ?: state.value.document) !== snapshot) return
             val old = state.value.document
-            if (new == (saved ?: old)) return
+            if (new == (saved ?: old)) {
+                restore(state.value, store.record(item.key))?.let { row ->
+                    _state.update { it.copy(section = ReadingSection.BODY, jump = Jump(ReadingSection.BODY, row)) }
+                }
+                return
+            }
             val record = store.record(item.key)
             val (next, digest) = withContext(connection.session.background) { parsed(new, record) to fingerprint((new.summary + "\u0000" + new.body).toByteArray()) }
             // The place of another device counts when it read later.
@@ -562,6 +610,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
                 val block = next.blocks.getValue(section).indexOfFirst { it.paragraph >= new.paragraph }
                 if (new.paragraph > 0 && block >= 0) places[section] = next.row(section, block) else if (follows) places.remove(section)
             }
+            val elsewhere = restore(next, store.record(item.key))
             saved = null
             this.digest = digest
             if (changed) {
@@ -569,8 +618,8 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
                 isReport = null
                 history = Remote(connection) { it.history(item.id) }
             }
-            _state.value = next.copy(section = section, loading = true, pictures = if (changed) Pictures.NONE else now.pictures, files = if (changed) emptyMap() else now.files,
-                                     jump = if (changed || follows && old != null) Jump(section, places[section] ?: 0).takeIf { follows || section in places } else null,
+            _state.value = next.copy(section = if (elsewhere != null) ReadingSection.BODY else section, loading = true, pictures = if (changed) Pictures.NONE else now.pictures, files = if (changed) emptyMap() else now.files,
+                                     jump = if (elsewhere != null && old != null) Jump(ReadingSection.BODY, elsewhere) else if (changed || follows && old != null) Jump(section, places[section] ?: 0).takeIf { follows || section in places } else null,
                                      // What the service said about a place holds as long as the text does.
                                      spots = if (changed || old == null) next.spots else next.spots + now.spots.filterKeys { id -> record.highlights.any { it.id == id && it.agreed != null } },
                                      moved = if (changed) emptySet() else now.moved, stuck = if (changed) emptySet() else now.stuck)

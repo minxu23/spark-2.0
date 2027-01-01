@@ -75,6 +75,9 @@ struct ReviewView: View {
         service.hasReviews && service.sessions.problem == nil ? service.sessions.value ?? [] : []
     }
     private var reports: ShelfList { connection.reports }
+    private var hasResearch: Bool {
+        episodes.map { $0.study?.archiveID == nil && $0.study != nil || catalog.featured != nil || !catalog.drafts.isEmpty || !catalog.reports.isEmpty } == true
+    }
     private var loading: Bool { service.sessions.loading || reports.loading || catalog.loading }
 
     var body: some View {
@@ -82,7 +85,8 @@ struct ReviewView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 SparkPageHeader(t("研究主题", "Research")) {
-                    if episodes != nil {
+                    // Without any research the page itself has the button for it. There is one of them at a time.
+                    if hasResearch {
                         Button { starting = true } label: {
                             HStack(spacing: 5) {
                                 Text(t("新建", "New")).lineLimit(1).fixedSize()
@@ -313,7 +317,6 @@ struct ReviewView: View {
             StudyLead(label: t("本机研究", "Local research"), title: t("想查证什么问题？", "What would you like to verify?"),
                       summary: t("写下问题，查找书架原文，再核对判断。", "Start with a question and check it against passages in your library.")) {
                 Button(t("新建研究主题", "New topic")) { start() }.buttonStyle(StudyAction())
-                Button(t("从书架选材", "Find sources")) { chooseStudySources() }.buttonStyle(RoomyButton())
             }
         }
     }
@@ -336,11 +339,7 @@ struct ReviewView: View {
 
     private var continuation: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                StudyHeading(text: t("继续研究", "Continue"))
-                Button(t("向 Spark 提问", "Ask Spark")) { place.review = .discussion }
-                    .buttonStyle(RoomyButton()).font(.subheadline.weight(.medium)).layoutPriority(1)
-            }.padding(.top, 15)
+            StudyHeading(text: hasResearch ? t("继续研究", "Continue") : t("从资料开始", "Start from your library")).padding(.top, 15)
             StudyTopics(catalog: catalog, all: $showAll) { start($0) }
             if !catalog.reports.isEmpty || !catalog.drafts.isEmpty {
                 Button(t("全部研究主题", "All research topics")) {
@@ -358,11 +357,10 @@ struct ReviewView: View {
                           detail: t("选择时间范围，对照后来的资料", "Choose a period and compare later sources")) {
                     wish = ReviewWish(kind: .claims)
                 }
-            } else {
-                StudyLine(label: t("其他研究", "Other research"), tone: .muted, title: t("从书架选材", "Find sources"),
-                          detail: t("在本机查证，再加入研究框架", "Search locally and add passages to your research")) {
-                    chooseStudySources()
-                }
+            }
+            StudyLine(label: t("其他研究", "Other research"), tone: .muted, title: t("从书架选材", "Find sources"),
+                      detail: t("在本机查证，再加入研究框架", "Search locally and add passages to your research")) {
+                chooseStudySources()
             }
         }
     }

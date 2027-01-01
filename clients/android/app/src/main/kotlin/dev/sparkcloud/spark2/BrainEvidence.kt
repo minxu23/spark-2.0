@@ -34,7 +34,6 @@ internal class EvidencePosition(initial: EvidencePage) {
     val passages = mutableMapOf<String, PassagePosition>()
     val rail = LazyListState()
     val lists = mutableMapOf<String, LazyListState>()
-    val inquiry = Inquiry()
     var report: Pair<String, Int>? = null
 }
 
@@ -51,12 +50,12 @@ internal fun EvidenceScreen(place: Place, route: Place.Over.Evidence) {
     var menu by if (wide) position.wideMenu else position.phoneMenu
     val passages = position.passages
     val positions = position.lists
-    val inquiry = position.inquiry
+    val inquiry = place.inquiry(route.project, route.thesis)
     val close = {
         when {
             menu && !wide -> menu = false
             source != null -> source = null
-            section == EvidencePage.RESEARCH && (inquiry.editing || inquiry.step != InquiryStep.ASK) -> inquiry.back()
+            section == EvidencePage.RESEARCH && inquiry.handlesBack -> inquiry.back()
             section != route.section -> section = route.section
             else -> place.over = null
         }
@@ -138,7 +137,7 @@ internal fun EvidenceScreen(place: Place, route: Place.Over.Evidence) {
                                 item {
                                     BrainBlock {
                                         when (section) {
-                                            EvidencePage.RESEARCH -> InquiryPanel(file, one, inquiry, proofs, display)
+                                            EvidencePage.RESEARCH -> InquiryPanel(file, one, inquiry, proofs, state.referencesAvailable(one.id), display)
                                             EvidencePage.CHANGE -> {
                                                 Meta(ResearchWords.status(one.text("status")))
                                                 Text(one.text("statement"), style = brainHeadline(place))
@@ -147,7 +146,7 @@ internal fun EvidenceScreen(place: Place, route: Place.Over.Evidence) {
                                                 if (comparison != null) CycleChart(comparison.chart, barHeight = 29.dp)
                                                 val detail = comparison?.detail ?: reason
                                                 if (detail.isNotBlank()) Text(detail, style = Spark.body)
-                                                if (proofs.any { it.material?.readable != true }) Note("引用访问已变更，暂不能复核。")
+                                                if (!state.referencesAvailable(one.id)) Note("引用访问已变更，暂不能复核。")
                                                 if (file.mayReview(one)) PlainLink("复核判断") {
                                                     place.over = Place.Over.Review(file.id, one.id)
                                                 }
@@ -156,7 +155,8 @@ internal fun EvidenceScreen(place: Place, route: Place.Over.Evidence) {
                                                 BrainLine("研究材料", if (state.isOnPhone && state.project?.isOpen == true) "从书架选材" else null) {
                                                     place.over = Place.Over.Materials(file.id, back = route)
                                                 }
-                                                Meta("共 ${proofs.size} 条引用")
+                                                Text(one.text("statement"), style = Spark.body)
+                                                Meta("共 ${proofs.size} 条引用 · 按判断列出，来源独立性未核实")
                                             }
                                             EvidencePage.REPORT -> ProjectReport(file, state, part, report)
                                         }
@@ -201,6 +201,7 @@ private fun ProjectReport(file: ResearchFile, state: ResearchFile.State, part: R
         val result by produceState<ResearchFile.Result?>(null) { value = file.text(material.id) }
         val text = result?.text
         Meta("研究报告 · 第 ${report.rev} 版")
+        Meta("未提供签发状态，请结合原段核对。")
         Text(report.text("title"), Modifier.padding(vertical = 12.dp), style = Spark.heading)
         if (text == null) {
             Meta(result?.problem ?: "正在读取…")
