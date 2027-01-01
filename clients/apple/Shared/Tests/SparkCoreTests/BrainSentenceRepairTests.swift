@@ -120,7 +120,7 @@ import Testing
     /// A rewrite may split a passed entry into its sentences.
     @Test func piecesOfAPassedEntryAreNotAppendedAgain() {
         func paragraph(_ texts:[String], analysis:String) -> P.AtomicParagraphInput {
-            .init(kind:nil, analysisKind:"观点", observations:texts.map { .init(text:$0, cardIDs:["F1"]) },
+            .init(kind:nil, analysisKind:"观点", observations:texts.map { .init(text:$0, cardIDs:[$0.hasPrefix("二号机") ? "F2" : "F1"]) },
                   analysis:analysis, dependsOn:nil)
         }
         let old = paragraph(["一号机功耗下降。记录限定冬季。"], analysis:"旧推论。")
