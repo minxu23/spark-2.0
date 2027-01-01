@@ -66,6 +66,7 @@ import Foundation
     let tracking: Bool
     var overlapReaders = false
     var overlapBatches = false
+    var overlapWidth = 2
     var blindObjections: [BlindObjection]?
     var readingCheckpoint = false
     var isHomogeneousTeam = false

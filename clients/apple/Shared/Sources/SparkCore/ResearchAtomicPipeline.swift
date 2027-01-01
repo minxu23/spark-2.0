@@ -236,10 +236,10 @@ extension ResearchPipeline {
 
         // 2. Blind counter cards (stripped triage labels, integer sentence anchors only)
         var counterCards = [AtomicCounterCard]()
-        func challenge(_ i: Int) async throws {
+        func readCounters(_ i: Int) async throws -> [AtomicCounterBatchReply.RawCounter] {
             let group = groups[i]
             let allowed = Set(group.map(\.id))
-            let rawCounters: [AtomicCounterBatchReply.RawCounter] = try await request(
+            return try await request(
                 .challenge,
                 """
                 \(direction)
@@ -264,6 +264,8 @@ extension ResearchPipeline {
                 }
                 return kept
             }
+        }
+        func keep(_ rawCounters: [AtomicCounterBatchReply.RawCounter]) {
             for c in rawCounters {
                 counterCards.append(AtomicCounterCard(
                     id: "X\(counterCards.count + 1)",
@@ -376,7 +378,8 @@ extension ResearchPipeline {
             return nil
         }
 
-        func write(_ number: Int, cards: [AtomicFactCard]) async throws {
+        func write(_ number: Int, cards: [AtomicFactCard]) async throws -> [String] {
+            var notes = [String]()
             let task = tasks[number-1]
             let packets = try Self.writingPackets(cards,counters:counterCards,bank:bank)
             for group in packets {
@@ -430,7 +433,7 @@ extension ResearchPipeline {
                             return replacement
                         }
                         para = repair
-                        journal.log.append(id+" 已定向重写，仍须复核。"+reason)
+                        notes.append(id+" 已定向重写，仍须复核。"+reason)
                     }
                     guard let kind = para.classification else { throw ResearchFailure(invalidResponse:id+" 推论类型未确定。") }
                     let parents = kind == "事实" ? [] : (para.dependsOn ?? [])
@@ -447,7 +450,7 @@ extension ResearchPipeline {
                     } catch let error where (error as? ResearchFailure)?.invalidResponse == true || error is OutputTruncated {
                         // Network, budget and cancellation errors still stop the run.
                         omitted.insert(id)
-                        journal.log.append(id+" 段落修复未通过，本段未写入。"+error.localizedDescription)
+                        notes.append(id+" 段落修复未通过，本段未写入。"+error.localizedDescription)
                     }
                 }
                 guard !units.isEmpty else { continue }
@@ -456,6 +459,7 @@ extension ResearchPipeline {
             }
             parts.sort { $0.number < $1.number }
             stream.written(parts)
+            return notes
         }
 
         // Interleave on one local model. No concurrent mutation of the journal.
@@ -464,22 +468,27 @@ extension ResearchPipeline {
         var early = [Int:Set<String>]()
         for i in groups.indices {
             try await readFacts(i)
-            if i == 0 { try await challenge(i) }
+            if i == 0 { keep(try await readCounters(i)) }
             guard i+1 < groups.count else { continue }
             for number in 1...tasks.count where early[number] == nil {
                 let ready = factCards.filter { $0.chapter == number }
                 guard ready.count >= 6, Set(ready.map(\.passage)).count >= 4 else { continue }
-                try await write(number,cards:ready)
+                journal.log += try await write(number,cards:ready)
                 early[number] = Set(ready.map(\.id))
                 break
             }
         }
         guard !factCards.isEmpty else { throw ResearchFailure("没有提取出可定位的证据，无法据此写作。") }
-        for number in 1...tasks.count {
+        let remaining = (1...tasks.count).compactMap { number -> (number:Int, cards:[AtomicFactCard])? in
             let assigned = factCards.filter { $0.chapter == number }
             let batch = (assigned.isEmpty ? factCards : assigned).filter { early[number]?.contains($0.id) != true }
-            if !batch.isEmpty { try await write(number,cards:batch) }
+            return batch.isEmpty ? nil : (number,batch)
         }
+        // Chapters number their own paragraphs, so they may be written together.
+        let chapterNotes: [[String]] = try await independent(remaining.map(\.number), update:{ _ in }) { number in
+            try await write(number,cards:remaining.first { $0.number == number }!.cards)
+        }
+        journal.log += chapterNotes.joined()
 
         let allItems = parts.flatMap(\.items)
         guard !allItems.isEmpty else { throw ResearchFailure("各段修复均未通过，没有可写入的正文。") }
@@ -503,7 +512,10 @@ extension ResearchPipeline {
         }
         stream.readDraft(draft)
         if !front.summary.isEmpty && !front.insights.isEmpty { stream.completeDraft() }
-        for i in groups.indices.dropFirst() { try await challenge(i) }
+        let later: [[AtomicCounterBatchReply.RawCounter]] = try await independent(Array(groups.indices.dropFirst()), update:{ _ in }) {
+            try await readCounters($0)
+        }
+        for found in later { keep(found) }
         let counterMap = Dictionary(uniqueKeysWithValues:counterCards.map { ($0.id,$0) })
         var routes = try await routeCounters(counterCards,to:allItems,bank:bank,ask:ask,progress:progress)
 
@@ -661,32 +673,44 @@ extension ResearchPipeline {
                 if Set(group.map(\.id)).count == group.count { plans.append(group) }
                 else { plans += group.map { [$0] } }
             }
-            for batch in plans {
-                let repairInput = batch.map { input in
-                    let latest = parts.flatMap(\.items).first { $0.id == input.id }
-                    guard prior[input.id] != nil, let latest else { return input.text }
-                    return input.text + "\n延续上批修改，保留此前已处理的限制\n" + latest.proof
-                }.joined(separator:"\n")
-                guard repairInput.count <= 23000 else {
-                    journal.log.append("续批退修材料超长，保留上批修改：" + batch.map(\.id).joined(separator: "、"))
-                    continue
+            // Plans for different claims do not see each other's edits, so a
+            // run of them may be sent together. Edits apply in plan order.
+            var waiting = plans[...]
+            while !waiting.isEmpty {
+                var wave = [[RevisionInput]](), claimed = Set<String>()
+                while let next = waiting.first, claimed.isDisjoint(with:next.map(\.id)) {
+                    claimed.formUnion(next.map(\.id))
+                    wave.append(waiting.removeFirst())
                 }
-                let repairs: [AtomicRepairReply.Edit]
-                do {
-                    repairs = try await request(.revise, """
-                        \(direction)
+                let inputs = wave.map { batch in
+                    (batch:batch, text:batch.map { input in
+                        let latest = parts.flatMap(\.items).first { $0.id == input.id }
+                        guard prior[input.id] != nil, let latest else { return input.text }
+                        return input.text + "\n延续上批修改，保留此前已处理的限制\n" + latest.proof
+                    }.joined(separator:"\n"))
+                }
+                for plan in inputs where plan.text.count > 23000 {
+                    journal.log.append("续批退修材料超长，保留上批修改：" + plan.batch.map(\.id).joined(separator: "、"))
+                }
+                let ready = inputs.filter { $0.text.count <= 23000 }
+                let replies: [[AtomicRepairReply.Edit]] = try await independent(Array(ready.indices), update:{ _ in }) { [ready] n in
+                    let batch = ready[n].batch, repairInput = ready[n].text
+                    do {
+                    return try await self.request(.revise, """
+                        \(self.direction)
                         仅修订所列目标。只能引用该条列出的 F 号。仅写观测时 analysisKind 填无，analysis 为 null。含推论时填观点或假设。无法解决时不返回该项。
                         {"edits":[{"id":"C1.1","analysisKind":"观点","observations":[{"text":"修正后观测。","cardIDs":["F1"]}],"analysis":"收窄后的推断。"}]}
                         """, repairInput, ask, progress, detail: "定向修订", counterIDs:batch.flatMap(\.counters),jsonSchema: AtomicSchemas.repair) { raw in
-                        let values = try proseAnswer(AtomicRepairReply.self, raw).edits
+                        let values = try self.proseAnswer(AtomicRepairReply.self, raw).edits
                         let ids = Set(values.map(\.id))
                         guard ids.count == values.count, ids.isSubset(of: batch.map(\.id)) else {
                             throw ResearchFailure("退修发生重复或越界。")
                         }
                         return values
                     }
-                } catch let failure as ResearchFailure where failure.invalidResponse { continue }
-                for edit in repairs {
+                    } catch let failure as ResearchFailure where failure.invalidResponse { return [] }
+                }
+                for edit in replies.joined() {
                     guard let index = parts.firstIndex(where: { $0.items.contains { $0.id == edit.id } }),
                           let position = parts[index].items.firstIndex(where: { $0.id == edit.id }) else { continue }
                     let item = parts[index].items[position]

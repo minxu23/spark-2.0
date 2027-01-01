@@ -34,36 +34,39 @@ extension ResearchPipeline {
         var matched = Set<String>()
         // Each packet sees every claim in its block. Never lose an ambiguous
         // counter just because the routing model returned bad IDs.
+        var jobs = [(context:String, permitted:Set<String>, packet:[AtomicCounterCard])]()
         for block in try Self.packets(items,room:11000,render:{ $0.proof }) {
             let body = block.map(\.proof).joined(separator:"\n")
             let permitted = Set(block.map(\.id))
             let groups = try Self.packets(cards,room:22000-body.count) { $0.rendered(using:bank) }
             for packet in groups {
                 let context = body + "\n待分配的反证\n" + packet.map { $0.rendered(using:bank) }.joined(separator:"\n")
-                do {
-                    let values = try await request(.consistency, """
+                jobs.append((context,permitted,packet))
+            }
+        }
+        // Packets are independent: each only adds claims to its own cards.
+        let answers: [[CounterRouteReply.Entry]] = try await independent(Array(jobs.indices), update:{ _ in }) { [jobs] i in
+            let job = jobs[i]
+            do {
+                return try await self.request(.consistency, """
                         逐张判断本批 X 反证可能改变哪些 C 判断。包括共同前提、跨章推论、同源重复和适用条件。
                         每个 X 恰好一行，可给多个相关 C。拿不准就列出，交给审阅者。确认与本批所有判断都无关时 claims 给空数组。
                         仅返回 {"routes":[{"cardID":"X1","claims":["C1.1"]}]}。
-                        """,context,ask,progress,detail:"分配反证",counterIDs:packet.map(\.id),jsonSchema:schema) { raw in
-                        let reply = try proseAnswer(CounterRouteReply.self,raw)
-                        try Journal.checkTargets(reply.routes.map(\.cardID),expected:packet.map(\.id))
-                        guard reply.routes.allSatisfy({ Set($0.claims).isSubset(of:permitted) }) else {
+                        """,job.context,ask,progress,detail:"分配反证",counterIDs:job.packet.map(\.id),jsonSchema:schema) { raw in
+                        let reply = try self.proseAnswer(CounterRouteReply.self,raw)
+                        try Journal.checkTargets(reply.routes.map(\.cardID),expected:job.packet.map(\.id))
+                        guard reply.routes.allSatisfy({ Set($0.claims).isSubset(of:job.permitted) }) else {
                             throw ResearchFailure("反证只能关联本批判断编号。")
                         }
                         return reply.routes
                     }
-                    for entry in values {
-                        routes[entry.cardID,default:[]].formUnion(entry.claims)
-                        if !entry.claims.isEmpty { matched.insert(entry.cardID) }
-                    }
-                } catch let error where (error as? ResearchFailure)?.invalidResponse == true || error is OutputTruncated {
-                    for card in packet {
-                        routes[card.id,default:[]].formUnion(permitted)
-                        matched.insert(card.id)
-                    }
-                }
+            } catch let error where (error as? ResearchFailure)?.invalidResponse == true || error is OutputTruncated {
+                return job.packet.map { CounterRouteReply.Entry(cardID:$0.id,claims:Array(job.permitted)) }
             }
+        }
+        for entry in answers.joined() {
+            routes[entry.cardID,default:[]].formUnion(entry.claims)
+            if !entry.claims.isEmpty { matched.insert(entry.cardID) }
         }
         // A card that matched nothing anywhere is not closed by routing:
         // every claim gets it.
