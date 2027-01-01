@@ -8,6 +8,15 @@ struct ArticleTranslationInput {
     let range: Range<String.Index>
     private let pieces: [ArticleTranslation.Piece]
     private let missing: [Int]
+    /// The article has translations already, so a name that a model leaves as it is counts as done.
+    private let isRepair: Bool
+
+    /// How many paragraphs have no translation yet.
+    var count: Int { missing.count }
+
+    struct Unusable: LocalizedError {
+        var errorDescription: String? { "模型给的译文不能用，没有写进文章。可以换一个模型再试。" }
+    }
 
     // Keep the original pieces for writeback. Only visible text enters the model request.
     private static func modelText(_ markdown: String) -> String {
@@ -49,12 +58,13 @@ struct ArticleTranslationInput {
             let source = Self.modelText(part.source)
             // Clips include short posts and non-Latin text. Keep the shared paragraph eligibility check.
             if isClip { return !source.isEmpty && ArticleTranslation.missing(source) > 0 }
-            return source.unicodeScalars.count > 40
-                && source.unicodeScalars.count { $0.isASCII && $0.properties.isAlphabetic } * 5 > source.unicodeScalars.count * 3
+            // Headings and short paragraphs too, as on the phone.
+            return source.unicodeScalars.count { $0.isASCII && $0.properties.isAlphabetic } * 5 > source.unicodeScalars.count * 3
         }
         guard !needed.isEmpty else { return nil }
         pieces = parts
         missing = needed
+        isRepair = parts.contains { $0.wants == false && !$0.source.isEmpty }
     }
 
     // A successful model response may still be followed by a failed atomic write.
@@ -100,19 +110,30 @@ struct ArticleTranslationInput {
                 try Task.checkCancellation()
                 try await check()
                 let expected = try JSONDecoder().decode([String:String].self,from:Data(prompt.utf8))
-                let response = try JSONDecoder().decode([String:String].self,from:Data(raw.utf8))
-                guard Set(response.keys) == Set(expected.keys) else { throw LibraryIssue.changed }
+                var response = try JSONDecoder().decode([String:String].self,from:Data(raw.utf8))
+                // With one paragraph there is nothing to mix up, whatever number the answer gives it.
+                if expected.count == 1, response.count == 1, let only = expected.keys.first, let value = response.values.first {
+                    response = [only: value]
+                }
+                guard Set(response.keys) == Set(expected.keys) else { throw Unusable() }
+                var isWhole = true
                 for (key,value) in response {
-                    let translation = PodcastEdition.line(value)
-                    guard let index = Int(key), !translation.isEmpty,
-                          !["==","%%","[^note-","<!--"].contains(where:translation.contains),
-                          ArticleTranslation.accepts(translation,for:pieces[index]) else { throw LibraryIssue.changed }
+                    let line = PodcastEdition.line(value)
+                    // One paragraph that cannot be used does not lose the others. It is asked for again next time.
+                    guard let index = Int(key), !["==","%%","[^note-","<!--"].contains(where:line.contains),
+                          let translation = ArticleTranslation.usable(line,for:pieces[index],settles:isRepair),
+                          // A paragraph sent back as it was is no translation. A short one such as a name may stay on a second try.
+                          translation.contains(/\p{Han}/) || (isRepair && pieces[index].source.count <= 80) else {
+                        isWhole = false
+                        continue
+                    }
                     translations[index] = translation
                 }
-                if cached == nil { await TranslationRetries.shared.save(raw, for:key) }
+                if cached == nil && isWhole { await TranslationRetries.shared.save(raw, for:key) }
             }
             try Task.checkCancellation()
             try await check()
+            guard !translations.isEmpty else { throw Unusable() }
             return ArticleTranslation.joined(pieces,translations)
         }
 

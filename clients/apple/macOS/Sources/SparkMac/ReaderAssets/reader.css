@@ -39,6 +39,9 @@ img,video,audio{display:block;max-width:100%;max-height:80vh;margin:1em auto;bor
 .attachment{display:block;color:var(--accent);margin:12px 0}
 .message{color:var(--muted);padding:.25em .5em;background:var(--panel);border-radius:5px}
 .message[data-notice]::before{content:attr(data-notice)}
+.picture-load{font:13px/1.65 system-ui;background:none;border:0;padding:0;margin-left:.8em}
+.picture-load::after{content:'下载图片'}.picture-load:disabled::after{content:'正在下载…'}
+.picture-load[data-failed]::after{content:'没有下载成功，再试一次'}
 /* Shows where a jump landed. A wash that fades, because a frame on every line looked like a selection. */
 .focused{border-radius:3px;animation:landed 1.6s ease-in forwards}
 @keyframes landed{0%,45%{background-color:color-mix(in srgb,var(--mark) 55%,transparent)}to{background-color:transparent}}

@@ -692,6 +692,24 @@ struct RichArticle: NSViewRepresentable {
                    let offset = event["offset"] as? Double, offset.isFinite {
                     ws.recordReaderSpot(article, .init(part:n,block:block,offset:offset,percent:percent,edition:event["edition"] as? String))
                 }
+            case "keepPicture":
+                guard let n = event["part"] as? Int, article.documents.indices.contains(n),
+                      let href = event["href"] as? String else { replyHandler(nil,"图片引用不完整"); return }
+                let library = parent.library, load = parent.loadPicture, path = article.documents[n].path
+                Task {
+                    do {
+                        let permits: @MainActor @Sendable () -> Bool = { [weak ws] in
+                            ws?.jobs?.service.permits(library.location) == true && ws?.local?.location == library.location
+                        }
+                        try await OfflineCapture.keepPicture(href, in: path, of: article, library: library,
+                                                             load: load, permits: permits)
+                        let fresh = try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: library)
+                        guard permits() else { throw LibraryIssue.changed }
+                        replyHandler(["action":"kept"], nil)
+                        ws.reload(fresh, editedPath: path)
+                    } catch { replyHandler(nil, "图片没有下载成功") }
+                }
+                return
             case "asset":
                 guard let n = event["part"] as? Int, article.documents.indices.contains(n),
                       let href = event["href"] as? String, let inline = event["inline"] as? Bool else {

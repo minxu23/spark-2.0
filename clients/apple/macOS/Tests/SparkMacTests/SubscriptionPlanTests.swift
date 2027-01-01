@@ -140,6 +140,8 @@ extension SubscriptionPlanTests {
                              enclosure:"https://media.invalid/\(i).mp3",published:"2026-12-25T21:00:00Z",duration:"1446")
         }
         jobs.subscriptions=[feed]
+        // These were waiting before this check, so the choice is still the person's.
+        jobs.results[feed.id]=try FeedResult.checking(entries,feed:feed,library:library,previous:[],index:EpisodeIndex(library))
         jobs.checkSubscriptions([feed],workspace:workspace,read:{_,_ in entries})
         await jobs.task?.value
         let first = try #require(jobs.results[feed.id]?.first)

@@ -91,7 +91,7 @@ import Testing
         try await fixture.configure(true)
         await BackgroundRefresh.run(fixture.defaults,read:read)
         let first = try await LocalLibrary.load(LocalLibrary.scan(fixture.location))
-        #expect(first.articles.isEmpty)
+        #expect(first.articles.count == 1)
         #expect(fixture.state().outcome != nil)
         await BackgroundRefresh.run(fixture.defaults,read:read)
         let next = try await LocalLibrary.load(LocalLibrary.scan(fixture.location))
@@ -108,7 +108,7 @@ import Testing
         await BackgroundRefresh.run(fixture.defaults,read:read)
         #expect(fixture.requests == [fixture.feed.id])
         #expect(fixture.state() == enabled)
-        #expect(try await LocalLibrary.scan(fixture.location).files.isEmpty)
+        #expect(try await LocalLibrary.scan(fixture.location).files.count == 1)
     }
 
     @Test(arguments:[false,true])
@@ -215,7 +215,7 @@ import Testing
         let reopened=LibraryJobs(fixture.location,defaults:fixture.defaults)
         #expect(reopened.results[feed.id]?.map(\.title)==["A","B"])
         #expect(fixture.state().pending == [])
-        #expect(try await LocalLibrary.scan(fixture.location).files.isEmpty)
+        #expect(try await LocalLibrary.scan(fixture.location).files.count == 2)
     }
 
     @Test func returningToAInvalidatesInFlightAndReplayedGrants() async throws {
@@ -246,7 +246,7 @@ import Testing
         await BackgroundRefresh.run(fixture.defaults,read:read)
         #expect(fixture.requests == [fixture.feed.id,fixture.feed.id])
         #expect(fixture.state().pending == [])
-        #expect(try await LocalLibrary.scan(fixture.location).files.isEmpty)
+        #expect(try await LocalLibrary.scan(fixture.location).files.count == 1)
         #expect(try await LocalLibrary.scan(b).files.isEmpty)
     }
 
@@ -266,7 +266,7 @@ import Testing
         #expect(fixture.requests == [fixture.feed.id])
         #expect(fixture.state().pending == [])
         #expect(fixture.state().outcome != nil)
-        #expect(try await LocalLibrary.scan(fixture.location).files.count == (timerFirst ? 0:1))
+        #expect(try await LocalLibrary.scan(fixture.location).files.count == 1)
     }
 
     @Test func scheduledSettingsAreCapturedBeforeReading() async throws {

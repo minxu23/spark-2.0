@@ -51,7 +51,7 @@ public enum ArticleTranslation {
 
     /// The answer of a model as it goes into the article, or nil. With `settles`, a name or another short line that
     /// the model leaves in its own language stands for itself. Otherwise every later try would end at the same line.
-    static func usable(_ answer: String, for piece: Piece, settles: Bool = false) -> String? {
+    public static func usable(_ answer: String, for piece: Piece, settles: Bool = false) -> String? {
         let isHeading = piece.marker.hasPrefix("#")
         var text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         // A heading with a full stop at its end is a good one without it.

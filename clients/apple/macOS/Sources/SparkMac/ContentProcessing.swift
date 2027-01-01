@@ -199,10 +199,15 @@ extension LibraryJobs {
                 try LibraryWriter.write(library.location,path:doc.path,text:updated,expected:doc.original,
                     beforePublish:{ try check() })
                 await translatedInput?.published(using:selected)
-                importSummary = action == .summary ? "已重写摘要" : "已补中文翻译"
+                let left = translatedInput == nil ? 0 : (try? ContentProcessing.Document(path:doc.path,original:updated))?
+                    .translationInput(kind:article.processingKind)?.count ?? 0
+                importSummary = action == .summary ? "已重写摘要" : left == 0 ? "已补中文翻译"
+                    : "已补中文翻译，还有\(left)段没有译出，可以再点一次翻译。"
                 let fresh = try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library)
                 if workspace.jobs === self, workspace.local?.generation == library.generation { workspace.reload(fresh,editedPath:doc.path) }
             } catch let error as ArticleSummaryInput.NoImageText {
+                importSummary = error.localizedDescription
+            } catch let error as ArticleTranslationInput.Unusable {
                 importSummary = error.localizedDescription
             } catch {
                 let name = action == .summary ? "重写摘要" : "补中文翻译"
