@@ -10,7 +10,14 @@ enum class MeetingRole {
     /** The list of all talks, and other pages about the whole. */
     INDEX,
     /** What several talks or episodes say about one theme. */
-    THEME,
+    THEME;
+
+    /** As the Mac and the iPhone write it. */
+    val word get() = name.lowercase()
+
+    companion object {
+        fun of(word: String?) = entries.firstOrNull { it.word == word }
+    }
 }
 
 /** One talk of a meeting or one episode of a programme, as the pages 「会议」 and 「播客」 show it. */
@@ -118,6 +125,7 @@ object Gatherings {
         /** The summary of a meeting or a programme. */ val isSummary: Boolean,
         /** What Spark 1.0 wrote about one theme of several episodes. */ val isRoundup: Boolean = false,
         val about: String = "",
+        /** What the Mac says it is. Nil for what it says nothing about. */ val role: MeetingRole? = null,
     )
 
     // Collapse cross-source copies in the presentation only. Every annotated copy stays reachable.
@@ -156,6 +164,7 @@ object Gatherings {
             val overviews = mutableListOf<Pair<Talk, String>>()
             for (piece in group) {
                 val role = when {
+                    meetings && piece.role != null -> piece.role
                     piece.isSummary || meetings && piece.item.title.startsWith("大会总结") -> MeetingRole.OVERVIEW
                     piece.isRoundup && !meetings -> MeetingRole.THEME
                     else -> null
@@ -165,7 +174,7 @@ object Gatherings {
                                 isShort = !meetings && name.isNotEmpty() && isShort(piece.link, piece.seconds))
                 when {
                     role == MeetingRole.OVERVIEW && talk.track == null -> overviews += talk to piece.about
-                    role == MeetingRole.THEME -> roundups += talk
+                    role == MeetingRole.THEME && !meetings -> roundups += talk
                     role != null -> pages += talk
                     talk.isShort -> shorts += talk
                     else -> talks += talk

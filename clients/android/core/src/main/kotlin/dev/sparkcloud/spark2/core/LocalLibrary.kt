@@ -152,6 +152,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         /** Of a talk at a meeting: the track it belongs to, and its number in the list of its meeting. */
         val track: String? = null,
         val number: Int? = null,
+        /** What the Mac says it is, when it is none of the talks or episodes: `overview`, `index` or `theme`. */
+        val role: String? = null,
     ) {
         val isPaper get() = holdsPaper || category == Paper.CATEGORY
 
@@ -802,7 +804,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val kept = old?.summary.orEmpty()
         val summary = if (new.summary.isNotEmpty() && kept.startsWith(new.summary)) kept else new.summary
         fun describe(entry: Entry) = entry.copy(files = files, category = new.category, source = new.source, summary = summary, updated = new.updated, link = new.link, author = new.author,
-                                                published = new.published, seconds = new.seconds, track = new.track, number = new.number, writer = entry.writer ?: new.writer, origin = MAC, page = null)
+                                                published = new.published, seconds = new.seconds, track = new.track, number = new.number, role = new.role, writer = entry.writer ?: new.writer, origin = MAC, page = null)
         fun fill(place: File) = writing {
             for (digest in files.map { it.digest }.toSet()) {
                 val target = File(place, digest)
@@ -1100,6 +1102,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** A page about a meeting or a programme, which is no issue of it: its summary, and of a meeting also its list and theme pages. */
     private fun isAbout(entry: Entry, away: Boolean): Boolean {
         if (entry.source.isEmpty() || entry.category !in GATHERED) return false
+        // The Mac knows its library. Only for what came without a word is it told by the name.
+        MeetingRole.of(entry.role)?.let { if (it == MeetingRole.OVERVIEW || entry.category == "会议") return true }
         val named = entry.title == entry.source
         val summarizes = entry.category == "播客" && programmeSummaryName(entry.title, entry.source)
         fun says(words: String): Boolean {
@@ -1114,6 +1118,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     /** What Spark 1.0 wrote about one theme of several episodes. It stays with its programme and is no episode of it. */
     private fun isRoundup(entry: Entry): Boolean {
+        if (entry.category == "播客" && entry.role == MeetingRole.THEME.word) return true
         // An episode has something to be heard or seen, so its text need not be read.
         if (entry.category != "播客" || entry.page != null || entry.feed != null || entry.audio != null || video(entry) != null || Guests.key(entry.id).isAway) return false
         return try {
@@ -1138,7 +1143,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             val twins = guests?.meld?.twins?.get(entry.id)?.rows.orEmpty()
             Gatherings.Piece(lists.row(entry, states[entry.id]), entry.link ?: entry.video, entry.seconds ?: 0, entry.published, entry.updated,
                              entry.track ?: twins.firstNotNullOfOrNull { it.track?.ifEmpty { null } }, entry.number ?: twins.firstNotNullOfOrNull { it.number },
-                             isSummary, !isSummary && isRoundup(entry), about)
+                             isSummary, !isSummary && isRoundup(entry), about, MeetingRole.of(entry.role))
         }
         Gatherings.make(pieces, category, Introductions.read(root))
     }

@@ -35,6 +35,18 @@ import SparkMobile
         #expect(place("剪藏/甲.md") == nil)
     }
 
+    @Test func theMigratedLibrarySaysItselfWhatAFileIs() {
+        func place(_ path: String, _ material: String, _ order: Int? = nil) -> PhoneCopy.Place? { PhoneExport.place(path, isOverview: false, material: material, order: order) }
+        #expect(place("会议/甲/冷却/一个演讲.md", "技术演讲", 12) == .init(source: "甲", track: "冷却", number: 12))
+        #expect(place("会议/甲/一个演讲.md", "会议发言", 3) == .init(source: "甲", number: 3))
+        #expect(place("会议/甲/甲 综述.md", "大会综述", 0) == .init(source: "甲", role: .overview))
+        #expect(place("会议/甲/冷却/冷却 综述.md", "专题综述") == .init(source: "甲", track: "冷却", role: .index))
+        #expect(place("会议/甲/题.md", "专题综述") == .init(source: "甲", role: .theme))
+        #expect(place("播客/乙/20261003 一期.md", "访谈与对谈") == .init(source: "乙"))
+        #expect(place("播客/乙/乙 综述.md", "节目综述") == .init(source: "乙", role: .overview))
+        #expect(place("播客/乙/主题/题.md", "专题综述") == .init(source: "乙", role: .theme))
+    }
+
     @Test func aLibraryOfSparkOneComesToThePhoneWholeAndOnce() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try put("剪藏/甲.md", """
