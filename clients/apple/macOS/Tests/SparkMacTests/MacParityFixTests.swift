@@ -89,4 +89,14 @@ import Testing
         // What an earlier version stored still reads.
         _ = try JSONDecoder().decode(Organization.self, from: Data(#"{"entries":{},"history":[]}"#.utf8))
     }
+
+    @Test func aFoldedSourceIsRememberedAndAMonthReadsAsWritten() throws {
+        var state = Organization()
+        state.setFolded("样例来源", true)
+        let kept = try JSONDecoder().decode(Organization.self, from: JSONEncoder().encode(state))
+        #expect(kept.foldedSources == ["样例来源"])
+        state.setFolded("样例来源", false)
+        #expect(state.foldedSources == nil)
+        #expect(ShelfTimeline.title("2026-03") == "2026年3月")
+    }
 }

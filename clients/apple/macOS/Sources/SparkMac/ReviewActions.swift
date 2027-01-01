@@ -88,6 +88,15 @@ struct Organization: Codable {
   /// Topics that the person called wrong, with when. They do not come back as 「划线最多的主题」 for a while.
   var wrongTopics: [String: Date]?
 
+  /// Sources that are one row on their shelf.
+  var foldedSources: [String]?
+
+  mutating func setFolded(_ source: String, _ isFolded: Bool) {
+    var all = (foldedSources ?? []).filter { $0 != source }
+    if isFolded { all.append(source) }
+    foldedSources = all.isEmpty ? nil : all
+  }
+
   static let wrongDays = 7.0
 
   static func pair(_ one: String, _ other: String) -> String { [one, other].sorted().joined(separator: "\n") }
