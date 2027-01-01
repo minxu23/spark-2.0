@@ -52,6 +52,7 @@ struct MineView: View {
                     .padding(.bottom, 30)
                 }
                 .accessibilityIdentifier("spark.mine")
+                .modifier(NoIndicatorByTheRail())
                 .refreshable { if connection.hasFilters { await connection.facets.load() } }
             }
             .sparkHomeColumn(.mine)
@@ -145,11 +146,11 @@ struct MineView: View {
         AccountGroup(t("内容", "Content")) {
             if let subscriptions {
                 link(.subscriptions, t("订阅管理", "Subscriptions"),
-                     value: t("\(subscriptions.feeds.count.formatted()) 个来源", "\(subscriptions.feeds.count.formatted()) sources"))
+                     value: t("\(subscriptions.feeds.count.formatted())个来源", "\(subscriptions.feeds.count.formatted()) sources"))
             }
             if let episodes {
                 link(.jobs, t("整理任务", "Processing jobs"),
-                     value: episodes.open.isEmpty ? t("无进行中", "None active") : t("\(episodes.open.count.formatted()) 项进行中", "\(episodes.open.count.formatted()) active"))
+                     value: episodes.open.isEmpty ? t("无进行中", "None active") : t("\(episodes.open.count.formatted())项进行中", "\(episodes.open.count.formatted()) active"))
             }
             link(.inbox, t("待提交", "Outbox"), value: inbox.waiting == 0 ? t("无", "None") : inbox.waiting.formatted())
             if let service, service.hasTasks {
@@ -200,7 +201,7 @@ struct MineView: View {
         AccountGroup(t("资料管理", "Library management")) {
             if session.hasLibrary {
                 link(.device, t("本机数据", "On-device data"),
-                     value: connection.isLocal ? facets.map { t("\($0.total.formatted()) 篇", "\($0.total.formatted()) items") } : nil)
+                     value: connection.isLocal ? facets.map { t("\($0.total.formatted())篇", "\($0.total.formatted()) items") } : nil)
             }
             if let cloud = connection.cloudWords {
                 Button { showShelf(.cloud) } label: {
@@ -310,6 +311,7 @@ private struct AccountStat: View {
 // The full settings form keeps the existing service, device and data controls together.
 private struct AllSettingsView: View {
     let connection: Connection
+    @Environment(\.sparkForm) private var form
     @Environment(MobileSession.self) private var session
     @Environment(Inbox.self) private var inbox
     @State private var adding = false
@@ -324,7 +326,8 @@ private struct AllSettingsView: View {
         .formPage(appearance.palette)
         .modifier(PageMargins())
         .sparkDetailColumn()
-        .frame(maxWidth: BlueTopMeasure.widest)
+        // On the Duo the rows begin below the title, as on every other page there.
+        .frame(maxWidth: form == .duo ? .infinity : BlueTopMeasure.widest)
         .frame(maxWidth: .infinity)
         .background(Color.tone(.paper))
         .smallTitle("全部设置")

@@ -239,6 +239,7 @@ struct ReviewView: View {
             }
         }
         .listStyle(.plain).scrollContentBackground(.hidden)
+        .modifier(NoIndicatorByTheRail())
         .background(Color.tone(.paper).ignoresSafeArea()).foregroundStyle(Color.tone(.ink))
         .modifier(RowQuestions(connection: connection, work: work, items: reports.items))
         .sheet(item: $wish) { wish in if let episodes { ReviewSheet(wish: wish, episodes: episodes, history: reports, reader: { connection.page($0) }) } }

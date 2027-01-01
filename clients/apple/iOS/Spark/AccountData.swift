@@ -100,7 +100,7 @@ private struct AccountServiceDetails: View {
                     if service.offline.isOn {
                         let size = Int64(service.offline.bytes).formatted(.byteCount(style: .file))
                         AccountRow(label: t("已保存", "Saved"),
-                                   value: t("\(service.offline.entries.count.formatted()) 篇 · \(size)",
+                                   value: t("\(service.offline.entries.count.formatted())篇· \(size)",
                                             "\(service.offline.entries.count.formatted()) items · \(size)"))
                     }
                 }
@@ -153,7 +153,7 @@ private struct AccountServiceDetails: View {
         let count = service.drafts.drafts.count
         let base = t("服务会解除这台设备的授权。再次使用需要重新配对，服务上的资料不受影响。",
                      "The service revokes access for this device. You can pair again later. Materials on the service will remain.")
-        return count == 0 ? base : base + t(" 这台设备上有 \(count.formatted()) 篇没保存的修改，会一起删掉。",
+        return count == 0 ? base : base + t("这台设备上有\(count.formatted())篇没保存的修改，会一起删掉。",
                                            " This will discard unsaved edits to \(count.formatted()) items on this device.")
     }
 }
