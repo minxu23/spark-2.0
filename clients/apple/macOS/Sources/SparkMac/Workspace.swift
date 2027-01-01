@@ -262,10 +262,14 @@ final class Workspace {
     }
     func toggleFlag(_ article: Article, star: Bool, manual:Bool = true) {
         // Another window of the same library may have changed tags or folders since this one read them.
-        if manual && star, let jobs, case var changes = jobs.latestOrganization(),
-           changes.history.contains(where:{$0.previousStars[article.id] != nil}) {
-            for i in changes.history.indices { changes.history[i].previousStars.removeValue(forKey:article.id) }
-            changes.history.removeAll { $0.previousStars.isEmpty && $0.before.isEmpty }
+        if manual, let jobs, case var changes = jobs.latestOrganization(),
+           changes.history.contains(where:{(star ? $0.previousStars[article.id] : $0.previousLater?[article.id]) != nil}) {
+            for i in changes.history.indices {
+                if star { changes.history[i].previousStars.removeValue(forKey:article.id) }
+                else { changes.history[i].previousLater?.removeValue(forKey:article.id) }
+                if changes.history[i].previousLater?.isEmpty == true { changes.history[i].previousLater = nil }
+            }
+            changes.history.removeAll { $0.previousStars.isEmpty && $0.before.isEmpty && $0.previousLater == nil && $0.aliasEdits == nil }
             jobs.organization=changes
         }
         if star {

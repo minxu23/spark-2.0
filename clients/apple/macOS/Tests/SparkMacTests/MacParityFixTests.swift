@@ -99,4 +99,30 @@ import Testing
         #expect(state.foldedSources == nil)
         #expect(ShelfTimeline.title("2026-03") == "2026年3月")
     }
+
+    @Test func aWordToTheModelOnlyFillsInWhatCanBeDone() throws {
+        let read = try #require(OrganizeRequest.read("```json\n{\"action\":\"稍后再读\",\"source\":\"样例来源\"}\n```"))
+        #expect(read.action == "稍后再读" && read.source == "样例来源" && read.tag.isEmpty)
+        #expect(OrganizeRequest.read(#"{"action":"删除","words":"甲"}"#) == nil)
+        #expect(OrganizeRequest.read(#"{"action":"加标签","tag":""}"#) == nil)
+        #expect(OrganizeRequest.read(#"{"action":"改标签名","words":"甲","tag":"甲"}"#) == nil)
+        #expect(OrganizeRequest.read("做不了") == nil)
+    }
+
+    @Test func laterInABatchIsTakenBackAndAHandChoiceStays() async throws {
+        let location = try LibraryLocation(WorkflowTests().root())
+        try LibraryWriter.write(location, path: "Spark/信息/甲.md", text: "# 样例甲\n\n内容")
+        try LibraryWriter.write(location, path: "Spark/信息/乙.md", text: "# 样例乙\n\n内容")
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+        let workspace = Workspace(local: library, defaults: UserDefaults(suiteName: testSuite("organize-later-" + UUID().uuidString))!)
+        let ids = Set(workspace.articles.map(\.id))
+        workspace.applyOrganization(ids, action: "稍后再读", tag: "")
+        #expect(workspace.later == ids)
+        // One that the person then sets by hand is theirs.
+        let one = try #require(workspace.articles.first)
+        workspace.toggleFlag(one, star: false)
+        workspace.toggleFlag(one, star: false)
+        workspace.undoOrganization()
+        #expect(workspace.later == [one.id])
+    }
 }
