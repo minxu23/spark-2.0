@@ -332,6 +332,10 @@ extension ResearchPipeline {
         var numericIssues = [String:[String]]()
         var bindings = [String:[[ResearchVersions.SentenceAnchor]]]()
         var claimCards = [String:[AtomicFactCard]]()
+        // A paragraph that cannot be repaired is left out. Its number is never
+        // reused, and the gap keeps the report unsigned.
+        var paragraphCounts = [Int:Int]()
+        var omitted = Set<String>()
 
         // Only local structural defects are retried here. Numerical and
         // semantic objections stay visible to the independent reviewer.
@@ -367,7 +371,7 @@ extension ResearchPipeline {
                 let facts = group.facts.map { $0.rendered(using:bank) }.joined(separator:"\n")
                 let counters = group.counters.map { $0.rendered(using:bank) }.joined(separator:"\n")
                 let context = "原子证据卡\n" + facts + (counters.isEmpty ? "" : "\n独立反证，写出适用边界，勿将 X 当作 F 引用\n" + counters)
-                let offset = parts.first(where:{ $0.number == number })?.items.count ?? 0
+                let offset = paragraphCounts[number] ?? 0
                 let assignment = offset == 0 ? "形成相互衔接的判断" : "补充新的对照与边界，勿重复本章已写结论"
                 let instructions = """
                 \(direction)
@@ -384,9 +388,11 @@ extension ResearchPipeline {
                     try Self.checkHeadings([parsed.title])
                     return parsed
                 }
+                paragraphCounts[number] = offset + reply.paragraphs.count
                 var units = [Unit]()
                 for (j,initial) in reply.paragraphs.enumerated() {
                     let id = "C\(number).\(offset+j+1)"
+                    do {
                     var para = initial
                     if let reason = reply.malformed[j] ?? defect(initial,allowed:allowed,number:j+1) {
                         let encoder = JSONEncoder()
@@ -396,7 +402,7 @@ extension ResearchPipeline {
                         let originalIDs = reply.citedCards(j).intersection(allowed)
                         let neighbours = Set(reply.paragraphs.indices.filter { $0 != j }.flatMap { reply.citedCards($0) })
                         let scoped = originalIDs.isEmpty ? (allowed.count == 1 ? allowed : allowed.subtracting(neighbours)) : originalIDs
-                        guard !scoped.isEmpty else { throw ResearchFailure(id+" 缺少本段可独立使用的原句。") }
+                        guard !scoped.isEmpty else { throw ResearchFailure(invalidResponse:id+" 缺少本段可独立使用的原句。") }
                         let repairCards = group.facts.filter { scoped.contains($0.id) }.map { $0.rendered(using:bank) }
                         let repairContext = "待修段\n"+old+"\n仅可使用以下事实卡\n"+repairCards.joined(separator:"\n")
                         let fix = "只修复第\(j+1)段，paragraphs 只返回此一段。保留原段号语义。错误字段：" + reason
@@ -413,19 +419,25 @@ extension ResearchPipeline {
                         para = repair
                         journal.log.append(id+" 已定向重写，仍须复核。"+reason)
                     }
-                    guard let kind = para.classification else { throw ResearchFailure(id+" 推论类型未确定。") }
+                    guard let kind = para.classification else { throw ResearchFailure(invalidResponse:id+" 推论类型未确定。") }
                     let parents = kind == "事实" ? [] : (para.dependsOn ?? [])
                     guard let built = buildUnit(id:id,section:number,revision:1,allowed:allowed,
                         dependencies:Set(parents).sorted().map { "C\(number).\(offset+$0)" },
                         input:(kind,para.observations,para.analysis)) else {
-                        throw ResearchFailure(id+" 观测分句无法与原句逐项对齐。")
+                        throw ResearchFailure(invalidResponse:id+" 观测分句无法与原句逐项对齐。")
                     }
                     bindings[id] = built.proof
                     units.append(built.unit)
                     if !built.ungrounded.isEmpty { numericIssues[id] = built.ungrounded }
                     let cardIDs = Set(para.observations.flatMap(\.cardIDs))
                     claimCards[id] = cardIDs.sorted().compactMap { cardMap[$0] }
+                    } catch let error where (error as? ResearchFailure)?.invalidResponse == true || error is OutputTruncated {
+                        // Network, budget and cancellation errors still stop the run.
+                        omitted.insert(id)
+                        journal.log.append(id+" 段落修复未通过，本段未写入。"+error.localizedDescription)
+                    }
                 }
+                guard !units.isEmpty else { continue }
                 if let i = parts.firstIndex(where:{ $0.number == number }) { parts[i].items += units }
                 else { parts.append(Part(number:number,task:task,title:reply.title,items:units)) }
             }
@@ -457,20 +469,25 @@ extension ResearchPipeline {
         }
 
         let allItems = parts.flatMap(\.items)
+        guard !allItems.isEmpty else { throw ResearchFailure("各段修复均未通过，没有可写入的正文。") }
         stream.bodyComplete()
         var front = Self.draftFront(parts,question:question)
+        // Save the whole body before the intro call, which may time out.
+        var draft = Self.assemble(parts, front:front, status:.draft,pending:[],previous:nil)
+        journal.versions.append(draft)
+        try remember(draft)
         if groups.count > 1 {
             do {
                 let edition = try await atomicEdition(parts,note:"未审初稿。摘要直接回答研究主题，洞见解释条件与反例。只写观点或假设，勿视为已核实。",ask:ask,progress:progress)
                 front = edition.lead
                 parts = edition.parts
+                draft = Self.assemble(parts, front:front, status:.draft,pending:[],previous:nil)
+                journal.versions[journal.versions.count-1] = draft
+                try remember(draft)
             } catch let failure as ResearchFailure where failure.invalidResponse {
                 journal.log.append("初稿导读未过校验，保留正文摘录。")
             }
         }
-        let draft = Self.assemble(parts, front:front, status:.draft,pending:[],previous:nil)
-        journal.versions.append(draft)
-        try remember(draft)
         stream.readDraft(draft)
         if !front.summary.isEmpty && !front.insights.isEmpty { stream.completeDraft() }
         for i in groups.indices.dropFirst() { try await challenge(i) }
@@ -542,6 +559,14 @@ extension ResearchPipeline {
         }
 
         var decisions = [String: Verdict]()
+        // Open objections of a verdict that was set aside for a recheck. They
+        // never count as a verdict, but a failed recheck must not lose them.
+        var carried = [String:[AtomicReviewReply.CounterCheck]]()
+        func setAside(_ id: String) {
+            let open = (decisions[id]?.counterStatus ?? []).filter { $0.status == "unclosed" }
+            if !open.isEmpty { carried[id] = open }
+            decisions[id] = nil
+        }
         func reviewBatches(_ items: [Unit], stage: Stage, old: [String:String] = [:]) async throws {
             let packets = try Self.packets(items,room:12000,render:{ render($0) + (old[$0.id] ?? "") })
             let width = counterCards.isEmpty ? 10 : 3
@@ -600,6 +625,8 @@ extension ResearchPipeline {
                                         counters:group.map(\.cardID)))
                 }
             }
+            // Every batch of a split repair was shown these cards.
+            let offered = claimCards.mapValues { Set($0.map(\.id)) }
             var plans = [[RevisionInput]]()
             for group in try Self.packets(inputs,room:20500,render: { $0.text }) {
                 // Never issue two simultaneous drafts for the same target.
@@ -612,6 +639,10 @@ extension ResearchPipeline {
                     guard prior[input.id] != nil, let latest else { return input.text }
                     return input.text + "\n延续上批修改，保留此前已处理的限制\n" + latest.proof
                 }.joined(separator:"\n")
+                guard repairInput.count <= 23000 else {
+                    journal.log.append("续批退修材料超长，保留上批修改：" + batch.map(\.id).joined(separator: "、"))
+                    continue
+                }
                 let repairs: [AtomicRepairReply.Edit]
                 do {
                     repairs = try await request(.revise, """
@@ -632,7 +663,7 @@ extension ResearchPipeline {
                           let position = parts[index].items.firstIndex(where: { $0.id == edit.id }) else { continue }
                     let item = parts[index].items[position]
                     let correction = edit.paragraph
-                    let allowed = Set((claimCards[item.id] ?? []).map(\.id))
+                    let allowed = offered[item.id] ?? []
                     let rejected = item.id + " 退修未采纳，保留原判断。"
                     if let issue = defect(correction,allowed:allowed,number:1) {
                         journal.log.append(rejected + issue)
@@ -654,7 +685,7 @@ extension ResearchPipeline {
                         continue
                     }
                     if prior[item.id] == nil { prior[item.id] = issue(item) }
-                    decisions[item.id] = nil
+                    setAside(item.id)
                     numericIssues[item.id] = nil
                     bindings[item.id] = rebuilt.proof
                     claimCards[item.id] = Set(correction.observations.flatMap(\.cardIDs)).sorted().compactMap { cardMap[$0] }
@@ -666,7 +697,7 @@ extension ResearchPipeline {
             var previous = prior
             for item in recheck {
                 if previous[item.id] == nil { previous[item.id] = issue(item) }
-                decisions[item.id] = nil
+                setAside(item.id)
             }
             try await reviewBatches(recheck, stage: .recheck, old: previous)
         } catch is EndOfPreview { throw EndOfPreview() }
@@ -685,8 +716,9 @@ extension ResearchPipeline {
                 let verdict = decisions[item.id]
                 let cards = claimCards[item.id] ?? []
                 let isDirect = !cards.isEmpty && cards.allSatisfy { ["实测","一手陈述"].contains($0.evidenceKind) }
-                let open = (verdict?.counterStatus ?? []).filter { $0.status == "unclosed" }
-                let counters = (verdict?.counterStatus ?? []).filter { $0.status != "irrelevant" }.compactMap { counterMap[$0.cardID] }
+                let checks = verdict?.counterStatus ?? carried[item.id] ?? []
+                let open = checks.filter { $0.status == "unclosed" }
+                let counters = checks.filter { $0.status != "irrelevant" }.compactMap { counterMap[$0.cardID] }
                 let unsupported = verdict?.observationsSupported != true || numericIssues[item.id] != nil ||
                     (item.kind == "事实" && (!isDirect || ResearchArchive.Claim(id: item.id, chapter: "", paragraph: item.line, pending: false).needsReview))
                 if unsupported || !open.isEmpty { direct.insert(item.id) }
@@ -698,7 +730,7 @@ extension ResearchPipeline {
                     observations: item.observations, analysis: item.analysis, anchors: item.anchors,
                     counterAnchors: anchors.isEmpty ? nil : anchors, confidence: grade)
                 parts[s].items[i] = graded
-                for decision in verdict?.counterStatus ?? [] {
+                for decision in checks {
                     guard let card = counterMap[decision.cardID] else { continue }
                     let outcome: Resolution.Outcome = decision.status == "unclosed" ? .pending :
                         (decision.status == "irrelevant" ? .incomparable : .addressed)
@@ -730,16 +762,17 @@ extension ResearchPipeline {
             }
         }
         recordResolutions(resolutions)
-        let pending = draft.affected(by: direct).intersection(allItems.map(\.id))
+        let pending = draft.affected(by: direct.union(omitted)).intersection(allItems.map(\.id))
         trace.support = proofs.filter { !pending.contains($0.claim) }
         journal.directPending = direct.sorted()
         journal.scannedClaims = decisions.keys.sorted()
         contestedNotes = pending.sorted().map { id in
             if !direct.contains(id) { return id + " 受待核前提影响" }
             if numericIssues[id] != nil { return id + " 数值或方向未获原文支持" }
-            if decisions[id]?.counterStatus.contains(where: { $0.status == "unclosed" }) == true { return id + " 存在未决反证" }
+            if (decisions[id]?.counterStatus ?? carried[id])?.contains(where: { $0.status == "unclosed" }) == true { return id + " 存在未决反证" }
             return id + " 原文或审阅依据不足"
         }
+        contestedNotes += omitted.sorted().map { $0 + " 段落修复未通过，正文缺这一段" }
         if decisions.count == allItems.count { stream.reviewComplete() }
         stream.revised(parts, journal: journal)
         var finalParts = parts
@@ -760,6 +793,9 @@ extension ResearchPipeline {
         try Task.checkCancellation()
         if !signed {
             for s in finalParts.indices {
+                // Headings were written before review, so an unsigned report
+                // keeps the neutral assignment instead of their conclusions.
+                finalParts[s].title = finalParts[s].task
                 for i in finalParts[s].items.indices where finalParts[s].items[i].confidence == .verified {
                     finalParts[s].items[i].confidence = nil
                 }

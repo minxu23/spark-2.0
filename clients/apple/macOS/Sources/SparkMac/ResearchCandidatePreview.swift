@@ -44,10 +44,18 @@ extension ResearchRetrieval {
             var chosen = [main,boundary].compactMap { $0 }
             if chosen.count == 2 && chosen[0].text == chosen[1].text { chosen.removeLast() }
             let limit = chosen.count == 2 ? 104 : 185
-            text = chosen.map { row in
+            var shown = chosen.map { (text:$0.text, passage:$0.passage) }
+            if shown.isEmpty {
+                // Every sentence was filtered out. Show the hit's own text instead of nothing.
+                for passage in [hit.passage] + all {
+                    let prose = ResearchIndex.prose(passage.text).trimmingCharacters(in:.whitespacesAndNewlines)
+                    if !prose.isEmpty { shown = [(prose, passage)]; break }
+                }
+            }
+            text = shown.map { row in
                 String(row.text.prefix(limit)) + (row.text.count > limit ? "…" : "")
             }.joined(separator:" / ")
-            passages = chosen.map(\.passage)
+            passages = shown.map(\.passage)
         }
     }
 
