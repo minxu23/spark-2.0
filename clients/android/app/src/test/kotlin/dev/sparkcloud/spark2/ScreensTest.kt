@@ -1191,6 +1191,14 @@ let x = 1
         screen.onAllNodesWithText(reason)[0].performTouchInput { longClick() }
         screen.onNodeWithText("已阅").performClick()
         wait { screen.onAllNodesWithText(reason).fetchSemanticsNodes().size == 2 }
+        screen.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        // Simulate a reminder becoming due while Today is in the background.
+        val watch = library.watch
+        runBlocking { watch.decide(watch.state.value.rows.first(), until = now) }
+        assertEquals(1, watch.state.value.rows.size)
+        screen.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        wait { watch.state.value.rows.size == 2 }
+        wait { screen.onAllNodesWithText(reason).fetchSemanticsNodes().size == 2 }
         screen.onAllNodesWithText(reason)[0].performClick()
         wait { library.watch.state.value.rows.size == 1 }
     }

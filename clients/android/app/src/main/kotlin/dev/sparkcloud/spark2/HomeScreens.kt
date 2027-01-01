@@ -73,7 +73,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.LineBreak
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import dev.sparkcloud.spark2.core.Arrival
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.Edition
@@ -216,7 +219,10 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
     val watch = if (connection.isLocal) session.library?.watch else null
     val follows = tracking.topics.filterNot { tracking.flag("off/$it") }.toSet()
     val watched = watch?.state?.collectAsStateWithLifecycle()?.value
-    LaunchedEffect(watch, changes, follows) { watch?.check(follows) }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner, watch, changes, follows, java.time.LocalDate.now()) {
+        owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { watch?.check(follows) }
+    }
     var allFound by remember(connection) { mutableStateOf(false) }
     val found = watched?.rows.orEmpty().filterNot { it.material == edition?.item?.id }
     val watching = found.map { ShelfItem.Key(ResourceKind.DOC, it.material) }.toSet()
@@ -708,7 +714,7 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                     }
                 }
                 if (projects?.isEmpty() == true) BrainBlock {
-                    Meta("写下问题，查找书架原文，再核对判断。")
+                    Meta("写下问题，查找书架原文，再核对判断。", Modifier.padding(vertical = 14.dp))
                     PrimaryButton("新建研究主题", run = newProject)
                 }
             }
