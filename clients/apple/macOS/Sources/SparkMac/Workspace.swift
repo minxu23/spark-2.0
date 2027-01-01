@@ -312,7 +312,9 @@ final class Workspace {
         resumeArticle = refreshed.articles.first { $0.id == resumeArticle.id } ?? evidence
         history.removeAll { $0.articleID.map { !ids.contains($0) } ?? false }
         if let id = route.articleID, !ids.contains(id) { go(.library) }
+        recordMaterial()
     }
+    @ObservationIgnored var recording: Task<Void, Never>?
     @ObservationIgnored private var unscannedSaves = 0
 
     @ObservationIgnored private var indexing: Task<Void, Never>?
