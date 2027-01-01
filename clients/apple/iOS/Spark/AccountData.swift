@@ -100,7 +100,7 @@ private struct AccountServiceDetails: View {
                     if service.offline.isOn {
                         let size = Int64(service.offline.bytes).formatted(.byteCount(style: .file))
                         AccountRow(label: t("已保存", "Saved"),
-                                   value: t("\(service.offline.entries.count.formatted())篇· \(size)",
+                                   value: t("\(service.offline.entries.count.formatted())篇 · \(size)",
                                             "\(service.offline.entries.count.formatted()) items · \(size)"))
                     }
                 }
