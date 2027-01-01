@@ -371,11 +371,20 @@ extension ResearchPipeline {
                     return field + ".text 须有观测原文且不写引文编号。"
                 }
                 if entry.cardIDs.isEmpty || !Set(entry.cardIDs).isSubset(of:allowed) {
-                    return field + ".cardIDs 只允许本批已提供的 F 编号。"
+                    return field + ".cardIDs 只允许本批已提供的 F 或 X 编号。"
                 }
+                // Pooled sources would hide a reversed direction or lend numbers.
+                let borrowed = entry.cardIDs.filter { $0.hasPrefix("X") }.count
+                if borrowed > 0 && borrowed < entry.cardIDs.count { return field + " 不能混引 F 和 X，分开写成两条观测。" }
+                if borrowed > 0 && kind == "事实" { return field + " 引用 X 号的段落须另有观点或假设分析。" }
             }
             if para.analysis?.contains("[E") == true { return "analysis 不得内嵌引文编号。" }
             return nil
+        }
+
+        func citable(_ card: AtomicCounterCard) {
+            cardMap[card.id] = AtomicFactCard(id:card.id,passage:card.passage,sentences:card.sentences,chapter:0,
+                actor:"反证原句",metricOrScope:card.summary,evidenceKind:"未分类")
         }
 
         func write(_ number: Int, cards: [AtomicFactCard]) async throws -> [String] {
@@ -383,17 +392,19 @@ extension ResearchPipeline {
             let task = tasks[number-1]
             let packets = try Self.writingPackets(cards,counters:counterCards,bank:bank)
             for group in packets {
-                let allowed = Set(group.facts.map(\.id))
+                for card in group.counters { citable(card) }
+                let factIDs = Set(group.facts.map(\.id))
+                let allowed = factIDs.union(group.counters.map(\.id))
                 let facts = group.facts.map { $0.rendered(using:bank) }.joined(separator:"\n")
                 let counters = group.counters.map { $0.rendered(using:bank) }.joined(separator:"\n")
-                let context = "原子证据卡\n" + facts + (counters.isEmpty ? "" : "\n独立反证，写出适用边界，勿将 X 当作 F 引用\n" + counters)
+                let context = "原子证据卡\n" + facts + (counters.isEmpty ? "" : "\n独立反证，写出适用边界。要用其中的事实，须单列观测并引用其 X 号\n" + counters)
                 let offset = paragraphCounts[number] ?? 0
                 let assignment = offset == 0 ? "形成相互衔接的判断" : "补充新的对照与边界，勿重复本章已写结论"
                 let instructions = """
                 \(direction)
                 只写第\(number)章「\(task)」，\(assignment)。依据本批一手记录和独立资料做对照，交代具体条件、实际观测和局限。每段围绕一个问题。
-                observations 中每条只写原文直接支持的观测，注明实际主体和范围，cardIDs 只能填可见 F 号，二手观点须归属原作者。任何数字和方向均须与所引原句一致。
-                分析单独写在 analysis。推论的 analysisKind 仅填观点或假设。没有分析才填无且 analysis 为 null。dependsOn 只列本批必要前提段号，从 1 开始，通常为空。
+                observations 中每条只写原文直接支持的观测，注明实际主体和范围，cardIDs 只能填可见的 F 号或 X 号，二手观点须归属原作者。任何数字和方向均须与所引原句一致。引用 X 号的段落须另有观点或假设分析。
+                分析单独写在 analysis，只做推断，不得引入本段观测里没有的名称、数字或发现。推论的 analysisKind 仅填观点或假设。没有分析才填无且 analysis 为 null。dependsOn 只列本批必要前提段号，从 1 开始，通常为空。
                 结论式标题，建议每批 3 至 5 段。仅输出 {"chapter":\(number),"title":"结论式标题","paragraphs":[{"observations":[{"text":"事实观测。","cardIDs":["F1"]}],"analysis":"有边界的推论。","analysisKind":"观点","dependsOn":[]}]}。
                 """
                 let reply = try await request(.write,instructions,context,ask,progress,
@@ -417,9 +428,9 @@ extension ResearchPipeline {
                         let old = reply.originalRows[j] ?? String(decoding:fallback,as:UTF8.self)
                         let originalIDs = reply.citedCards(j).intersection(allowed)
                         let neighbours = Set(reply.paragraphs.indices.filter { $0 != j }.flatMap { reply.citedCards($0) })
-                        let scoped = originalIDs.isEmpty ? (allowed.count == 1 ? allowed : allowed.subtracting(neighbours)) : originalIDs
+                        let scoped = originalIDs.isEmpty ? (factIDs.count == 1 ? factIDs : factIDs.subtracting(neighbours)) : originalIDs
                         guard !scoped.isEmpty else { throw ResearchFailure(invalidResponse:id+" 缺少本段可独立使用的原句。") }
-                        let repairCards = group.facts.filter { scoped.contains($0.id) }.map { $0.rendered(using:bank) }
+                        let repairCards = scoped.sorted().compactMap { cardMap[$0]?.rendered(using:bank) }
                         let repairContext = "待修段\n"+old+"\n仅可使用以下事实卡\n"+repairCards.joined(separator:"\n")
                         let fix = "只修复第\(j+1)段，paragraphs 只返回此一段。保留原段号语义。错误字段：" + reason
                         let repair = try await request(.write,instructions+"\n"+fix,
@@ -533,8 +544,11 @@ extension ResearchPipeline {
             let rows = zip(Self.clauses(item), links).map { text, ids in
                 text + " ← " + ids.map { "E\($0.passage)#S\($0.sentence)" }.joined(separator: ",")
             }
+            var titled = Set<Int>()
             let quotes = (item.anchors ?? []).map {
-                "E\($0.passage)#S\($0.sentence) " + (bank.byAnchor[$0]?.text ?? "")
+                // One title per passage keeps long claims within their packet.
+                let title = titled.insert($0.passage).inserted ? sources.originals[$0.passage].map { "（《\($0.title)》）" } : nil
+                return "E\($0.passage)#S\($0.sentence)" + (title ?? " ") + (bank.byAnchor[$0]?.text ?? "")
             }
             return (["\(item.id)【\(item.kind)】\(item.text)"] + rows + quotes).joined(separator: "\n")
         }
@@ -561,7 +575,7 @@ extension ResearchPipeline {
                 let expected = Set(packet.map(\.id))
                 let values: [Verdict] = try await request(stage, """
                     \(direction)
-                    逐条核对每一句与绑定原文。主体、指标、单位、方向、条件、对照均须一致。区分实测和归因，标明推论的前提。
+                    逐条核对每一句与绑定原文。主体、指标、单位、方向、条件、对照均须一致。区分实测和归因，标明推论的前提。原句前的资料标题只用于核对主体归属。
                     若提供旧判断和退修理由，须验证新表述已解决原问题。每个 C 编号恰好一项。对每项逐一核对本批全部 X 卡，共 \(packet.count) 张。逐个给出简明具体理由，不添加清单以外编号。若本批无反证，counterStatus 为空数组。
                     与该判断无关的卡不要写进 counterStatus，只把编号列入 irrelevant，并在 irrelevantReason 写一句共同理由；没有则给空数组和空字符串。每张卡在两处合计恰好出现一次。
                     addressed 表示已明确处理，unclosed 表示未解决，irrelevant 仅适用于不涉及该判断且有具体理由的反证。
@@ -668,7 +682,10 @@ extension ResearchPipeline {
                 }
             }
             // Every batch of a split repair was shown these cards.
-            let offered = claimCards.mapValues { Set($0.map(\.id)) }
+            for card in counterCards { citable(card) }
+            let offered = inputs.reduce(into:claimCards.mapValues { Set($0.map(\.id)) }) { all, input in
+                all[input.id,default:[]].formUnion(input.counters)
+            }
             // An early batch may restate the claim as a fact. Later batches
             // must not inherit that and drop the paragraph's premises.
             let premises = Dictionary(uniqueKeysWithValues: parts.flatMap(\.items).map { ($0.id, $0.dependencies) })
@@ -703,7 +720,7 @@ extension ResearchPipeline {
                     do {
                     return try await self.request(.revise, """
                         \(self.direction)
-                        仅修订所列目标。只能引用该条列出的 F 号。仅写观测时 analysisKind 填无，analysis 为 null。含推论时填观点或假设。无法解决时不返回该项。
+                        仅修订所列目标。只能引用该条列出的 F 号或 X 号，用到反证里的事实须单列观测。analysis 只做推断，不引入观测里没有的名称、数字或发现。仅写观测时 analysisKind 填无，analysis 为 null。含推论时填观点或假设。无法解决时不返回该项。
                         {"edits":[{"id":"C1.1","analysisKind":"观点","observations":[{"text":"修正后观测。","cardIDs":["F1"]}],"analysis":"收窄后的推断。"}]}
                         """, repairInput, ask, progress, detail: "定向修订", counterIDs:batch.flatMap(\.counters),jsonSchema: AtomicSchemas.repair) { raw in
                         let values = try self.proseAnswer(AtomicRepairReply.self, raw).edits
