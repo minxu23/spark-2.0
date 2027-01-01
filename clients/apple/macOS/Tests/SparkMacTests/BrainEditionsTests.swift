@@ -49,7 +49,11 @@ struct BrainEditionsTests {
         #expect(windows.allSatisfy { $0.count <= 12000 })
         #expect(windows[0].suffix(400) == windows[1].prefix(400))
         #expect(windows.last?.contains(contrary) == true)
-        #expect(ResearchCalibration.split(String(repeating:"甲",count:96000)) == nil)
+        let veryLong = "开头" + String(repeating:"甲",count:96000) + "结尾反证"
+        let longWindows = try #require(ResearchCalibration.split(veryLong))
+        #expect(longWindows.count == 9)
+        #expect(longWindows.allSatisfy { $0.count <= 12000 })
+        #expect(longWindows[0] + longWindows.dropFirst().map { String($0.dropFirst(400)) }.joined() == veryLong)
         var checked = note
         let yes = #"[{"claim":"C1","effect":"supports","quote":"缩短了两个小时","reason":"局部耗时下降","proposed":"局部缩短"}]"#
         let no = #"[{"claim":"C1","effect":"weakens","quote":"其实没有缩短","reason":"包括返工","proposed":"总耗时未缩短"}]"#

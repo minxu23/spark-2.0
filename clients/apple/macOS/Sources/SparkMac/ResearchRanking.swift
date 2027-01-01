@@ -299,14 +299,19 @@ extension ResearchIndex {
 
   /// Combine passage/title IDF with corpus feedback and local sentence similarity.
   /// Never compare vectors across different language models.
-  func search(_ query: String, terms: [String] = [], limit: Int = 80, rerank: Int = 48) async throws
+  func search(_ query: String, terms: [String] = [], limit: Int = 80, rerank: Int = 48, explicitTerms:Bool = false) async throws
     -> [Hit]
   {
     guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, limit > 0 else {
       return []
     }
     let aliases: [String: String]
-    if let cached = expansions[query] {
+    // The directed planner already supplied bilingual expansions. Re-expanding
+    // every token of a long probe scans the whole dictionary for each prefix.
+    // The original topic and beneficiary still receive full feedback.
+    if explicitTerms {
+      aliases = [:]
+    } else if let cached = expansions[query] {
       aliases = cached
     } else {
       aliases = names(query)
@@ -318,7 +323,7 @@ extension ResearchIndex {
     let signals = Signals(query: query, groups: groups, aliases: aliases,
                           focused: !terms.isEmpty, hints: hints)
     let seed = try await retrieve(groups, signals: signals, names: aliases, related: [])
-    let extra = neighbours(seed, excluding: Set(groups.map(\.key)))
+    let extra = explicitTerms ? [] : neighbours(seed, excluding: Set(groups.map(\.key)))
     let candidates =
       extra.isEmpty ? seed : try await retrieve(groups, signals: signals, names: aliases, related: extra)
     let expanded = ([query] + aliases.values.sorted() + terms + equivalents).joined(separator: " ")

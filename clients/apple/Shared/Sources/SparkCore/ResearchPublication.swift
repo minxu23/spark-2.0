@@ -5,6 +5,26 @@ extension ResearchPipeline {
         let status: String
         let reason: String
         let chapters: [Int]
+        var targets: [String]? = nil
+
+        func located(in version:Journal.Version, visible:String, lead:String, unique:Bool = false) -> Bool {
+            guard status == "revise" else { return targets?.isEmpty != false }
+            let numbers = chapters.isEmpty ? [0] : chapters
+            guard let targets, targets.count == numbers.count, Set(numbers).count == numbers.count else { return false }
+            let headings = lead.components(separatedBy:"\n").filter { $0.hasPrefix("# ") || $0.hasPrefix("### ") }
+            for (number,quote) in zip(numbers,targets) {
+                let fields: [String]
+                if number == 0 {
+                    fields = headings + version.lead.map(\.text)
+                } else if let chapter = version.sections.first(where:{ $0.number == number }) {
+                    fields = [chapter.title] + chapter.items.map(\.text)
+                } else { return false }
+                if unique && number != 0 && fields.filter({ $0.contains(quote) }).count != 1 { return false }
+                guard !quote.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, quote.count <= 120,
+                      visible.contains(quote), fields.contains(where:{ $0 == quote || (quote.count >= 4 && $0.contains(quote)) }) else { return false }
+            }
+            return true
+        }
     }
 
     func certify(_ version:Journal.Version, sources:Sources, challenge:String, exclusions:[String],
@@ -21,19 +41,24 @@ extension ResearchPipeline {
         let checks = """
         你是独立终审。正文判断已经逐项核查，复核报告标题、章节标题、摘要、洞见的每个结论能否从正文推出。逐项检查修订后标题是否仍成立、论证链是否完整。通用部件的局部性能不能直接推出研究对象的整体效果，缺少直接对照须明示。逐句对照全文中相似的成本、效率、必要条件及因果断言。警惕修改引入新的排他性或无证限定，也核查导读是否重新引入它们。核对主问题覆盖、最强反例、数字、术语、方向、因果强度、前后矛盾。合理限定证据不足可以成立，无须强求肯定答案。留意归因与现象、情景与概率、作者观点与实测。没有引文原句时不可断言原文未提及。只因实质错误退回，避免要求增加题外内容。
         如果暂不交付清单非空，只在剩余内容可独立回答重要子问题、未靠删掉关键反证成立、没有依赖未决问题时通过，标题和摘要须严格限定本期范围。若存在动摇全文的关键反证或没有独立答案则 hold。
-        只返回 JSON {"status":"pass","reason":"核查依据或需更正的具体问题","chapters":[]}。status 为 pass、revise 或 hold。只有正文或章名有实质错误时 chapters 填出错的原章号整数，仅摘要、洞见或总标题需修改时 chapters 为空。
+        只审将交付的文字。内部核查线索、撤下内容和原文都不交付，不能要求改写它们。若线索揭示问题，必须指出受影响的在稿原句。关键遗漏导致无法独立作答且没有可改原句时用 hold。revise 时 targets 按 chapters 顺序每章给一处本章标题或正文中的连续原句（4 至120字），仅改导读则填一处总标题、摘要或洞见原句。pass 或 hold 时 targets 为空数组。
+        只返回 JSON {"status":"pass","reason":"核查依据或需更正的具体问题","chapters":[],"targets":[]}。status 为 pass、revise 或 hold。只有正文或章名有实质错误时 chapters 填出错的原章号整数，仅摘要、洞见或总标题需修改时 chapters 为空。
         """
         func inspect(_ text:String, _ detail:String) async throws -> Certification {
             try await request(.crossCheck,checks,text,ask,progress,detail:detail) { raw in
-                let result = try parsed(Certification.self,raw)
+                let result = try proseAnswer(Certification.self,raw)
                 guard ["pass","revise","hold"].contains(result.status), !result.reason.isEmpty,
                       Set(result.chapters).isSubset(of:chapters),result.status != "pass" || result.chapters.isEmpty else {
                     throw ResearchFailure("按给定章节和复核结果填写。")
                 }
+                guard result.located(in:version,visible:text,lead:lead,unique:policy == .directed) else {
+                    throw ResearchFailure("退修须唯一定位到待交付的原句或标题，短引有歧义时请加长。只在内部线索中出现的内容不能作为改稿对象，请按本轮实际交付稿重审。")
+                }
                 return result
             }
         }
-        let base = scope+"\n待核摘要和洞见\n"+lead+"\n独立反证\n"+challenge+"\n已逐项复核正文\n"
+        let provenance = policy == .directed ? relationships(version.sections.flatMap(\.items)) : ""
+        let base = scope+provenance+"\n内部核查线索（不交付，不可退修）\n"+challenge+"\n以下才是本期交付内容\n待核摘要和洞见\n"+lead+"\n已逐项复核正文\n"
         let used = Set(version.lead.flatMap(\.dependencies))
         let focus = version.sections.flatMap(\.items).filter { used.contains($0.id) }
         var full = base+body
@@ -48,7 +73,40 @@ extension ResearchPipeline {
             full = base+"各章分批核过，以下为目录及导读引用的全部判断\n"+version.sections.map(\.title).joined(separator:"\n")+"\n"+focus.map(\.proof).joined(separator:"\n")
         }
         let refs = try sources.fit(required:[],extra:focus.flatMap(\.evidence)+version.items.flatMap(\.evidence),room:23800-full.count)
-        return try await inspect(full+"\n补充原文\n"+sources.text(refs),"整稿一致性与独立性")
+        return try await inspect(full+"\n交付内容结束。下列原文仅供查证\n"+sources.text(refs),"整稿一致性与独立性")
+    }
+
+    /// Only incrementalPlan may nominate carried sections. Changing policy to evidence
+    /// sets, losing a window, or changing a clause requires checking just those rows.
+    func rowsToVerify(_ sections:[Part], carried:Set<Int>) -> [Unit] {
+        guard policy.usesSets, !carried.isEmpty else {
+            return sections.filter { !carried.contains($0.number) }.flatMap(\.items)
+        }
+        var retained = [ResearchTrace.Support](), pending = [Unit]()
+        let windows = Dictionary(grouping:trace.windows,by:\.id)
+        let old = Dictionary(grouping:prior?.trace?.support ?? [],by:\.claim)
+        for section in sections {
+            for item in section.items {
+                guard carried.contains(section.number),
+                      let proof = ResearchTrace.checkedSupport(old[item.id] ?? [],for:item,digest:{ n in
+                          windows[n]?.count == 1 ? windows[n]?.first?.digest : nil
+                      }) else {
+                    pending.append(item)
+                    continue
+                }
+                retained += proof
+            }
+        }
+        trace.support = retained
+        return pending
+    }
+
+    static func pendingChapters(_ items:[Unit]) -> [String] {
+        let chapters = Dictionary(grouping:items,by:\.section)
+        return chapters.keys.sorted().map { number in
+            let count = Set((chapters[number] ?? []).map(\.id)).count
+            return "第\(number)章有\(count)项判断待核"
+        }
     }
 
     func runTopic(brief:String,bank:[Int],findings:String,challenge:String,originals:[Int:ResearchCorpus.Passage],
@@ -86,7 +144,7 @@ extension ResearchPipeline {
             let plan = try await request(.adjudicate,"""
             你是研究主编。先选定本期要回答的核心问题和最有力的替代解释，再分给可独立核验的章节。最多 \(chapterLimit) 章，材料足够时分章推进，同一背景不重复。选用能解释研究对象如何运行、何处受限、怎样检验的案例，区分完成单步与端到端收益，避免写成通用设备性能综述。列明各章检验条件与关键证据，统一关键术语和比较基线，分开描述、归因和预测。任务简洁清楚。只返回 JSON 数组 [{"title":"本章研究问题","task":"论证路径与反例","evidence":[1,2]}]。只用实际可见的原文 E 后整数。
             """,brief+"\n"+preparation,ask,progress,detail:"本期论点与取舍") { raw in
-                let list = try parsed([Commission].self,raw)
+                let list = try proseAnswer([Commission].self,raw)
                 guard !list.isEmpty,list.count <= chapterLimit, Set(list.map(\.title)).count == list.count,
                       list.allSatisfy({ !$0.title.isEmpty && !$0.task.isEmpty && !$0.evidence.isEmpty && Set($0.evidence).isSubset(of:bank) }) else {
                     throw ResearchFailure("请核实章数、标题、任务与证据编号。")
@@ -97,13 +155,23 @@ extension ResearchPipeline {
             let outline = plan.enumerated().map { "\($0.offset+1) "+$0.element.title+" "+$0.element.task }.joined(separator:"\n")
             journal.log.append("本期任务\n"+outline)
             challenges = try await objections(outline:outline,chapters:Set(1...plan.count),ask:ask,progress:progress)
-            for (i,job) in plan.enumerated() {
-                let targeted = challenges.filter { $0.chapter == i+1 }
-                let notices = targeted.map { "E\($0.evidence) "+$0.issue }
-                journal.log += notices
-                parts.append(try await writeReviewedPart(job,number:i+1,outline:outline,sources:sources,
-                     memo:preparation,revision:1,shown:&shown,objections:targeted,ask:ask,progress:progress))
-                stream.written(parts)
+            if overlapBatches, challenges.isEmpty, plan.count > 1 {
+                // Assign unread passages in editorial order before launching any writing requests.
+                let windows = try plan.enumerated().map { i, job in
+                    try writingWindow(job,number:i+1,outline:outline,sources:sources,memo:preparation,shown:&shown)
+                }
+                parts = try await independent(windows, update:{ [self] in stream.written($0) }) { [self] window in
+                    try await writeWindow(window,sources:sources,revision:1,ask:ask,progress:progress)
+                }
+            } else {
+                for (i,job) in plan.enumerated() {
+                    let targeted = challenges.filter { $0.chapter == i+1 }
+                    let notices = targeted.map { "E\($0.evidence) "+$0.issue }
+                    journal.log += notices
+                    parts.append(try await writeReviewedPart(job,number:i+1,outline:outline,sources:sources,
+                         memo:preparation,revision:1,shown:&shown,objections:targeted,ask:ask,progress:progress))
+                    stream.written(parts)
+                }
             }
         }
         if !shown.isEmpty {
@@ -116,10 +184,11 @@ extension ResearchPipeline {
         let first = try await front(parts,pending:[],notes:"先写完整初稿。",sources:sources,ask:ask,progress:progress)
         let draft = Self.assemble(parts,front:first,status:.draft,pending:[],previous:nil)
         journal.versions.append(draft)
+        registerObjections(challenges)
         try remember(draft)
         stream.readDraft(draft)
         progress("已保存完整初稿，开始独立审阅")
-        let checks = try await verify(parts.filter { !carried.contains($0.number) }.flatMap(\.items),
+        let checks = try await verify(rowsToVerify(parts,carried:carried),
                                       sources:sources,extra:"独立反证（仅供核查）\n"+challenge,ask:ask,progress:progress)
         journal.log += checks.map { $0.id+" "+$0.verdict+" "+$0.reason }
         var blocked = try await resolve(checks,parts:&parts,journal:&journal,sources:sources,ask:ask,progress:progress)
@@ -149,7 +218,7 @@ extension ResearchPipeline {
         // branch can skip an old, narrower proof. Its chapter objections still apply.
         var outstanding = snapshot.answers.keys.sorted().compactMap { key -> Certification? in
             guard let raw = snapshot.answers[key],
-                  let check = try? parsed(Certification.self,raw),
+                  let check = try? proseAnswer(Certification.self,raw),
                   check.status == "revise", !check.chapters.isEmpty else { return nil }
             return check
         }
@@ -159,7 +228,7 @@ extension ResearchPipeline {
             let eligible = parts.filter { !blocked.contains($0.number) }
             let pending = journal.issues.filter { !$0.closed && !blocked.contains($0.target.section) }
             let omitted = parts.filter { blocked.contains($0.number) }.map(\.title)
-                + pending.map { "第\($0.target.section)章有一项判断待核" }
+                + Self.pendingChapters(pending.map(\.target))
             guard !eligible.isEmpty else { break }
             if refresh {
                 if patchLead {
@@ -174,6 +243,7 @@ extension ResearchPipeline {
                 }
                 candidate = Self.assemble(eligible,front:lead,status:.draft,pending:omitted,previous:journal.current)
                 journal.versions.append(candidate)
+                registerObjections(challenges)
                 try remember(candidate)
                 stream.readDraft(candidate)
             }

@@ -17,6 +17,7 @@ struct DeepReportScope: Equatable {
     var assessments = [String:[Int:String]]()
     var policy: ResearchPipeline.ReviewPolicy = .baseline
     var parallelReading = false
+    var parallelBatches = false
     var retrieval: ResearchTrace.Selection?
     var tracking = false
     var branchReview: UUID?
@@ -34,6 +35,10 @@ struct DeepReportScope: Equatable {
         case .adjudicate: return editor ?? targets.response
         default: return targets.response
         }
+    }
+    var canBatch: Bool {
+        parallelBatches && tracking && standby == nil &&
+            [route(.read),route(.write)].allSatisfy { $0.provider == .router || $0.provider == .claude }
     }
     var canOverlap: Bool {
         parallelReading && tracking && standby == nil && primaries[0].description != primaries[2].description &&
@@ -56,7 +61,7 @@ struct DeepReportScope: Equatable {
     }
 
     @MainActor static func capture(_ workspace: Workspace, jobs: LibraryJobs, question: String,
-                                   ids: [String], separateReviewer: Bool, chapterLimit: Int = 9, references: [ResearchReference] = [], archive: Bool = false, tracking: Bool = false, branchReview: UUID? = nil, parent: UUID? = nil, standbyRole: ModelRole? = nil, vaultIDs: Set<String> = [], assessments: [String:[Int:String]] = [:], retrieval: ResearchTrace.Selection? = nil, policy: ResearchPipeline.ReviewPolicy = .baseline, parallelReading:Bool = false) -> Self? {
+                                   ids: [String], separateReviewer: Bool, chapterLimit: Int = 9, references: [ResearchReference] = [], archive: Bool = false, tracking: Bool = false, branchReview: UUID? = nil, parent: UUID? = nil, standbyRole: ModelRole? = nil, vaultIDs: Set<String> = [], assessments: [String:[Int:String]] = [:], retrieval: ResearchTrace.Selection? = nil, policy: ResearchPipeline.ReviewPolicy = .baseline, parallelReading:Bool = false, parallelBatches:Bool = false) -> Self? {
         guard let library = workspace.local,
               (try? LibraryLocation(library.location.folder)) == library.location else { return nil }
         let index = Dictionary(workspace.articles.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -70,7 +75,7 @@ struct DeepReportScope: Equatable {
         return Self(generation: library.generation, selection: workspace.selection, chapterLimit: chapterLimit, question: question,
                     materials: items.map { .init($0, localLibrary: true) },
                     targets: .init(planner: separateReviewer ? jobs.target(.planner) : nil,
-                                   response: jobs.target(.report)), references:references, archive:archive, vaultIDs:vaultIDs, assessments:assessments.filter { vaultIDs.contains($0.key) }, policy:policy, parallelReading:parallelReading, retrieval:retrieval, tracking:tracking, branchReview:branchReview, parent:parent,
+                                   response: jobs.target(.report)), references:references, archive:archive, vaultIDs:vaultIDs, assessments:assessments.filter { vaultIDs.contains($0.key) }, policy:policy, parallelReading:parallelReading, parallelBatches:parallelBatches, retrieval:retrieval, tracking:tracking, branchReview:branchReview, parent:parent,
                     critic:separateReviewer ? jobs.target(.quality) : nil, editor:separateReviewer ? jobs.target(.answer) : nil,
                     standbyRole:standbyRole,standby:standbyRole.map { jobs.target($0) })
     }
@@ -78,7 +83,7 @@ struct DeepReportScope: Equatable {
     @MainActor func validate(_ workspace: Workspace, jobs: LibraryJobs) throws {
         try Task.checkCancellation()
         guard allowed, Self.capture(workspace, jobs: jobs, question: question, ids: materials.map(\.id),
-                                    separateReviewer: targets.planner != nil, chapterLimit: chapterLimit, references:references, archive:archive, tracking:tracking, branchReview:branchReview, parent:parent, standbyRole:standbyRole, vaultIDs:vaultIDs, assessments:assessments, retrieval:retrieval, policy:policy, parallelReading:parallelReading) == self else {
+                                    separateReviewer: targets.planner != nil, chapterLimit: chapterLimit, references:references, archive:archive, tracking:tracking, branchReview:branchReview, parent:parent, standbyRole:standbyRole, vaultIDs:vaultIDs, assessments:assessments, retrieval:retrieval, policy:policy, parallelReading:parallelReading, parallelBatches:parallelBatches) == self else {
             throw ResearchFailure("资料、权限、选材或模型已改变。任务已停止，请重新确认。")
         }
     }
@@ -127,7 +132,7 @@ struct DeepReportScope: Equatable {
         // Both inputs are independent. Keep local and custom transports serial.
         let overlap = scope.canOverlap
         let report = try await pipeline.runTeam(team,directory:folder,identity:identity,updating:previous,sourceIDs:ids,
-                                               parallelReading:overlap,send: { name,request in
+                                               parallelReading:overlap,parallelBatches:scope.canBatch,send: { name,request in
             try self.scope.validate(workspace, jobs: jobs)
             guard let target = channels.first(where: { $0.description == name }) else { throw LibraryIssue.changed }
             let answer = try await self.send(target,request)
@@ -199,7 +204,9 @@ struct DeepReportSheet: View {
     @State private var wholeVault = false
     @State private var followup = false
     @State private var questionRoutes = false
+    @State private var sectionRoutes = false
     @State private var parallelReading = false
+    @State private var parallelBatches = false
     @State private var reviewPolicy = ResearchPipeline.ReviewPolicy.baseline
     @State private var retrievalIndex: ResearchIndex?
     @State private var scanCoverage: TopicSearch.Coverage?
@@ -239,10 +246,12 @@ struct DeepReportSheet: View {
         orderedBase = update?.orderedIDs ?? []
         _chosen = State(initialValue:ids)
         _reviewPolicy = State(initialValue:prior?.policy ?? .baseline)
+        _parallelBatches = State(initialValue:prior?.parallelBatches ?? false)
         _parallelReading = State(initialValue:prior?.parallelReading ?? false)
         _retrieval = State(initialValue:prior?.retrieval)
         if let prior, !prior.vaultIDs.isEmpty || prior.retrieval != nil || !prior.assessments.isEmpty, let location = workspace.local?.location {
             _wholeVault = State(initialValue:true)
+            _sectionRoutes = State(initialValue:prior.retrieval?.sectionRoutes == true)
             _questionRoutes = State(initialValue:prior.retrieval?.questionRoutes == true)
             _followup = State(initialValue:prior.retrieval != nil || !prior.assessments.isEmpty)
             _assessments = State(initialValue:prior.assessments)
@@ -280,7 +289,7 @@ struct DeepReportSheet: View {
         let topic = tracking, full = tracking && wholeVault
         let library = workspace.local
         let expand = full && followup
-        let titles = questionRoutes
+        let titles = questionRoutes, sections = sectionRoutes, directed = reviewPolicy == .directed
         let target = jobs.target(.report)
         let counter = separate ? jobs.target(.quality) : target
         searchTask = Task {
@@ -315,8 +324,8 @@ struct DeepReportSheet: View {
                             try await LocalTasks.ask(prompt,context:context,model:target.model,reportOutput:6144)
                         }, critic:{ prompt, context in
                             try await LocalTasks.ask(prompt,context:context,model:counter.model,reportOutput:4096)
-                        },questionRoutes:titles,previewSelection:{ plan, rows in
-                            guard !Task.isCancelled, tracking && wholeVault && followup, questionRoutes == titles,
+                        },questionRoutes:titles,sectionRoutes:sections,directed:directed,previewSelection:{ plan, rows in
+                            guard !Task.isCancelled, tracking && wholeVault && followup, questionRoutes == titles, sectionRoutes == sections,
                                   query == question.trimmingCharacters(in:.whitespacesAndNewlines),
                                   library?.generation == workspace.local?.generation,
                                   hidden == Set(jobs.organization.entries.compactMap { $0.value.folded ? $0.key : nil }) else { return }
@@ -329,6 +338,8 @@ struct DeepReportSheet: View {
                                   proposed:round.nominated ?? [], open:round.missing)
                         }, questions:study.plan.map(\.question), selected:study.records.map(\.hit.article.id), stop:study.stop)
                         trace?.questionRoutes = titles
+                        trace?.sectionRoutes = sections
+                        if sections { summary += " · 含分节定位" }
                         trace?.counterQuestions = study.rounds.dropFirst().flatMap { $0.questions.map(\.question) }
                         trace?.scanned = coverage?.scanned ?? candidates.count
                         trace?.unreadable = coverage?.unreadable
@@ -371,7 +382,7 @@ struct DeepReportSheet: View {
                 if !Task.isCancelled { self.error = error.localizedDescription }
                 return
             }
-            guard !Task.isCancelled, full == (tracking && wholeVault), expand == (full && followup), titles == questionRoutes,
+            guard !Task.isCancelled, full == (tracking && wholeVault), expand == (full && followup), titles == questionRoutes, sections == sectionRoutes,
                   library?.generation == workspace.local?.generation, topic == tracking,
                   hidden == Set(jobs.organization.entries.compactMap { $0.value.folded ? $0.key : nil }),
                   query == question.trimmingCharacters(in:.whitespacesAndNewlines) else { return }
@@ -422,6 +433,9 @@ struct DeepReportSheet: View {
                 if tracking && wholeVault {
                     Toggle("本机模型分解主题、独立查找反证并补查原文",isOn:$followup).disabled(searching)
                     if followup {
+                        Toggle("按章节补查基线和反例（实验）",isOn:$sectionRoutes)
+                            .disabled(searching)
+                            .help("在同篇长文中查找相应小节，仍以原段作为证据。")
                         Toggle("按分解问题补搜中英文标题（实验）",isOn:$questionRoutes)
                             .disabled(searching)
                             .help("用各问题的检索词补查文章标题。最终选材仍须核对原段。")
@@ -498,13 +512,20 @@ struct DeepReportSheet: View {
                 if tracking {
                     Picker("研究审阅",selection:$reviewPolicy) {
                         Text("常规审阅").tag(ResearchPipeline.ReviewPolicy.baseline)
+                        Text("分类型审阅与增量复核（实验）").tag(ResearchPipeline.ReviewPolicy.directed)
                         Text("加查逐条命题").tag(ResearchPipeline.ReviewPolicy.propositions)
+                        Text("联合证据与独立反证（实验）").tag(ResearchPipeline.ReviewPolicy.evidenceSetsWithCounter)
+                        Text("联合证据核查（实验）").tag(ResearchPipeline.ReviewPolicy.evidenceSets)
                         Text("分批核查命题（实验）").tag(ResearchPipeline.ReviewPolicy.groupedPropositions)
                         Text("加查反证").tag(ResearchPipeline.ReviewPolicy.counter)
                         Text("逐条命题与反证").tag(ResearchPipeline.ReviewPolicy.combined)
                         Text("分批核查命题与反证（实验）").tag(ResearchPipeline.ReviewPolicy.groupedCombined)
                     }
-                    if reviewPolicy == .groupedCombined {
+                    if reviewPolicy == .directed {
+                        Text("按事实、观点和假设分别核查，联动复核受改动影响的结论。全库补查时先确定研究方向。").font(.caption).foregroundStyle(.secondary)
+                    } else if reviewPolicy == .evidenceSets || reviewPolicy == .evidenceSetsWithCounter {
+                        Text("逐句核对联合引文，检查移除同源材料后还有哪些依据。原文不匹配将补核。").font(.caption)
+                    } else if reviewPolicy == .groupedCombined {
                         Text("保留独立反证，逐句核对各自引文，每批最多 4 项。").font(.caption).foregroundStyle(.secondary)
                     } else if reviewPolicy == .groupedPropositions {
                         Text("每批最多 4 条判断。各条分别核对引文，漏项只补查缺失的分句。").font(.caption).foregroundStyle(.secondary)
@@ -528,6 +549,13 @@ struct DeepReportSheet: View {
                         .disabled(standbyRole != nil)
                     if parallelReading {
                         Text("仅在使用两个不同的 OpenRouter 或 Claude 模型且未设置备用时生效。各自读取原段，互不查看对方笔记。").font(.caption)
+                    }
+                }
+                if tracking {
+                    Toggle("并行选段与分章写作（实验）", isOn:$parallelBatches)
+                        .disabled(standbyRole != nil)
+                    if parallelBatches {
+                        Text("独立批次最多同时发出两次请求。仅适用于未设置备用的 OpenRouter 或 Claude 云端配置。有异议分派的章节依次处理。").font(.caption)
                     }
                 }
                 Stepper("最多 \(chapterLimit) 章，按问题复杂度分配", value: $chapterLimit, in: 2...9)
@@ -562,7 +590,7 @@ struct DeepReportSheet: View {
             }
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
         }.padding(24).frame(width: 640, height: 710)
-        .onChange(of:[tracking,wholeVault,followup,questionRoutes]) { _,_ in
+        .onChange(of:[tracking,wholeVault,followup,questionRoutes,sectionRoutes,reviewPolicy == .directed]) { _,_ in
             searchTask?.cancel()
             retrieval = nil
             retrievalIndex = nil
@@ -615,7 +643,7 @@ struct DeepReportSheet: View {
                 question: question.trimmingCharacters(in: .whitespacesAndNewlines), ids: ids, separateReviewer: separate, chapterLimit: chapterLimit, references:external ? references : [], archive:archive, tracking:tracking, branchReview:branchReview, parent:parent, standbyRole:standbyRole, vaultIDs:Set(raw.map(\.id)),
                 assessments:assessmentQuery == question.trimmingCharacters(in:.whitespacesAndNewlines) ? assessments : [:],
                 retrieval:tracking && wholeVault && followup && assessmentQuery == question.trimmingCharacters(in:.whitespacesAndNewlines) ? retrieval : nil,
-                policy:tracking ? reviewPolicy : .baseline, parallelReading:tracking && separate && parallelReading)
+                policy:tracking ? reviewPolicy : .baseline, parallelReading:tracking && separate && parallelReading, parallelBatches:tracking && parallelBatches)
         else { error = "请在本机资料库中重新选材。"; return }
         if !raw.isEmpty {
             guard !scope.usesCloud else { error = "整库检索的原文仅可交给本机模型。请检查各角色和备用模型。"; return }
@@ -653,6 +681,7 @@ struct DeepReportSheet: View {
         Text("本机 \(scope.materials.count) 篇，最多 \(scope.chapterLimit) 章、\(limit) 次调用。逐项审阅，主编可退回补查与改写，未通过只保留草稿。")
         if scope.tracking {
             Text("章节写完即可阅读。复核后可交付正式报告、能独立成立的阶段报告，或保留待核草稿。")
+            if scope.parallelBatches { Text(scope.canBatch ? "可并行选段和分章，最多两路，逐次计入预算。" : "当前配置采用顺序选段和分章。") }
             if scope.parallelReading { Text(scope.canOverlap ? "两路精读同时进行，按实际调用计数。" : "当前模型配置采用顺序精读。") }
             if scope.parent != nil && scope.branchReview == nil {
                 Text("更新时可复用原报告中仍有效的章节。模型将收到相关旧稿与本次授权的资料，原版保留。")

@@ -223,6 +223,7 @@ extension ResearchArchive {
     var studyID: UUID?
     var showingChanges = false
     var archiveID: UUID?
+    var parentReport: UUID?
     var archive: ResearchArchive?
     var reportPage: ResearchDialogue.Page = .summary
     var selectedCount = 0

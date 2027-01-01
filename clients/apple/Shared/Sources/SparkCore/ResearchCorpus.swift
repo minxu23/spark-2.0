@@ -38,6 +38,36 @@ public struct ResearchCorpus: Sendable {
     public let duplicates: [Int:Int]
     public let empty: [Int]
 
+    /// Append a physical excerpt to an existing carrier without renumbering
+    /// any earlier E number. The trace keeps its position in the original file.
+    init(extending prior:Self, documents:inout [String], additions:[ResearchFollowUp.Match]) throws {
+        guard documents.count == prior.sources.count, Set(documents).count == documents.count else {
+            throw ResearchFailure("补证资料身份不唯一。")
+        }
+        var sources = prior.sources, groups = prior.batches
+        let start = prior.batches.reduce(0) { $0+$1.count }
+        for (i,match) in additions.enumerated() {
+            try Task.checkCancellation()
+            let index:Int
+            if let at = documents.firstIndex(of:match.document) {
+                index = at
+                let source = sources[at]
+                sources[at] = Source(title:source.title,paragraphs:source.paragraphs+[match.text],assessments:source.assessments)
+            } else {
+                index = documents.count
+                documents.append(match.document)
+                sources.append(Source(title:match.title,paragraphs:[match.text]))
+            }
+            let p = Passage(id:start+i+1,source:index+1,paragraph:sources[index].paragraphs.count,
+                offset:0,title:String(sources[index].title.prefix(140)),text:match.text)
+            groups.append([p])
+        }
+        self.sources = sources
+        self.batches = groups
+        self.duplicates = prior.duplicates
+        self.empty = prior.empty
+    }
+
     public init(_ sources: [Source]) throws {
         var batches = [[Passage]](), current = [Passage](), size = 0, next = 1
         var seen = [[String]:Int](), duplicates = [Int:Int](), empty = [Int]()

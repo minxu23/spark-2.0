@@ -133,7 +133,7 @@ public struct ResearchArchive: Codable, Identifiable, Sendable {
     }
 
     /// Rank on device. Never expose unselected library text to the model.
-    private static func terms(_ text: String) -> Set<String> {
+    static func terms(_ text: String) -> Set<String> {
         let lower = text.lowercased()
         var result = Set(lower.matches(of: /[a-z0-9]{2,}/).map { String($0.0) })
         for run in lower.matches(of: /[\u{4E00}-\u{9FFF}]+/) {

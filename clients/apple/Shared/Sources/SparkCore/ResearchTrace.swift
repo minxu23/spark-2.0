@@ -24,6 +24,7 @@ public struct ResearchTrace: Codable, Sendable, Equatable {
         public var counterQuestions:[String]?
         public var refinedAfterSelection:Bool?
         public var questionRoutes:Bool?
+        public var sectionRoutes:Bool?
         public var indexed, scanned, unreadable, roundsAllowed, callLimit, calls:Int?
         public private(set) var approved:[String]?
         public mutating func finalize(_ ids:[String], limit:Int, calls:Int) {
@@ -65,6 +66,12 @@ public struct ResearchTrace: Codable, Sendable, Equatable {
         /// transport failures leave the submission explicitly unconfirmed.
         public internal(set) var answered: Bool? = nil
         public internal(set) var responseMS: Int? = nil
+        public enum Outcome: String, Codable, Sendable {
+            case accepted, invalid, truncated, interrupted, cancelled
+        }
+        /// Wall duration includes queueing and transport. A failed request is never proof of delivery.
+        public internal(set) var attemptMS: Int? = nil
+        public internal(set) var outcome: Outcome? = nil
         public func inclusion(_ id:Int) -> Inclusion { entries[id] ?? .absent }
 
         init(stage:String, target:String, context:String, passages:[Int:ResearchCorpus.Passage]) {
@@ -89,9 +96,50 @@ public struct ResearchTrace: Codable, Sendable, Equatable {
         }
     }
     public var selection: Selection?
+    /// Each part has alternatives. All the citations in one alternative are needed together.
+    /// No prose is repeated. Revision, item and original-span fingerprints guard reuse.
+    public struct Support: Codable, Sendable, Equatable {
+        public let claim, signature: String
+        public let part: Int
+        public let alternatives: [[Int]]
+        public let spans: [Int:String]
+        static func key(_ item: ResearchVersions.Item) -> String {
+            ResearchArchive.fingerprint("claim-proof", [item.id,item.kind,item.text,String(item.revision)] + item.evidence.map(String.init))
+        }
+    }
+    public internal(set) var support: [Support]?
+
+    /// Proofs are portable only for the same revision, complete clauses and located windows.
+    /// Old archives may legitimately have no sentence-level record.
+    static func checkedSupport(_ records:[Support], for item:ResearchVersions.Item,
+                               digest:(Int)->String?) -> [Support]? {
+        let count = ResearchPipeline.clauses(item).count
+        let rows = records.filter { $0.claim == item.id }.sorted { $0.part < $1.part }
+        guard count > 0, rows.map(\.part) == Array(1...count) else { return nil }
+        let signature = Support.key(item)
+        for row in rows {
+            guard row.signature == signature, !row.alternatives.isEmpty else { return nil }
+            var previous = [Set<Int>]()
+            for group in row.alternatives {
+                let ids = Set(group)
+                guard ids.count == group.count, !ids.isEmpty, ids.isSubset(of:item.evidence),
+                      !previous.contains(where:{ $0.isSubset(of:ids) || ids.isSubset(of:$0) }),
+                      ids.allSatisfy({ id in
+                          guard let expected = row.spans[id] else { return false }
+                          return digest(id) == expected
+                      }) else { return nil }
+                previous.append(ids)
+            }
+        }
+        return rows
+    }
+
     public internal(set) var resolutions: [ResearchPipeline.Resolution]?
     public internal(set) var deliveries = [Delivery]()
     public internal(set) var retained = [Int]()
+    public internal(set) var origins:[Int:Origin]?
+    public internal(set) var locations:[Int:Location]?
+    public internal(set) var followUps:[Search]?
     public internal(set) var windows = [Window]()
     public struct Window: Codable, Sendable, Equatable {
         public let id, source, paragraph, offset, length: Int
@@ -113,6 +161,7 @@ public struct ResearchTrace: Codable, Sendable, Equatable {
         milestones = nil
         deliveries.removeAll()
         resolutions = nil
+        support = nil
         retained.removeAll()
         windows = passages.map(Window.init)
     }

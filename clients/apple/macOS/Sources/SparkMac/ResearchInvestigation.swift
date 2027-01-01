@@ -116,12 +116,14 @@ extension ResearchRetrieval {
   /// Search the entire article again, with independent windows for mechanism, results and limits.
   /// Preserve exact text, not a model paraphrase or a reconstructed quote.
   static func windows(
-    _ hit: Hit, query: String, questions: [Gap], excluding previous: [ResearchIndex.Passage] = []
+    _ hit: Hit, query: String, questions: [Gap], excluding previous: [ResearchIndex.Passage] = [], sectionRoutes:Bool = false
   ) throws -> [ResearchIndex.Passage] {
     let base = ResearchIndex.tokens(query)
     let terms = questions.flatMap(\.terms).map { $0.lowercased() }
     let target = Set(terms.flatMap { ResearchIndex.tokens($0) })
-    var choices = [(ResearchIndex.Passage, Double, Set<String>)]()
+    let structure = sectionRoutes ? try SectionMap(hit.article.sections) : nil
+    var roles = Set<SectionMap.Role>()
+    var choices = [(ResearchIndex.Passage, Double, Set<String>, SectionMap.Role?)]()
     for p in try ResearchIndex.passages(hit.article) {
       if previous.contains(where: {
         $0.text == p.text || ($0.section == p.section && abs($0.offset - p.offset) < 320)
@@ -137,7 +139,8 @@ extension ResearchRetrieval {
       if p == hit.passage { score += 4 }
       if text.contains(where: \.isNumber) { score += 1 }
       if text.count < 100 { score *= 0.55 }
-      choices.append((p, score, words))
+      let role = structure?.role(p,terms:base.union(target),words:words)
+      choices.append((p, score, words,role))
     }
     var selected = [ResearchIndex.Passage]()
     var seen = Set<String>()
@@ -146,7 +149,8 @@ extension ResearchRetrieval {
       var value = -Double.infinity
       for (i, c) in choices.enumerated() {
         let shared = Double(seen.intersection(c.2).count) / Double(max(1, c.2.count))
-        let score = c.1 - shared * 10
+        var score = c.1 - shared * 10
+        if !selected.isEmpty, let role = c.3, !roles.contains(role) { score += 12 }
         if score > value {
           best = i
           value = score
@@ -155,6 +159,7 @@ extension ResearchRetrieval {
       let next = choices.remove(at: best)
       if !selected.isEmpty && value < 0 { break }
       selected.append(next.0)
+      if let role = next.3 { roles.insert(role) }
       seen.formUnion(next.2)
       choices.removeAll { x in
         x.0.text == next.0.text
@@ -177,10 +182,14 @@ extension ResearchRetrieval {
   }
 
   static func investigate(
-    _ query: String, index: ResearchIndex, coordinator: Ask, critic: Ask,
-    roundBudget: Int = 4, questionRoutes: Bool = false,
+    _ query: String, index: ResearchIndex, coordinator: @escaping Ask, critic: @escaping Ask,
+    roundBudget: Int = 4, questionRoutes: Bool = false, sectionRoutes:Bool = false, directed:Bool = false,
     previewSelection: @MainActor @Sendable ([Gap], [Record]) -> Void = { _,_ in }
   ) async throws -> Investigation {
+    if directed {
+      return try await directedStudy(query,index:index,coordinator:coordinator,critic:critic,
+        titles:questionRoutes,sections:sectionRoutes,preview:previewSelection)
+    }
     let seed = try await index.search(query)
     // Keep a way back to the original subject after several rounds of expansion.
     // Abbreviations are derived solely from the query, never from prior selections.
@@ -261,7 +270,7 @@ extension ResearchRetrieval {
       var listing = ""
       for hit in batch {
         let pieces = try windows(
-          hit, query: query, questions: questions, excluding: shown[hit.article.id] ?? [])
+          hit, query: query, questions: questions, excluding: shown[hit.article.id] ?? [], sectionRoutes:sectionRoutes)
         guard !pieces.isEmpty else { continue }
         let text = pieces.enumerated().map { i, p in
           "片段\(i+1) " + String(ResearchIndex.prose(p.text).prefix(250))
@@ -305,15 +314,22 @@ extension ResearchRetrieval {
           """, base + String(provenance.prefix(max(0, 24000 - base.count))),
           ask: coordinator
         ) { (choice: Choice) in
-          Set(choice.picks.map(\.id)).count == choice.picks.count
-            && choice.picks.allSatisfy { x in
-              (1...sizes.count).contains(x.id) && (1...sizes[x.id - 1]).contains(x.part)
-                && x.origin != .unverified && (1...plan.count).contains(x.topic)
-                && (1...180).contains(x.reason.count)
-            }
+          // A response may rank different passages from one document. Validate
+          // every row before merging, including the rows that will not lead.
+          var seen = [Int: Set<Int>]()
+          return choice.picks.allSatisfy { x in
+            (1...sizes.count).contains(x.id) && (1...sizes[x.id - 1]).contains(x.part)
+              && x.origin != .unverified && (1...plan.count).contains(x.topic)
+              && (1...180).contains(x.reason.count)
+              && seen[x.id, default: []].insert(x.part).inserted
+          }
         }
       }
-      for x in answer.picks {
+      // All other windows already follow the first ranked passage. Keep its
+      // appraisal attached to it and count the document only once.
+      var nominated = Set<Int>()
+      let picks = answer.picks.filter { nominated.insert($0.id).inserted }
+      for x in picks {
         let h = pool[x.id - 1]
         var pieces = options[x.id - 1]
         let first = pieces.remove(at: x.part - 1)
@@ -331,8 +347,8 @@ extension ResearchRetrieval {
       rounds.append(
         .init(
           path: path, questions: questions, candidates: pool.map(\.article.id),
-          added: answer.picks.count, missing: remaining, routes: routes, preview: preview,
-          nominated: answer.picks.map { pool[$0.id - 1].article.id }))
+          added: picks.count, missing: remaining, routes: routes, preview: preview,
+          nominated: picks.map { pool[$0.id - 1].article.id }))
       if revisit { break }
       let suggestions = usableQueries(answer.next, max: 3)
       if n == 0 {
@@ -344,7 +360,7 @@ extension ResearchRetrieval {
         done = true
         continue
       }
-      if n > 1 && answer.picks.isEmpty {
+      if n > 1 && picks.isEmpty {
         stop = "补查无新增证据"
         done = true
         continue

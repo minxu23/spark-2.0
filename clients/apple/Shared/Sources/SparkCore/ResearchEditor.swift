@@ -1,7 +1,7 @@
 import Foundation
 
 extension ResearchPipeline {
-    struct Commission: Codable {
+    struct Commission: Codable, Sendable {
         let title: String
         let task: String
         let evidence: [Int]
@@ -27,7 +27,7 @@ extension ResearchPipeline {
             // Only redundant footnotes at a punctuation boundary may be normalized.
             // Never derive evidence from the prose or discard an unlisted reference.
             let refs = evidence
-            text = original.replacing(/\[E([1-9][0-9]*)\](?=\[E|[ \t]*[。，、；：！？,.!;?]|[ \t]*$)/) { match in
+            text = original.replacing(/\[E([1-9][0-9]*)\](?=\[E|[ \t]*[。，、；：！？—,.!;?]|[ \t]*$)/) { match in
                 guard let n = Int(match.1), refs.contains(n) else { return String(match.0) }
                 return ""
             }.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -131,6 +131,7 @@ extension ResearchPipeline {
         let passages = corpus.batches.flatMap { $0 }
         guard !question.isEmpty, !passages.isEmpty else { throw ResearchFailure("需要研究问题及已授权材料。") }
         traceStart(passages)
+        if policy == .directed { return try await directedReport(passages,ask:ask,progress:progress) }
         let originals = tracePassages
         func evidence(_ ids:[Int]) -> String {
             ids.compactMap { originals[$0]?.citation }.joined(separator:"\n")
@@ -144,18 +145,22 @@ extension ResearchPipeline {
         }
         if evidence(bank).count > 15500 {
             let candidates = Set(bank)
-            bank = []
-            for batch in corpus.batches {
-                let available = batch.map(\.id).filter { candidates.contains($0) }
-                if available.isEmpty { continue }
-                let chosen = try await request(.read,"从本批选取能回答问题或提出反证的片段。优先保留直接描述实验方法、对照基线、失败案例、验证或反馈机制的原文。选材初判仅供复核，不可当作引文。只返回 E 编号整数数组，保留关键条件。",evidence(available),ask,progress) { raw in
-                    let ids = try parsed([Int].self,raw)
+            let batches = corpus.batches.map { $0.map(\.id).filter { candidates.contains($0) } }.filter { !$0.isEmpty }
+            let selected: [[Int]] = try await independent(batches,update:{ [self] groups in
+                if tracking { stream.select(groups.flatMap { $0 }) }
+            }) { [self] available in
+                let ids = try await request(.read,"从本批选取能回答问题或提出反证的片段。优先保留直接描述实验方法、对照基线、失败案例、验证或反馈机制的原文。选材初判仅供复核，不可当作引文。只返回 E 编号整数数组，保留关键条件。",evidence(available),ask,progress) { raw in
+                    let ids: [Int]
+                    if let wrapper = try? parsed([String:[Int]].self,raw),
+                       wrapper.count == 1, let selected = wrapper["selected"] {
+                        ids = selected
+                    } else { ids = try parsed([Int].self,raw) }
                     guard Set(ids).isSubset(of:available) else { throw ResearchFailure("编号不在本批。") }
                     return ids
                 }
-                bank += chosen
-                if tracking { stream.select(bank) }
+                return ids
             }
+            bank = selected.flatMap { $0 }
         }
         guard !bank.isEmpty else { throw ResearchFailure("无可用证据。") }
         func fit(_ ids:[Int],_ limit:Int) -> [Int] {
@@ -189,19 +194,33 @@ extension ResearchPipeline {
                 var entries = [String]()
                 for (i,text) in windows.enumerated() {
                     let label = windows.count > 1 ? "第\(i+1)/\(windows.count) 批" : ""
-                    entries.append(try await request(stage,prompt+schema,text,ask,progress,detail:label,validate:memo))
+                    if stage == .challenge && policy == .evidenceSetsWithCounter {
+                        let notes = try await collectBlind(batch:i,original:text,ask:ask,progress:progress)
+                        var part = ""
+                        for note in notes {
+                            let line = "E\(note.evidence) "+note.issue
+                            if part.count + line.count > 3900 { entries.append(part); part = "" }
+                            part += line+"\n"
+                        }
+                        if !part.isEmpty { entries.append(part) }
+                    } else {
+                        entries.append(try await request(stage,prompt+schema,text,ask,progress,detail:label,validate:memo))
+                    }
                 }
                 while entries.count > 1 {
                     var reduced = [String]()
                     for i in stride(from:0,to:entries.count,by:4) {
                         let group = entries[i..<min(i+4,entries.count)]
                         if group.count == 1 { reduced.append(group.first!); continue }
-                        reduced.append(try await request(stage,"综合各批笔记。保留关键反例、分歧和待核条件。"+schema,
+                        reduced.append(try await request(stage,"""
+                            综合各批笔记。按影响结论的争议点合并同类项，避免逐篇重抄。保留关键反例、分歧和待核条件。
+                            每条优先写判断、适用范围和最强反例，标注各自的原段号。建议 12 至 18 条，每条约 120 字，宁可少写背景也不删反例。
+                            """ + schema,
                             group.joined(separator:"\n"),ask,progress,detail:"汇合各批",validate:memo))
                     }
                     entries = reduced
                 }
-                let result = entries.first ?? ""
+                let result = entries.first ?? "本轮未标出明确反例，不能据此认定不存在反例。"
                 if tracking { stream.notes(result, counterexample:stage == .challenge) }
                 return result
             }

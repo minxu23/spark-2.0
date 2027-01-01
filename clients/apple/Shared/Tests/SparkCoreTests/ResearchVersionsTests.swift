@@ -166,7 +166,7 @@ extension ResearchVersionsTests {
                 if req.stage == .crossCheck {
                     gates += 1
                     if gates == 1 || (!fixed && gates == 2) {
-                        return #"{"status":"revise","reason":"请把范围限定在摘录，并修改洞见标题","chapters":[2]}"#
+                        return #"{"status":"revise","reason":"请把范围限定在摘录，并修改洞见标题","targets":["缺少对照"],"chapters":[2]}"#
                     }
                     #expect(req.context.contains("修改洞见标题"))
                     if !fixed { #expect(!req.context.contains("C2.1")) }
