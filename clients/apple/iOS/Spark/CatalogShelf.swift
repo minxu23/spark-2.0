@@ -198,7 +198,7 @@ struct CatalogShelf: View {
                     if form == .duo { Image(systemName: "viewfinder").accessibilityHidden(true) }
                     Text(words("专注", "Focus")).lineLimit(1)
                 }
-                .foregroundStyle(Color.sparkGreen)
+                .foregroundStyle(Color.tone(.accent))
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(.rect)
             }

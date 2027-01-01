@@ -239,7 +239,7 @@ struct MorningDetail: View {
                 }.overlay(alignment: .bottom) { Rule() }
             }
             HStack {
-                Text(verbatim: report.studyTitle).foregroundStyle(Color.sparkGreen).lineLimit(1)
+                Text(verbatim: report.studyTitle).foregroundStyle(Color.tone(.muted)).lineLimit(1)
                 Spacer()
                 Button("研究主题 →") { review(report, section: .materials) }.buttonStyle(RoomyButton())
             }.font(.footnote)

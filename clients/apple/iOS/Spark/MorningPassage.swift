@@ -52,7 +52,7 @@ struct MorningPassage: View {
             Text(highlighted).passageFace(18).lineSpacing(11).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Text(role).font(.footnote.weight(.semibold)).foregroundStyle(Color.sparkGreen)
+                Text(role).font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.muted))
                 Spacer()
                 Button("复核判断 →") {
                     place.review = .study(StudyDesk(archive: report.id, section: .overview, detail: .decisions))

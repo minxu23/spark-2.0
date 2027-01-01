@@ -31,7 +31,6 @@ struct AccountPage<Content: View>: View {
 struct AccountGroup<Content: View>: View {
     private let title: String?
     private let content: Content
-    @Environment(\.sparkForm) private var form
     @ScaledMetric(relativeTo: .headline) private var headingSize: CGFloat = 17
 
     init(_ title: String? = nil, @ViewBuilder content: () -> Content) {
@@ -48,10 +47,7 @@ struct AccountGroup<Content: View>: View {
                     .accessibilityAddTraits(.isHeader)
             }
             VStack(alignment: .leading, spacing: 0) { content }
-                .padding(.horizontal, form == .duo ? 0 : (form == .pad ? 16 : 10))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(form == .duo ? Color.clear : Color.tone(.side), in: RoundedRectangle(cornerRadius: 12))
-                .clipShape(RoundedRectangle(cornerRadius: form == .duo ? 0 : 12))
         }
     }
 }

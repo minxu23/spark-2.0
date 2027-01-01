@@ -394,7 +394,7 @@ struct CatalogArticleRow: View {
             } else {
                 HStack(spacing: 7) {
                     if let category = item.category, !category.isEmpty {
-                        Text(ShelfFilter(category: category).catalogTitle(locale)).foregroundStyle(Color.tone(.accent))
+                        Text(ShelfFilter(category: category).catalogTitle(locale))
                     }
                     if let away = item.away {
                         Text(away == .shared ? catalogWords(locale, "与我分享", "Shared with me") : catalogWords(locale, "云端", "Cloud"))
@@ -402,10 +402,8 @@ struct CatalogArticleRow: View {
                     if let source = item.source, !source.isEmpty { Text(verbatim: source).lineLimit(1) }
                     if let pages { Text(catalogWords(locale, "PDF · \(pages) 页", "PDF · \(pages) pages")).lineLimit(1) }
                     else if textOnly { Text(catalogWords(locale, "仅文字", "Text only")).lineLimit(1) }
-                    if let timestamp, timestamp > 0 {
-                        Spacer(minLength: 0)
-                        Text(verbatim: Self.calendarLabel(timestamp)).monospacedDigit().fixedSize()
-                    }
+                    if let timestamp, timestamp > 0 { Text(verbatim: day(timestamp)).monospacedDigit().fixedSize() }
+                    Spacer(minLength: 0)
                     if item.starred == true {
                         Image(systemName: "star.fill").foregroundStyle(Color.sparkStar).accessibilityLabel(catalogWords(locale, "已星标", "Starred"))
                     }
@@ -439,12 +437,13 @@ struct CatalogArticleRow: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private static func calendarLabel(_ seconds: Int) -> String {
-        let calendar = Calendar(identifier: .gregorian)
-        let date = Date(timeIntervalSince1970: Double(seconds))
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
-        let prefix = calendar.isDate(date, equalTo: .now, toGranularity: .year) ? "" : "\(parts.year ?? 0) / "
-        return prefix + String(format: "%02d / %02d", parts.month ?? 0, parts.day ?? 0)
+    /// 「今天」, 「昨天」 or 「12月31日」, and the year only for another one.
+    private func day(_ seconds: Int) -> String {
+        let calendar = Calendar.current, date = Date(timeIntervalSince1970: Double(seconds))
+        if calendar.isDateInToday(date) { return catalogWords(locale, "今天", "Today") }
+        if calendar.isDateInYesterday(date) { return catalogWords(locale, "昨天", "Yesterday") }
+        let isThisYear = calendar.isDate(date, equalTo: .now, toGranularity: .year), style = Date.FormatStyle(locale: locale).month(.abbreviated).day()
+        return catalogWords(locale, date.dateWords, date.formatted(isThisYear ? style : style.year()))
     }
 
     private var dateLabel: String? {
@@ -453,11 +452,7 @@ struct CatalogArticleRow: View {
         let calendar = Calendar.current
         let timestamp = Date(timeIntervalSince1970: Double(seconds))
         if calendar.isDateInToday(timestamp) { return timestamp.formatted(.dateTime.hour().minute().locale(locale)) }
-        if calendar.isDateInYesterday(timestamp) { return catalogWords(locale, "昨天", "Yesterday") }
-        if calendar.isDate(timestamp, equalTo: .now, toGranularity: .year) {
-            return timestamp.formatted(.dateTime.month(.twoDigits).day().locale(locale))
-        }
-        return timestamp.formatted(.dateTime.year(.twoDigits).month(.twoDigits).day().locale(locale))
+        return day(seconds)
     }
 }
 

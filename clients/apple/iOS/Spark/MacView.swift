@@ -2,35 +2,6 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// The person's own Mac under 「我的」: whether it is there, and how to add it.
-struct MacSection: View {
-    let mac: MacSync
-    let add: () -> Void
-
-    var body: some View {
-        Section {
-            if mac.isPaired {
-                CardLink { MacView(mac: mac).subPage() } label: { LabeledContent(mac.name.isEmpty ? "我的 Mac" : mac.name, value: state) }
-            } else {
-                if let problem = mac.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)).padding(.vertical, 4) }
-                Button("和我的 Mac 同步", action: add)
-            }
-        } header: {
-            CardHead("我的 Mac")
-        } footer: {
-            if !mac.isPaired { FormWords("在 Mac 的「我的 → 资料与同步」里打开「同步到手机和平板」，再扫描那里的二维码。") }
-        }
-        .listRowBackground(Color.tone(.soft))
-    }
-
-    private var state: String {
-        if let progress = mac.progress { return "\(progress.done) / \(progress.all)篇" }
-        if mac.problem != nil { return "需要处理" }
-        if mac.isWaiting || mac.isWorking && mac.last == nil { return "正在同步" }
-        return mac.last.map(\.syncWords) ?? "已连接"
-    }
-}
-
 /// What came from the Mac last, what is on its way, and what was left out.
 struct MacView: View {
     let mac: MacSync

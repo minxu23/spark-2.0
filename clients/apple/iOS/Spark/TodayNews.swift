@@ -80,11 +80,10 @@ struct TodayBriefHeading: View {
     var body: some View {
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-        let day = Calendar.current.dateComponents([.month, .day], from: date)
         layout {
-            Text(title).fontWeight(.semibold).foregroundStyle(Color.sparkAmber)
+            Text(title).fontWeight(.semibold).foregroundStyle(Color.tone(.ink))
                 .accessibilityAddTraits(.isHeader)
-            Text("\(day.month ?? 1) 月 \(day.day ?? 1) 日").monospacedDigit().foregroundStyle(Color.tone(.muted))
+            Text(date.dayWords).monospacedDigit().foregroundStyle(Color.tone(.muted))
         }
         .font(.footnote)
         .frame(minHeight: 44, alignment: .leading)

@@ -27,7 +27,7 @@ struct MorningPage: View {
                             HStack(spacing: 5) {
                                 if form != .phone { Image(systemName: "viewfinder") }
                                 Text("专注阅读").lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                            }.frame(minWidth: 44, minHeight: 44).foregroundStyle(Color.sparkGreen).layoutPriority(1)
+                            }.frame(minWidth: 44, minHeight: 44).foregroundStyle(Color.tone(.accent)).layoutPriority(1)
                                 .contentShape(.rect)
                         }
                     }
@@ -507,7 +507,7 @@ struct MorningHighlights: View {
             Button { open(left.item) } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("接着读").font(.footnote.weight(.semibold)).foregroundStyle(Color.sparkGreen)
+                        Text("接着读").font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.muted))
                         Spacer()
                         if let part {
                             ProgressView(value: part).frame(width: 48)
