@@ -26,6 +26,8 @@ private actor PersonalService {
     /// The person has no room left.
     var full = false
     var earlier = [[String: Any]](), report: [[String: Any]]?
+    /// The service cannot say whether an article is a report.
+    var reportsFail = false
     /// Another device writes these just before the next save arrives.
     var rival: String?
 
@@ -64,6 +66,7 @@ private actor PersonalService {
             return try reply(200, ["version": readingVersion])
         case "reading_earlier": return try reply(200, ["rev": rev, "version": readingVersion, "more": false, "items": earlier])
         case "report_get":
+            if reportsFail { return try reply(500, ["error": "unavailable"]) }
             guard let report else { return try reply(404, ["error": "not_found"]) }
             let after = input["after"] as? Int ?? 0, last = after + 1 == report.count
             return try reply(200, ["id": "a", "title": "标题", "rev": rev, "sources": [report[after]], "next": last ? NSNull() as Any : after + 1])
@@ -814,6 +817,19 @@ private actor PersonalService {
         await service.set { $0.rev = 3 }
         await open(page)
         #expect(page.place == 0 && page.record.own == 2)
+    }
+
+    @Test func anOfflineCopyStaysWhenTheServiceDoesNotSayWhatItIs() async throws {
+        let service = PersonalService(), connection = try await phone(service, store: MemoryStore(), remember: true, more: ["reports": ["version": 1, "save": true] as [String: any Sendable]])
+        connection.offline.turn(true)
+        await connection.page(.sample("a")).open()
+        #expect(connection.offline.entries.count == 1)
+        await service.set { $0.rev = 2; $0.reportsFail = true }
+        await connection.checkOffline()
+        #expect(connection.offline.entries.map(\.rev) == [1])
+        await service.set { $0.reportsFail = false }
+        await connection.checkOffline()
+        #expect(connection.offline.entries.map(\.rev) == [2])
     }
 
     @Test func reportsAreNotKeptOffline() async throws {

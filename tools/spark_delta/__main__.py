@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from .run import conflict_list, rollback, run
+from .run import conflict_list, links, rollback, run
 from .store import initialize
 
 
@@ -25,6 +25,7 @@ def main():
     commands.add_parser("conflicts")
     commands.add_parser("keep-current").add_argument("choice", nargs=3, metavar="BATCH_ID_FIELD")
     commands.add_parser("apply").add_argument("--expect", required=True)
+    commands.add_parser("links").add_argument("--output", type=Path, required=True)
     for command in ("rollback", "recover"):
         commands.add_parser(command).add_argument("batch")
     args = parser.parse_args()
@@ -32,6 +33,8 @@ def main():
         result = initialize(args.source, args.target, args.state, args.records)
     elif args.command in ("rollback", "recover"):
         result = rollback(args.state, args.batch, args.command == "recover")
+    elif args.command == "links":
+        result = links(args.state, args.output)
     elif args.command in ("conflicts", "keep-current"):
         result = conflict_list(args.state, getattr(args, "choice", None))
     else:

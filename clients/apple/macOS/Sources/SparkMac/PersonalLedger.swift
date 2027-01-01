@@ -41,7 +41,7 @@ struct PersonalLedger: Codable, Equatable, Sendable {
     }
 
     /// Another number when articles are made in another way, so that everything is looked at again.
-    static let rules = 3
+    static let rules = 4
     /// A file that is being replaced or moved is missing for a moment. So long it has to be gone.
     static let patience = 600
     /// So many at once are rather a disk or a folder that is not there.
@@ -161,6 +161,31 @@ struct PersonalLedger: Codable, Equatable, Sendable {
         let ids = Set(held ?? [])
         for index in rows.indices where ids.contains(rows[index].id) && rows[index].missing != nil { rows[index].isGone = true }
         held = nil
+    }
+
+    /// The same record for a library that the migration tool made of this one. The names on the phones stay, so nothing comes twice.
+    /// A row finds its article by the number there. Until then it has no file, and what has none never counts as deleted.
+    /// Of several rows that became one article the first named in `primary` goes on with it. The others count as deleted, so a phone
+    /// puts its unchanged copies of them aside.
+    func moved(_ numbers: [String: String], primary: [String: String]) -> Self {
+        var result = self, taken = Set<String>()
+        let order = rows.indices.sorted { one, other in
+            func isPrimary(_ index: Int) -> Bool {
+                rows[index].documents.contains { document in numbers[document.path].map { primary[$0] == document.path } == true }
+            }
+            let (a, b) = (isPrimary(one), isPrimary(other))
+            return a != b ? a : one < other
+        }
+        for index in order {
+            let number = rows[index].documents.lazy.compactMap { numbers[$0.path] }.first
+            let isFirst = number.map { taken.insert($0).inserted } ?? false
+            result.rows[index].sparkID = isFirst ? number : nil
+            if number != nil, !isFirst { result.rows[index].isGone = true }
+            result.rows[index].documents = []
+            (result.rows[index].missing, result.rows[index].brought) = (nil, nil)
+        }
+        result.held = nil
+        return result
     }
 
     /// What a cable brought to the phone before. Its rows get their documents when the library is read.

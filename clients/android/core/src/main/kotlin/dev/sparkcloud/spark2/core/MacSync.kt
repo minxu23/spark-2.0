@@ -156,9 +156,11 @@ class MacSync internal constructor(internal val session: MobileSession, internal
     init { load() }
 
     /** A phone that opens to the width of a tablet has room for files that a narrow one leaves on the Mac. */
+    private var isRoomy = false
     var takesLarge: Boolean
         get() = contents.takesLarge
         set(value) {
+            isRoomy = value
             if (!load() || value == contents.takesLarge) return
             // The list is gone through again, for the files that were left out.
             contents.takesLarge = value
@@ -179,6 +181,25 @@ class MacSync internal constructor(internal val session: MobileSession, internal
         isLoaded = true
         _state.update { it.copy(name = contents.name, last = contents.last, feeds = FeedState(contents.syncsFeeds, contents.feeds.size)) }
         return true
+    }
+
+    private fun isDamaged(data: ByteArray) = decodeOrNull<Contents>(String(data)) == null &&
+        ((decodeOrNull<JsonObject>(String(data))?.get("version") as? JsonPrimitive)?.content?.toIntOrNull() ?: 1) == 1
+
+    /**
+     * A record that makes no sense is laid aside when the person pairs again. Nothing in it is their own. Both sides are then compared
+     * by what they have, and what one of them lacks does not count as deleted. One of a newer Spark, or that cannot be read now, stays.
+     */
+    private fun startAnew() {
+        if (load()) return
+        try {
+            val data = file.contents() ?: return
+            if (!isDamaged(data)) return
+            File(folder, "pairs-damaged-${session.now()}.json").replace(data)
+            contents = Contents(takesLarge = isRoomy)
+            save()
+            isLoaded = true
+        } catch (_: IOException) {} catch (_: LocalLibrary.Problem) {}
     }
 
     internal fun save() {
@@ -218,6 +239,7 @@ class MacSync internal constructor(internal val session: MobileSession, internal
             session.scope.launch { try { former.leave() } catch (_: ReadingProblem) {} }
         }
         if (!device.save(new)) return false
+        startAnew()
         round?.cancel()
         client = null
         _state.update { it.copy(isPaired = true, problem = null, isAway = false) }
@@ -286,7 +308,9 @@ class MacSync internal constructor(internal val session: MobileSession, internal
 
     private suspend fun work() {
         if (!load()) {
-            _state.update { it.copy(problem = "读不出这部手机的同步记录，已保留原文件。请检查存储空间或更新 Spark 后再试。") }
+            val damaged = try { file.contents()?.let(::isDamaged) == true } catch (_: IOException) { false }
+            _state.update { it.copy(problem = if (damaged) "这部手机的同步记录坏了。请在 Mac 上重新扫码配对，两边的内容会重新比对，都不会删掉。"
+                else "读不出这部手机的同步记录，已保留原文件。请检查存储空间或更新 Spark 后再试。") }
             return
         }
         if (client == null) {
@@ -510,7 +534,9 @@ class MacSync internal constructor(internal val session: MobileSession, internal
             if (!known.isCurrent) return true
             contents.pairs[row.id] = Shared(text = row.text, rev = entry.rev, base = beginning, content = own.content + own.files)
         } else {
-            contents.pairs[row.id] = Shared(text = if (known.isCurrent) row.text else "", rev = 0, base = beginning, isHeld = !known.isCurrent)
+            // Never the present token of the Mac as the base of an upload: the older text here would take the place of a newer one there.
+            // What both had says with an empty token that these are two texts. Something older that was known is no comparison.
+            contents.pairs[row.id] = Shared(rev = 0, base = beginning, isHeld = true, content = if (known.isCurrent) known.content + known.files else null)
         }
         return false
     }
@@ -528,6 +554,7 @@ class MacSync internal constructor(internal val session: MobileSession, internal
         val own = if (entry == null) null else library.digests(row.id)
         if (entry != null && own != null) {
             if (own.content == known.content && own.files == known.files) {
+                library.redescribe(new)
                 contents.pairs[row.id] = pair.copy(text = new.text, rev = if (isNew || entry.rev == pair.rev) entry.rev else 0, isHeld = false, content = own.content + own.files)
                 return true
             }

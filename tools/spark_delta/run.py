@@ -185,6 +185,49 @@ def conflict_list(state, keep=None):
         ]
 
 
+def links(state, output):
+    """Write down which article each old text became, so that Spark can take its own records along.
+
+    Spark keeps reading positions, marks and what the phones have by path. It reads this list once, when
+    the new library is opened in place of the old one. Neither library is written to."""
+    with locked(state) as (db, old, new):
+        require(not list(state.glob("*/pending")), "请先恢复中断的批次")
+        folder = output.parent
+        require(output.is_absolute() and folder.resolve() == folder and folder.is_dir(), "输出目录不存在或含链接")
+        require(not any(root == folder or root in folder.parents for root in (old, new)), "对照表不能放进资料库")
+        plan = Plan(db, old, new, uuid.uuid4().hex).run()
+        db.rollback()
+        require(not plan.writes, "旧库还有内容没有补进新库，请先执行 apply")
+        present = {uid for uid, path in db.execute("SELECT uid,path FROM docs") if resolve(new, path).is_file()}
+        numbers, skipped = {}, []
+        for (path,) in db.execute("SELECT path FROM sources WHERE uid IS NULL AND absent=0 ORDER BY path"):
+            if path.endswith(".md"):
+                skipped.append(path)
+        unassigned = len(skipped)
+        for path, uid in db.execute("SELECT path,uid FROM sources WHERE uid IS NOT NULL ORDER BY path"):
+            if not path.endswith(".md"):
+                continue
+            if uid in present:
+                numbers[path] = uid
+            else:
+                skipped.append(path)
+        # Spark remembers a page for a PDF and nothing for other files.
+        files = {
+            path: json.loads(places)
+            for path, places in db.execute("SELECT path,destinations FROM assets ORDER BY path")
+            if path.lower().endswith(".pdf")
+        }
+        data = {"version": 1, "from": str(old), "to": str(new), "numbers": numbers, "files": files, "skipped": skipped}
+        safe_write(output, pack(data).encode())
+        return {
+            "texts": len(numbers),
+            "articles": len(set(numbers.values())),
+            "missing_in_new": len(skipped) - unassigned,
+            "unassigned": unassigned,
+            "pdfs": len(files),
+        }
+
+
 def run(state, token=None):
     with locked(state) as (db, old, new):
         require(not list(state.glob("*/pending")), "上批次中断，请先执行 recover")

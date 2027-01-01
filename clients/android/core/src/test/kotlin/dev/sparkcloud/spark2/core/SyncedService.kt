@@ -17,6 +17,8 @@ import kotlinx.serialization.json.jsonPrimitive
 class SyncedService : Transport {
     /** An older service does not say in its lists which version the notes have. */
     var tellsVersions = true
+    /** The service cannot say whether an article is a report. */
+    var reportsFail = false
     /** What an episode says besides its text. */
     var summary = ""
 
@@ -119,7 +121,7 @@ class SyncedService : Transport {
             "visit" -> reply(mapOf("since" to visited, "count" to 0))
             "versions" -> reply(input.getValue("ids").jsonArray.map { it.jsonPrimitive.content }.filter { articles[it]?.archived == false }.associateWith { articles.getValue(it).rev })
             "pull" -> reply(mapOf("items" to articles.toSortedMap().map { (id, one) -> mapOf("id" to id, "title" to one.title, "rev" to one.rev, "owner" to "owner", "archived" to one.archived) }, "next" to null))
-            "report_get" -> if (id in reports) reply(mapOf("id" to id)) else refusal(404, "not_found")
+            "report_get" -> if (reportsFail) refusal(500, "unavailable") else if (id in reports) reply(mapOf("id" to id)) else refusal(404, "not_found")
             "read" -> when {
                 article == null -> refusal(404, "not_found")
                 id in endless -> throw ReadingProblem(Kind.LOST)

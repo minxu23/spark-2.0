@@ -94,6 +94,47 @@ import Foundation
         #expect(Set(again.categoryItems.map(\.title)) == ["演讲", "只有总结的大会"])
     }
 
+    @Test func theMigratedLibraryIsJudgedByItsClassAndNotByItsFolders() async throws {
+        let root = try WorkflowTests().root()
+        let spark = root.appendingPathComponent("Spark")
+        func put(_ path: String, _ title: String, _ material: String, _ order: Int? = nil) throws {
+            let url = spark.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let kind = path.prefix(2), place = path.split(separator: "/")[1]
+            try """
+            ---
+            spark_id: \(UUID().uuidString.lowercased())
+            title: "\(title)"
+            kind: "\(kind)"
+            source: "\(place)"
+            \(order.map { "agenda_order: \($0)\n" } ?? "")资料分类: "\(material)"
+            资料体检: "可用"
+            ---
+
+            # \(title)
+
+            合成正文。
+
+            """.write(to: url, atomically: true, encoding: .utf8)
+        }
+        try put("播客/合成节目/20261201 单集.md", "单集", "访谈与对谈")
+        try put("播客/合成节目/合成节目 综述.md", "节目的综述", "节目综述")
+        try put("播客/合成节目/主题/题.md", "节目的专题", "专题综述")
+        try put("会议/合成大会/开场.md", "开场", "会议发言", 1)
+        try put("会议/合成大会/合成专题/演讲.md", "演讲", "技术演讲", 2)
+        try put("会议/合成大会/合成专题/专题.md", "大会的专题", "专题综述")
+        try put("会议/合成大会/综述.md", "大会的综述", "大会综述", 0)
+
+        let library = try await LocalLibrary.load(try await LocalLibrary.scan(try LibraryLocation(spark)))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("MaterialClass.\(UUID())")))
+        let workspace = Workspace(local: library, defaults: defaults)
+        func titles(_ isOne: (Article) -> Bool) -> Set<String> { Set(workspace.articles.filter(isOne).map(\.title)) }
+        #expect(titles(\.isShowSummary) == ["节目的综述"] && titles(\.isRoundup) == ["节目的专题"])
+        #expect(titles(\.isMeetingSummary) == ["大会的专题", "大会的综述"])
+        #expect(workspace.unreadByKind["播客"] == 1 && workspace.unreadByKind["会议"] == 2)
+        #expect(Set(TodayEdition(workspace).updates.map(\.title)) == ["单集", "开场", "演讲"])
+    }
+
     @Test func commentsAndTheFoldersOfSpark1AreNotShown() {
         #expect(Article.shelfSummary(["<!-- made-by-a-program\nkey: 1\n-->\n合成正文。"], title: "题") == "合成正文。")
         #expect(Article.shelfSummary(["<!-- cut off\nkey: 1"], title: "题") == "")

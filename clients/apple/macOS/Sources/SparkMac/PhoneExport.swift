@@ -151,14 +151,28 @@ enum PhoneExport {
     }
 
     private static func place(of article: Article) -> PhoneCopy.Place? {
-        article.documents.first.flatMap { place($0.path, isOverview: $0.markdown.contains(/^#+ 大会总结[ \t]*$/.anchorsMatchLineEndings())) }
+        article.documents.first.flatMap {
+            place($0.path, isOverview: $0.markdown.contains(/^#+ 大会总结[ \t]*$/.anchorsMatchLineEndings()),
+                  material: article.meta.materialClass, order: article.meta.agendaOrder)
+        }
     }
 
     /// The place of an article in its meeting or its show, by the folders of Spark 1.0: `会议/<meeting>/<track>/speech/012_Title.md`.
-    static func place(_ path: String, isOverview: Bool) -> PhoneCopy.Place? {
+    /// The migrated library keeps a talk as `会议/<meeting>/<track>/Title.md`. Its files say what they are in `material`, and their number in `order`.
+    static func place(_ path: String, isOverview: Bool, material: String? = nil, order: Int? = nil) -> PhoneCopy.Place? {
         var parts = path.components(separatedBy: "/")
         if parts.first == "Spark" { parts.removeFirst() }
         guard parts.count > 2, ["会议", "播客"].contains(parts[0]), let file = parts.last else { return nil }
+        if let material {
+            var place = PhoneCopy.Place(source: parts[1])
+            if parts[0] == "会议", parts.count > 3 { place.track = parts[2] }
+            switch material {
+            case "大会综述", "节目综述": (place.track, place.role) = (nil, MeetingRole.overview.rawValue)
+            case "专题综述": place.role = (place.track == nil ? MeetingRole.theme : .index).rawValue
+            default: place.number = order.flatMap { $0 > 0 ? $0 : nil }
+            }
+            return place
+        }
         let name = (file as NSString).deletingPathExtension, isOld = parts[2] == "旧版产物"
         let folders = parts[2..<(parts.count - 1)].filter { $0 != "旧版产物" && $0 != "根目录遗留" }, texts = ["speech", "notes", "transcripts"]
         let isTalk = folders.contains(where: texts.contains)

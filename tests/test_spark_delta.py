@@ -11,7 +11,7 @@ from tools.spark_delta.markdown import (
     front,
     stable_id,
 )
-from tools.spark_delta.run import conflict_list, rollback, run
+from tools.spark_delta.run import conflict_list, links, rollback, run
 from tools.spark_delta.store import ROOTS, initialize, scan
 
 URL = "https://www.youtube.com/watch?v=abcdefghijk"
@@ -76,6 +76,25 @@ class Migration(unittest.TestCase):
     def test_noop(self):
         self.assertEqual(self.apply()["batch"], None)
         self.assertEqual(self.apply()["files_written"], 0)
+
+    def test_links_name_the_article_of_every_old_text(self):
+        out = self.state.parent / "library-links.json"
+        before = scan(self.old, True), scan(self.new)
+        self.assertEqual(links(self.state, out)["texts"], 2)
+        data = json.loads(out.read_text())
+        self.assertEqual(data["numbers"], {NOTES: UID, SPEECH: UID})
+        self.assertEqual((data["from"], data["to"]), (str(self.old), str(self.new)))
+        self.assertEqual(data["skipped"], [])
+        self.assertEqual(before, (scan(self.old, True), scan(self.new)))
+        # A list that was made too early would leave the new texts behind.
+        put(self.old, CAP, self.old_data[CAP])
+        with self.assertRaises(ValueError):
+            links(self.state, out)
+        self.apply()
+        self.assertEqual(links(self.state, out)["texts"], 3)
+        self.assertEqual(json.loads(out.read_text())["numbers"][CAP], UID)
+        with self.assertRaises(ValueError):
+            links(self.state, self.new / "links.json")
 
     def test_move_edit_add_caption_and_rollback(self):
         p = "播客/访谈/20260102 手工改名.md"

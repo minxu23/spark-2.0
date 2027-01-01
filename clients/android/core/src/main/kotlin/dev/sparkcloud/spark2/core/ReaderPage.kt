@@ -497,8 +497,12 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
             history.load()
         }
         if (!connection.ended && state.value.document === document && item.kind == ResourceKind.DOC) {
-            if (isReport == false) connection.session.offline.keep(connection, document)
-            else connection.session.offline.remove(item.id)
+            when {
+                document.owner != connection.info.member || isReport == true -> connection.session.offline.remove(item.id)
+                isReport == false -> connection.session.offline.keep(connection, document)
+                // The service did not say. The copy that was allowed before stays as it is.
+                else -> {}
+            }
         }
         connection.session.opened(this, document, isReport == true)
         connection.sync.settle(item.key, this)

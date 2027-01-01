@@ -26,7 +26,7 @@ import org.junit.Test
 private inline fun <reified T> reply(value: T) = Transport.Reply(200, MacShare.format.encodeToString(value))
 
 internal class FakeMac : Transport {
-    class Article(var body: String, var title: String = "合成文章", val files: MutableMap<String, ByteArray> = linkedMapOf(), val link: String? = null)
+    class Article(var body: String, var title: String = "合成文章", val files: MutableMap<String, ByteArray> = linkedMapOf(), val link: String? = null, var role: String? = null)
 
     var downloadOnly = false
     var library = "one"
@@ -58,7 +58,7 @@ internal class FakeMac : Transport {
     private fun made(id: String): MacShare.Article? = articles[id]?.let { one ->
         val files = one.files.map { MacShare.File(it.key, fingerprint(it.value), it.value.size.toLong()) }
         val new = MacShare.Article(id, "", one.title, "剪藏", "", one.body.take(20), one.body, files, created = 1_790_000_000, updated = 1_790_000_000)
-        MacShare.Article(id, fingerprint((new.known.content + new.known.files).toByteArray()).take(32), one.title, "剪藏", "", new.summary, one.body, files, created = new.created, updated = new.updated, published = one.link?.let { new.created }, link = one.link)
+        MacShare.Article(id, fingerprint((new.known.content + new.known.files + one.role.orEmpty()).toByteArray()).take(32), one.title, "剪藏", "", new.summary, one.body, files, created = new.created, updated = new.updated, published = one.link?.let { new.created }, link = one.link, role = one.role)
     }
 
     private fun token(state: MacShare.State?) = if (state == null) "" else fingerprint(MacShare.format.encodeToString(state).toByteArray()).take(32)
@@ -270,6 +270,80 @@ class MacSyncTest {
         assertTrue(mac.asked.isEmpty())
         assertTrue(session.mac!!.state.value.problem != null)
         assertEquals(null, session.mac!!.state.value.last)
+    }
+
+    @Test fun pairingAgainLaysADamagedLedgerAsideAndNothingIsLost() = runTest {
+        for (id in listOf("mac-a", "mac-b")) {
+            mac.articles[id] = FakeMac.Article("这里很重要。", id)
+            mac.states[id] = MacShare.State(listOf(MacShare.Mark("t:1", "重要", 0, 1, "批注")), "想法", listOf("标签"), starred = true)
+        }
+        sync(phone())
+        val file = File(root, "Local/Mac/pairs.json")
+        file.writeText("{")
+        val session = phone()
+        val transfer = session.mac!!
+        sync(session)
+        assertTrue("重新扫码" in transfer.state.value.problem!!)
+        assertTrue(transfer.adopt(SavedDevice(ServiceMode.PERSONAL, ServiceRoute(listOf("https://synthetic.local:18764"), "0f".repeat(32)), "again")))
+        mac.changes.clear(); mac.notes.clear()
+        repeat(2) { sync(session) }
+        assertEquals(null, transfer.state.value.problem)
+        assertTrue(transfer.state.value.last != null)
+        assertEquals(listOf("{"), file.parentFile.listFiles()!!.filter { it.name.startsWith("pairs-damaged") }.map { it.readText() })
+        // Neither side threw anything away, and no mark was taken back on the Mac.
+        assertTrue(mac.changes.isEmpty())
+        for (id in listOf("mac-a", "mac-b")) {
+            assertEquals(false, session.library!!.entry(id)!!.archived)
+            assertEquals(listOf("重要"), session.store.record(key(id)).highlights.map { it.quote })
+        }
+        assertTrue(mac.notes.none { it.toString().contains("remove") && it.toString().contains("t:1") })
+    }
+
+    @Test fun anotherKindReachesThePhoneAlsoWhenTheTextIsTheSame() = runTest {
+        mac.articles["mac-a"] = FakeMac.Article("正文。")
+        val session = phone()
+        sync(session)
+        val before = session.library!!.entry("mac-a")!!
+        mac.articles.getValue("mac-a").role = "overview"
+        sync(session)
+        assertEquals(before.copy(role = "overview"), session.library!!.entry("mac-a"))
+        assertTrue(mac.changes.isEmpty())
+    }
+
+    @Test fun pairingAgainKeepsTheRoomForLargeFiles() = runTest {
+        val file = File(root, "Local/Mac/pairs.json")
+        file.parentFile.mkdirs()
+        file.writeText("{")
+        val transfer = phone().mac!!
+        transfer.takesLarge = true
+        assertTrue(transfer.adopt(SavedDevice(ServiceMode.PERSONAL, ServiceRoute(listOf("https://synthetic.local:18764"), "0f".repeat(32)), "again")))
+        assertTrue(transfer.takesLarge)
+    }
+
+    @Test fun pairingAgainLeavesTheLedgerOfANewerSpark() = runTest {
+        val file = File(root, "Local/Mac/pairs.json")
+        file.parentFile.mkdirs()
+        file.writeText("""{"version":2,"pairs":[]}""")
+        val session = phone()
+        assertTrue(session.mac!!.adopt(SavedDevice(ServiceMode.PERSONAL, ServiceRoute(listOf("https://synthetic.local:18764"), "0f".repeat(32)), "again")))
+        sync(session)
+        assertEquals("""{"version":2,"pairs":[]}""", file.readText())
+        assertTrue(mac.asked.none { it == "library" })
+    }
+
+    @Test fun anOldTextWithoutItsRecordNeverTakesThePlaceOfTheNewOneOnTheMac() = runTest {
+        mac.articles["mac-a"] = FakeMac.Article("旧的正文。")
+        sync(phone())
+        File(root, "Local/Mac/pairs.json").delete()
+        // Another device got the new text meanwhile, so the Mac knows it as the present one.
+        mac.articles["mac-a"] = FakeMac.Article("新的正文。")
+        mac.known["mac-a"] = MacShare.Known(LocalLibrary.digest("合成文章", "新的正文。"), LocalLibrary.fileDigest(emptyList()), true)
+        val session = phone()
+        repeat(2) { sync(session) }
+        assertTrue(mac.changes.isEmpty())
+        assertEquals("新的正文。", mac.articles.getValue("mac-a").body)
+        assertEquals("旧的正文。", session.library!!.whole("mac-a")!!.body)
+        assertEquals(listOf("mac-a"), session.mac!!.state.value.held.map { it.id })
     }
 
     @Test fun leavingWhileTheMacPreparesClearsProgressAndAllowsAnImmediateRetry() = runTest {

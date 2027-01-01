@@ -96,11 +96,17 @@ extension Article {
         default: "刚刚"
         }
     }
+    /// The migrated library has other folders and says itself what a file is. Only one that does not is judged by folder and heading.
     /// What Spark 1.0 wrote about one theme of several episodes. It stays with its programme and is no episode of it.
-    var isRoundup: Bool { kind == "播客" && documents.first?.path.split(separator: "/").dropLast().contains("topics") == true }
+    var isRoundup: Bool {
+        guard kind == "播客" else { return false }
+        if let material = meta.materialClass { return material == "专题综述" }
+        return documents.first?.path.split(separator: "/").dropLast().contains("topics") == true
+    }
     /// What Spark 1.0 wrote about a whole programme, as `播客/节目/节目.md` under 「节目总结」. It is no episode of it.
     var isShowSummary: Bool {
         guard kind == "播客", let document = documents.first else { return false }
+        if let material = meta.materialClass { return material == "节目综述" }
         let path = document.path.split(separator: "/")
         guard path.count >= 3, path[path.count - 3] == "播客", path[path.count - 1] == path[path.count - 2] + ".md" else { return false }
         return document.markdown.split(whereSeparator: \.isNewline).contains {
@@ -111,6 +117,7 @@ extension Article {
     /// talks are in `speech`, `notes` and `transcripts`, theme pages in `topics`, and a summary or guide bears the name of its folder.
     var isMeetingSummary: Bool {
         guard kind == "会议", let document = documents.first else { return false }
+        if let material = meta.materialClass { return material == "大会综述" || material == "专题综述" }
         let path = document.path.split(separator: "/")
         guard path.count >= 3, path.contains("会议"), !["speech", "notes", "transcripts"].contains(path[path.count - 2]) else { return false }
         if meta.agendaOrder == 0 || path.dropLast().contains("topics") || path[path.count - 1] == path[path.count - 2] + ".md" { return true }

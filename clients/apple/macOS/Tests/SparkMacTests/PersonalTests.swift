@@ -62,6 +62,20 @@ struct PersonalLedgerTests {
         #expect(other.rows.count == 3)
     }
 
+    @Test func aMigratedLibraryKeepsTheNamesOnThePhone() {
+        var ledger = PersonalLedger()
+        _ = ledger.match([source("甲.md", "1"), source("乙一.md", "2"), source("乙二.md", "3"), source("丙.md", "4")])
+        let ids = ledger.rows.map(\.id)
+        var moved = ledger.moved(["甲.md": "N1", "乙一.md": "N2", "乙二.md": "N2"], primary: ["N1": "甲.md", "N2": "乙二.md"])
+        // Two that became one: the other copy goes away. What has no article stays as it is.
+        #expect(moved.rows.map(\.isGone) == [nil, true, nil, nil])
+        let found = moved.match([source("新/甲.md", "10", number: "N1"), source("新/乙.md", "20", number: "N2")])
+        #expect(moved.rows.map(\.id) == ids && Set(found.values) == [0, 2])
+        moved.bury(but: Set(found.values), now: 0) { _ in false }
+        moved.bury(but: Set(found.values), now: 10_000) { _ in false }
+        #expect(moved.rows.map(\.isGone) == [nil, true, nil, nil] && moved.held == nil)
+    }
+
     @Test func aDeletionWaitsAndManyAreAskedAbout() {
         var ledger = PersonalLedger()
         _ = ledger.match((0..<100).map { source("\($0).md", "\($0)") })

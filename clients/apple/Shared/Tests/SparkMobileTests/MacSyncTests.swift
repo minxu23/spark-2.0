@@ -555,6 +555,17 @@ actor FakeMac {
         #expect(try await !library.receiveSummary(change, over: baseline))
         #expect(try await library.receiveSummary(change, over: local))
         #expect(try await library.entry(id) == local)
+        // Another kind of text is taken over, and the summary that was written here stays.
+        (change.role, change.track, change.number) = ("overview", "甲组", 0)
+        #expect(try await library.receiveSummary(change, over: local))
+        let now = try #require(try await library.entry(id))
+        #expect(now.role == "overview" && now.track == "甲组" && now.number == 0 && now.summary == local.summary && now.rev == local.rev)
+    }
+
+    @Test func aDayWithoutATimeIsTheSameDay() {
+        let day = Int(Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_790_000_000)).timeIntervalSince1970)
+        #expect(LocalLibrary.isSameDay(day, day + 30_000) && !LocalLibrary.isSameDay(day, day - 30_000))
+        #expect(!LocalLibrary.isSameDay(day + 30_000, day + 30_060))
     }
 
     @Test func theSummaryOfTheMacStaysWhenOnlyTheTextChanged() async throws {

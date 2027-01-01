@@ -35,7 +35,10 @@ final class LibrarySession {
     var busy: Bool { choosing || phase != nil }
     var stopping: Bool { if case .stopping = phase { true } else { false } }
 
-    init(defaults: UserDefaults? = .standard) { self.defaults = defaults }
+    /// Where the list of a migration lies, and what the phones have.
+    private let moves: PersonalStore
+
+    init(defaults: UserDefaults? = .standard, moves: PersonalStore = .own) { (self.defaults, self.moves) = (defaults, moves) }
 
     func restore() {
         guard !started else { return }
@@ -168,6 +171,13 @@ final class LibrarySession {
                         jobs.service.resume()
                         throw LibraryIssue.changed
                     }
+                }
+            }
+            // Before the library is read for the first time, or its marks would seem to be gone.
+            if let defaults, !MediaWindowCheck.requested {
+                do { try LibraryMove.carry(to: library, from: workspace.local?.location, defaults: defaults, store: moves) } catch {
+                    workspace.jobs?.service.resume()
+                    throw error
                 }
             }
             workspace.services = []

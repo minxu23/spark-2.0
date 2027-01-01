@@ -967,6 +967,16 @@ public actor LocalLibrary {
         return entries.values.filter { $0.link == link && !$0.archived && !known.contains($0.id) && ($0.origin == nil || $0.origin == origin) }.map(\.id).min()
     }
 
+    /// The Mac knows some dates without a time and sends the beginning of the day, where the subscription has the minute.
+    static func isSameDay(_ one: Int, _ other: Int) -> Bool {
+        [TimeZone.current, .gmt].contains { zone in
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            let dates = [one, other].map { Date(timeIntervalSince1970: Double($0)) }
+            return dates.contains { calendar.startOfDay(for: $0) == $0 } && calendar.isDate(dates[0], inSameDayAs: dates[1])
+        }
+    }
+
     /// The one article of a subscription here that an article of the Mac is the same as. Nil when that is not certain.
     /// Some feeds give all their articles one link. A shared date alone is not sufficient.
     func twin(of new: MacShare.Article) throws -> Entry? {
@@ -976,7 +986,7 @@ public actor LocalLibrary {
         guard same.count == 1, let one = same.first, one.feed != nil, one.origin == nil else { return nil }
         guard !one.title.isEmpty, one.title == new.title else { return nil }
         if let own = one.published, let there = new.published {
-            guard own == there else { return nil }
+            guard own == there || Self.isSameDay(own, there) else { return nil }
         } else {
             // An undated recurring digest can reuse both the headline and the link.
             guard !new.body.isEmpty, one.page == nil,
@@ -1091,6 +1101,11 @@ public actor LocalLibrary {
     func receiveSummary(_ new: MacShare.Article, over expected: Entry) throws -> Bool {
         try Task.checkCancellation()
         guard var entry = try entry(new.id), entry == expected, !entry.archived else { return false }
+        // What kind of text it is, and its place in a meeting, can change while the text stays.
+        if entry.origin == PhoneCopy.origin, (entry.category, entry.source, entry.track, entry.number, entry.role) != (new.category, new.source, new.track, new.number, new.role) {
+            (entry.category, entry.source, entry.track, entry.number, entry.role) = (new.category, new.source, new.track, new.number, new.role)
+            try save(entry)
+        }
         guard entry.origin == PhoneCopy.origin, entry.writer == nil || entry.writer == "Spark 1.0",
               !new.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               entry.summary.short(160) != new.summary else { return true }

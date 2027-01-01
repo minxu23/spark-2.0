@@ -99,6 +99,28 @@ class MeetingsTest {
         assertEquals(3, (news.single() as Arrival.Batch).count)
     }
 
+    @Test fun whatTheMacSaysGoesBeforeNamesAndHeadings() = runTest {
+        val library = library()
+        suspend fun bring(id: String, title: String, category: String, source: String, track: String? = null, number: Int? = null, role: String? = null) =
+            library.receive(MacShare.Article(id, "t", title, category, source, "", "正文。", created = 100, updated = 100, track = track, number = number, role = role), emptyMap(), null)
+        bring("t", "一个演讲", "会议", "甲", "冷却", 1)
+        bring("o", "甲的综述", "会议", "甲", role = "overview")
+        bring("i", "冷却专题", "会议", "甲", "冷却", role = "index")
+        val meeting = library.gathered("会议", emptyMap(), null).single()
+        assertEquals(listOf("t"), meeting.talks.map { it.item.id })
+        assertEquals("o", meeting.overview?.item?.id)
+        assertEquals(listOf("i"), meeting.pages.map { it.item.id })
+        bring("e", "一期", "播客", "乙")
+        bring("s", "乙的综述", "播客", "乙", role = "overview")
+        bring("r", "一个主题", "播客", "乙", role = "theme")
+        val programme = library.gathered("播客", emptyMap(), null).single()
+        assertEquals(listOf("e"), programme.talks.map { it.item.id })
+        assertEquals("s", programme.overview?.item?.id)
+        assertEquals(listOf("r"), programme.roundups.map { it.item.id })
+        // Only the talk and the episode are news.
+        assertEquals(2, library.arrivals(0, 40, emptyMap(), null).sumOf { (it as? Arrival.Batch)?.count ?: 1 })
+    }
+
     @Test fun aSummaryIsFoundAlsoWhereTheFolderCannotBearTheName() = runTest {
         val library = library()
         library.put("e1", "Episode one", "正文", "播客", "合成节目 The Show", 1_788_000_000)

@@ -16,6 +16,14 @@ import SparkCore
     private var volatile = [String:Receipt]()
     init(_ defaults:UserDefaults?) { self.defaults = defaults }
 
+    /// Receipts go by the place of the library. One that was migrated goes on with those of the library before it,
+    /// or everything that was sent would be sent as something new.
+    private static func scope(_ location: LibraryLocation) -> String { "spark2.sync-scope." + LibraryWriter.hash(location.storageID) }
+    func scope(_ location: LibraryLocation) -> String { defaults?.string(forKey: Self.scope(location)) ?? location.storageID }
+    static func follow(_ old: LibraryLocation, to new: LibraryLocation, defaults: UserDefaults) {
+        defaults.set(defaults.string(forKey: scope(old)) ?? old.storageID, forKey: scope(new))
+    }
+
     subscript(_ key:String) -> Receipt? {
         get {
             if let data = defaults?.data(forKey:"spark2.sync."+key) {
@@ -110,7 +118,11 @@ import SparkCore
         LibraryWriter.hash(pieces.map { String($0.utf8.count) + ":" + $0 }.joined())
     }
 
-    private var account: String {
+    private var account: String { account(library.location.storageID) }
+    /// What was sent is known by the articles, which keep their names in a migrated library. Downloads go by their files.
+    private var sender: String { account(book.scope(library.location)) }
+
+    private func account(_ place: String) -> String {
         var endpoint = URLComponents(url:link.api.endpoint,resolvingAgainstBaseURL:false)
         if let host = endpoint?.host { endpoint?.host = host.lowercased() }
         endpoint?.path = ""
@@ -118,7 +130,7 @@ import SparkCore
             endpoint?.port = nil
         }
         let address = endpoint?.string ?? link.api.endpoint.absoluteString
-        return digest([library.location.storageID,address,link.id,link.info.member])
+        return digest([place,address,link.id,link.info.member])
     }
 
     private func hasEntry(_ name: String, in parent: Int32) throws -> Bool {
@@ -340,7 +352,7 @@ import SparkCore
         book[fileKey] = .init(remote:plan.id,revision:plan.revision,content:textHash,bundle:bundle,
                               attachmentFingerprint:attachmentFingerprint)
         if !separateCopy {
-            book[digest([account,"local:"+path])] = .init(remote:plan.id,revision:plan.revision,content:"",
+            book[digest([sender,"local:"+path])] = .init(remote:plan.id,revision:plan.revision,content:"",
                                                           attachmentFingerprint:attachmentFingerprint)
         }
         let folder = bundle.map {
@@ -350,7 +362,7 @@ import SparkCore
     }
 
     /// Whether this article already has a copy at this service.
-    func hasSent(_ id: String) -> Bool { (book[digest([account,id])]?.revision ?? 0) > 0 }
+    func hasSent(_ id: String) -> Bool { (book[digest([sender,id])]?.revision ?? 0) > 0 }
 
     func send(_ article:Article) async throws -> ServiceConnection.Revision {
         try await send(Outgoing(article),attachments:.empty)
@@ -362,7 +374,7 @@ import SparkCore
               !plan.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
             throw LibraryWriter.Failure("发送需要标题和正文。")
         }
-        let binding = digest([account,plan.id])
+        let binding = digest([sender,plan.id])
         let receipt = book[binding]
         let key = receipt?.remote ?? binding
         let base = receipt?.revision ?? 0

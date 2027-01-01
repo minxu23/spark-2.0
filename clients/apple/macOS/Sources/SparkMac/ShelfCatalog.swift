@@ -15,6 +15,8 @@ struct ShelfMetadata: Sendable, Codable {
     var collected: Date?
     /// The place in the program of a meeting. A summary of the whole meeting has 0.
     var agendaOrder: Int?
+    /// 「资料分类」, as the migrated library writes it into every file. Nil for a file that does not say.
+    var materialClass: String?
     init(_ meta:[String:String] = [:]) {
         func first(_ keys:String...) -> String {
             for key in keys {
@@ -46,6 +48,7 @@ struct ShelfMetadata: Sendable, Codable {
         format = first("session_type","track","演讲类型")
         audio = first("audio_file","audio","media_file","video_file")
         agendaOrder = meta["agenda_order"].flatMap { Int($0) }
+        materialClass = meta["资料分类"].map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
         cover = first("cover","cover_file","artwork","image")
         if let link = URL(string:first("链接","url","link")), link.scheme=="https", link.host != nil, link.user==nil, link.password==nil {
             episodeURL=link
