@@ -44,7 +44,10 @@ actor PersonalCatalog {
         self.load = Self.keeping(PhoneExport.photos(load), in: caches.appendingPathComponent("Web"))
     }
 
-    var name: String { "library-" + SparkTransport.fingerprint(Data(location.readingStorageID.utf8)).prefix(32) + ".json" }
+    var name: String { Self.name(location) }
+    static func name(_ location: LibraryLocation) -> String {
+        "library-" + SparkTransport.fingerprint(Data(location.readingStorageID.utf8)).prefix(32) + ".json"
+    }
     /// An export for a phone that was made before there was this service. Whoever installs Spark lays it there.
     static let brought = "phone-ledger.json"
 

@@ -163,6 +163,28 @@ struct PersonalLedger: Codable, Equatable, Sendable {
         held = nil
     }
 
+    /// The same record for a library that the migration tool made of this one. The names on the phones stay, so nothing comes twice.
+    /// A row finds its article by the number there. Until then it has no file, and what has none never counts as deleted.
+    /// Of several rows that became one article the first named in `primary` goes on with it.
+    func moved(_ numbers: [String: String], primary: [String: String]) -> Self {
+        var result = self, taken = Set<String>()
+        let order = rows.indices.sorted { one, other in
+            func isPrimary(_ index: Int) -> Bool {
+                rows[index].documents.contains { document in numbers[document.path].map { primary[$0] == document.path } == true }
+            }
+            let (a, b) = (isPrimary(one), isPrimary(other))
+            return a != b ? a : one < other
+        }
+        for index in order {
+            let number = rows[index].documents.lazy.compactMap { numbers[$0.path] }.first
+            result.rows[index].sparkID = number.flatMap { taken.insert($0).inserted ? $0 : nil }
+            result.rows[index].documents = []
+            (result.rows[index].missing, result.rows[index].brought) = (nil, nil)
+        }
+        result.held = nil
+        return result
+    }
+
     /// What a cable brought to the phone before. Its rows get their documents when the library is read.
     mutating func seed(_ brought: [PhoneExport.Row]) {
         var names = Set(rows.map(\.id))

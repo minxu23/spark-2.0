@@ -475,6 +475,108 @@ extension ReadingJournal {
         }
     }
 
+    /// Whether anything was read, marked or chosen in a library.
+    static func isUsed(_ location: LibraryLocation, defaults: UserDefaults) -> Bool {
+        let journal = ReadingJournal(location, defaults: defaults)
+        return !journal.rows.isEmpty || !journal.flags.isEmpty || !journal.pages.isEmpty
+    }
+
+    /// The path of the document that goes on as the article with each number, and the files of the old library that have no number.
+    struct Moved { var primary = [String: String](), left = [String]() }
+
+    /// Takes everything that was read and marked along to the library that the migration tool made of this one.
+    /// The articles keep their names, so flags, marks and lists of them stay valid. Several drafts that became one file are joined.
+    /// `numbers` and `files` go by the paths in the old library. Nothing is written with `isTrial`, and nothing of the old library ever changes.
+    static func carry(_ old: LibraryLocation, to new: LibraryLocation, numbers: [String: String], files: [String: [String]],
+                      defaults: UserDefaults, isTrial: Bool) throws -> Moved {
+        let from = ReadingJournal(old, defaults: nil).key, to = ReadingJournal(new, defaults: nil).key, store = BindingFiles(defaults)
+        func decoded<Value: Decodable>(_ type: Value.Type, _ suffix: String) throws -> Value? {
+            try defaults.data(forKey: from + suffix).map { try JSONDecoder().decode(type, from: $0) }
+        }
+        var bindings = try store.read(from).map { try JSONDecoder().decode([String: DocumentBinding].self, from: $0) } ?? [:]
+        var rows = try decoded([Row].self, "") ?? []
+        var flags = defaults.dictionary(forKey: from + ".flags") as? [String: Bool] ?? [:]
+        var pages = defaults.dictionary(forKey: from + ".pages") as? [String: Int] ?? [:]
+        var marks = [String: Data](), progress = [String: Data]()
+        for (name, value) in defaults.dictionaryRepresentation() {
+            guard let bytes = value as? Data else { continue }
+            if name.hasPrefix(from + ".annotations.") { marks[String(name.dropFirst(from.count))] = bytes }
+            if name.hasPrefix(from + ".progress.") { progress[String(name.dropFirst(from.count))] = bytes }
+        }
+        func anchor(_ id: String) -> String { id.hasPrefix("local:") ? String(id.dropFirst("local:".count)) : id }
+        func drawer(_ id: String) -> String { ".annotations." + digest(anchor(id)) }
+
+        var moved = Moved()
+        let active = bindings.filter { $0.value.active != false }
+        moved.left = active.keys.filter { numbers[$0] == nil }.sorted()
+        let groups = Dictionary(grouping: active.keys.filter { numbers[$0] != nil }) { numbers[$0]! }
+        let used = Set(groups.keys)
+        for path in bindings.keys {
+            // Only the one that goes on may have the number, or it would not be found by it.
+            if let id = bindings[path]?.sparkID, used.contains(id) { bindings[path]?.sparkID = nil }
+            bindings[path]?.inode = nil
+        }
+        func date(_ id: String) -> Double { let key = digest(id); return rows.last { $0.key == key }?.date ?? 0 }
+        var spots = [String: String]()
+        for (number, paths) in groups {
+            // The first draft of an article bears its name. Of two articles the one that was read last goes on.
+            let order = paths.map { (path: $0, isArticle: bindings[$0]?.articleParts != nil, date: date(bindings[$0]?.id ?? "")) }
+                .sorted { ($0.isArticle ? 0 : 1, -$0.date, $0.path) < ($1.isArticle ? 0 : 1, -$1.date, $1.path) }
+            guard let first = order.first?.path, let main = bindings[first]?.id else { continue }
+            moved.primary[number] = first
+            spots[digest(main)] = main
+            var joined = try marks[drawer(main)].map { try JSONDecoder().decode([LocalMark].self, from: $0) } ?? []
+            let count = joined.count
+            for path in order.dropFirst().map(\.path) {
+                guard let other = bindings[path] else { continue }
+                let (key, mainKey) = (digest(other.id), digest(main))
+                if let bytes = marks[drawer(other.id)] {
+                    for var mark in try JSONDecoder().decode([LocalMark].self, from: bytes) where !joined.contains(where: { $0.id == mark.id }) {
+                        // From another text, so the reader looks for its words.
+                        mark.documentDigest = mark.documentDigest ?? other.initialDigest ?? other.digest
+                        joined.append(mark)
+                    }
+                }
+                // A star, 「稍后读」 and the like of either one count.
+                for name in Set(flags.keys.filter { $0.hasSuffix(key) }.map { String($0.dropLast(key.count)) }) {
+                    let (own, its) = (flags[name + mainKey], flags[name + key])
+                    flags[name + mainKey] = own == true || its == true
+                }
+                if let row = rows.last(where: { $0.key == key }), !rows.contains(where: { $0.key == mainKey }) {
+                    rows.append(Row(key: mainKey, spot: row.spot, date: row.date, documentID: nil))
+                }
+                if progress[".progress." + mainKey] == nil { progress[".progress." + mainKey] = progress[".progress." + key] }
+                bindings[path]?.active = false
+            }
+            if joined.count > count {
+                marks[drawer(main)] = try JSONEncoder().encode(joined)
+                flags["marked" + digest(anchor(main))] = true
+            }
+            bindings[first]?.sparkID = number
+            bindings[first]?.articleParts = [main]
+            bindings[first]?.wasGrouped = nil
+        }
+        // The blocks of the new files are others. How far somebody had read stays true.
+        rows = rows.sorted { $0.date < $1.date }.map { row in
+            guard let id = spots[row.key] else { return row }
+            let spot = row.spot.flatMap { spot in
+                spot.percent.map { ReadingSpot(part: 0, block: 0, percent: $0, remoteFraction: spot.remoteFraction ?? Double($0) / 100) }
+            }
+            return Row(key: row.key, spot: spot, date: row.date, documentID: spot == nil ? nil : id)
+        }
+        for (path, places) in files {
+            guard let page = pages[digest(path)] else { continue }
+            for place in places where pages[digest(place)] == nil { pages[digest(place)] = page }
+        }
+        guard !isTrial else { return moved }
+        defaults.set(try JSONEncoder().encode(rows), forKey: to)
+        defaults.set(flags, forKey: to + ".flags")
+        defaults.set(pages, forKey: to + ".pages")
+        for (suffix, bytes) in marks.merging(progress, uniquingKeysWith: { one, _ in one }) { defaults.set(bytes, forKey: to + suffix) }
+        store.write(try JSONEncoder().encode(bindings), to)
+        return moved
+    }
+
     static func exportState(_ location:LibraryLocation,defaults:UserDefaults = .standard)throws ->Data {
         let key=ReadingJournal(location,defaults:nil).key
         let values=defaults.dictionaryRepresentation().filter { $0.key==key || $0.key.hasPrefix(key+".") }

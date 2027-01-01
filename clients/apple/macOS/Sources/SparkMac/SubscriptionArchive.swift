@@ -352,14 +352,15 @@ struct SubscriptionHistory {
     var queued=Set<String>()
     var isEmpty:Bool {records.isEmpty && queued.isEmpty}
 
-    init(_ feed:Subscription,library:LocalLibrary) {
+    /// `brought` holds the lists that came with a migration, for folders that have none themselves.
+    init(_ feed:Subscription,library:LocalLibrary,brought:PersonalStore = .own) {
         let name=String(feed.archiveFolder.split(separator:"/").last ?? "")
         let fallback=feed.kind=="信息" ? ["信息跟进/"+name,"信息/"+name] : [feed.archiveFolder,name]
         var seen=Set<String>()
         let folders=[feed.safeLegacyFolder,feed.archiveFolder].compactMap{$0}+fallback
         for folder in folders where seen.insert(folder).inserted {
             guard Subscription.validArchiveHierarchy(folder.components(separatedBy:"/")),
-                  let data=Self.read(library,folder:folder),
+                  let data=Self.read(library,folder:folder) ?? Self.brought(brought,library.location,folder:folder),
                   let manifest=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any] else {continue}
             let rows=manifest["entries"] as? [String:[String:Any]] ?? [:]
             queued.formUnion(manifest["queued_ids"] as? [String] ?? [])
@@ -468,6 +469,31 @@ struct SubscriptionHistory {
         }
         if !nearby.isEmpty {return nearby}
         return candidates.count==1 && FeedParser.Entry.day(candidates[0].entry.published)==nil ? candidates:[]
+    }
+
+    private static func name(_ location:LibraryLocation,_ folder:String)->String {
+        "history-"+LibraryWriter.hash(location.readingStorageID+"\n"+folder)+".json"
+    }
+
+    private static func brought(_ store:PersonalStore,_ location:LibraryLocation,folder:String)->Data? {
+        try? Data(contentsOf:store.folder.appendingPathComponent(name(location,folder)))
+    }
+
+    /// Spark 1.0 wrote down beside its files what it had already seen of each subscription, also what had nothing to keep.
+    /// The migrated library has no such lists. Without them old episodes would be offered again.
+    static func bring(_ old:LibraryLocation,to new:LibraryLocation,store:PersonalStore) throws {
+        let inner=old.folder.appendingPathComponent("Spark",isDirectory:true)
+        let root=FileManager.default.fileExists(atPath:inner.path) ? inner:old.folder
+        for top in ["播客","会议","信息","信息跟进"] {
+            guard let files=FileManager.default.enumerator(atPath:root.appendingPathComponent(top).path) else {continue}
+            for case let path as String in files where (path as NSString).lastPathComponent==".manifest.json" {
+                let parts=[top]+path.split(separator:"/").dropLast().map(String.init)
+                guard files.fileAttributes?[.type] as? FileAttributeType == .typeRegular,
+                      !parts.contains(where:LocalLibrary.excluded) else {continue}
+                let data=try Data(contentsOf:root.appendingPathComponent(top+"/"+path))
+                try store.write(data,name(new,parts.joined(separator:"/")))
+            }
+        }
     }
 
     private static func read(_ library:LocalLibrary,folder:String)->Data? {
