@@ -37,6 +37,9 @@ enum MorningRoute: Hashable {
     var passage: MorningCitation?
     var selected: UUID?
     var store: MorningStore?
+    /// New material for the followed names, of the library of this phone.
+    var watch: PhoneWatch?
+    var followed: Set<String> { Set(preferences.subjects).subtracting(preferences.disabled) }
     var preferences: MorningPreferences {
         get { store?.value ?? MorningPreferences() }
         set {
@@ -64,7 +67,7 @@ enum MorningRoute: Hashable {
     var source: MorningSource?
 
     func reset() {
-        path = []; selected = nil; passage = nil; decisions = [:]; store = nil; problem = nil
+        path = []; selected = nil; passage = nil; decisions = [:]; store = nil; watch = nil; problem = nil
         blocked = []; priorInputs = [:]; source = nil
     }
 
