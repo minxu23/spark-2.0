@@ -27,12 +27,21 @@ internal object MacShare {
 
     @Serializable class Known(val content: String, val files: String, val isCurrent: Boolean)
     @Serializable class Row(val id: String, val text: String, val state: String, val known: Known? = null)
-    @Serializable class Library(val library: String, val name: String, val stamp: String, val items: List<Row>? = null, val gone: List<String>? = null, val downloadOnly: Boolean = false)
+    @Serializable class Library(val library: String, val name: String, val stamp: String, val items: List<Row>? = null, val gone: List<String>? = null, val downloadOnly: Boolean = false,
+                                /** Whether it takes how far somebody read. */ val supportsReading: Boolean = false)
+
+    /** How far somebody read. [updated] is in Unix milliseconds. The later one counts. */
+    @Serializable
+    data class Reading(val fraction: Double, val updated: Long) {
+        /** [now] is in Unix seconds. A clock may be ahead by five minutes. */
+        fun isValid(now: Long) = fraction in 0.0..1.0 && updated > 0 && updated <= now * 1000 + 300_000
+    }
 
     @Serializable class Mark(val key: String, val quote: String, val nth: Int, val count: Int, val note: String)
     /** What a cable brought along with the article. */
     @Serializable class First(val marks: Map<String, String> = emptyMap(), val reflection: String = "", val tags: List<String> = emptyList(), val starred: Boolean = false, val later: Boolean = false)
-    @Serializable data class State(val marks: List<Mark> = emptyList(), val reflection: String = "", val tags: List<String> = emptyList(), val starred: Boolean = false, val later: Boolean = false, val first: First? = null)
+    @Serializable data class State(val marks: List<Mark> = emptyList(), val reflection: String = "", val tags: List<String> = emptyList(), val starred: Boolean = false, val later: Boolean = false, val first: First? = null,
+                                   val reading: Reading? = null)
     @Serializable class One(val token: String, val state: State)
     @Serializable class States(val items: Map<String, One>)
 
@@ -105,8 +114,9 @@ internal class MarkedText(body: String, title: String) {
     /** Null when the words are gone, or when nobody can tell which of several places is meant. */
     fun highlight(mark: MacShare.Mark, at: Long): Highlight? {
         val places = places(mark.quote)
-        if (places.size != 1 && places.size != mark.count) return null
-        val place = places.getOrNull(if (places.size == 1) 0 else mark.nth) ?: return null
+        // With more or fewer of these words than on the Mac nobody can say which ones are meant.
+        if (places.size != mark.count) return null
+        val place = places.getOrNull(mark.nth) ?: return null
         val passage = passages[place.passage]
         return Highlight(UUID.randomUUID().toString(), ReadingSection.BODY, passage.paragraph, passage.leaf, place.start,
                          PassageSeal.of(mark.quote.points()), mark.quote, mark.note, at, at)
