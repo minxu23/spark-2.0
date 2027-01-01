@@ -226,15 +226,20 @@ import SparkCore
         for entry in kept.filter({ now[$0.id] != nil && now[$0.id] != $0.rev }).prefix(20) {
             guard let new = try? await client.reader(kind: .doc, id: entry.id), !ended else { return }
             // It may quote others since.
-            guard await !isReport(entry.id), !ended else { offline.remove(entry.key); continue }
-            offline.keep(new)
+            switch await isReport(entry.id) {
+            case _ where ended: return
+            case true?: offline.remove(entry.key)
+            case false?: offline.keep(new)
+            // The service did not say. The copy that was allowed before stays as it is, and is asked about again.
+            case nil: continue
+            }
         }
     }
 
-    /// Also true when the service did not say.
-    private func isReport(_ id: String) async -> Bool {
+    /// Nil when the service did not say.
+    private func isReport(_ id: String) async -> Bool? {
         guard info.reports?.isSupported == true else { return false }
-        do { _ = try await client.report(id) } catch ReadingProblem.refused(404, _) { return false } catch {}
+        do { _ = try await client.report(id) } catch ReadingProblem.refused(404, _) { return false } catch { return nil }
         return true
     }
 

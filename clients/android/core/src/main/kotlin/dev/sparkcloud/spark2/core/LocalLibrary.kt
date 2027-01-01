@@ -784,12 +784,17 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     /**
      * The one article of a subscription here that an article of the Mac is the same as. Null when that is not certain.
-     * Some feeds give all their articles one link, so the day or the title has to fit as well.
+     * Some feeds give all their articles one link, so the title and the date have to be the same as well, or the text where there is no date.
      */
     internal suspend fun twin(new: MacShare.Article): Entry? = work {
         if (new.link.isNullOrEmpty()) return@work null
         val one = entries.values.filter { it.id != new.id && it.link == new.link && !it.archived }.singleOrNull()
-        one?.takeIf { it.feed != null && it.origin == null && (it.title == new.title || it.published != null && new.published != null && kotlin.math.abs(it.published - new.published) <= 129_600) }
+        one?.takeIf {
+            it.feed != null && it.origin == null && it.title.isNotEmpty() && it.title == new.title &&
+                if (it.published != null && new.published != null) it.published == new.published
+                // An issue without a date can have the title and the link of the one before.
+                else new.body.isNotEmpty() && it.page == null && try { text(it) == new.body } catch (_: Problem) { false }
+        }
     }
 
     /**

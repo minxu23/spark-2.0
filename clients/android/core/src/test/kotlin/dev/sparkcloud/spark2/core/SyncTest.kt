@@ -277,6 +277,23 @@ class SyncTest {
         assertFalse(File(root, "one/Offline").exists())
     }
 
+    @Test fun anOfflineCopyStaysWhenTheServiceDoesNotSayWhatItIs() = runTest {
+        service.base.abilities += "reports" to mapOf("version" to 1)
+        val connection = phone(remember = true)
+        val offline = connection.session.offline
+        offline.turn(connection, true)
+        val page = connection.open()
+        assertEquals(listOf("a"), offline.entries.value.map { it.id })
+        service.reportsFail = true
+        page.open()
+        assertEquals(listOf("a"), offline.entries.value.map { it.id })
+        // Now it says so.
+        service.reportsFail = false
+        service.reports += "a"
+        page.open()
+        assertTrue(offline.entries.value.isEmpty())
+    }
+
     @Test fun offlineCopiesRefuseAnotherCredentialAndAnExpiredDevice() = runTest {
         val saved = MemoryStore()
         val first = phone(store = saved, remember = true)

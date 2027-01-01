@@ -181,6 +181,25 @@ class MacSync internal constructor(internal val session: MobileSession, internal
         return true
     }
 
+    private fun isDamaged(data: ByteArray) = decodeOrNull<Contents>(String(data)) == null &&
+        ((decodeOrNull<JsonObject>(String(data))?.get("version") as? JsonPrimitive)?.content?.toIntOrNull() ?: 1) == 1
+
+    /**
+     * A record that makes no sense is laid aside when the person pairs again. Nothing in it is their own. Both sides are then compared
+     * by what they have, and what one of them lacks does not count as deleted. One of a newer Spark, or that cannot be read now, stays.
+     */
+    private fun startAnew() {
+        if (load()) return
+        try {
+            val data = file.contents() ?: return
+            if (!isDamaged(data)) return
+            File(folder, "pairs-damaged-${session.now()}.json").replace(data)
+            contents = Contents()
+            save()
+            isLoaded = true
+        } catch (_: IOException) {} catch (_: LocalLibrary.Problem) {}
+    }
+
     internal fun save() {
         try {
             folder.makeFolder()
@@ -218,6 +237,7 @@ class MacSync internal constructor(internal val session: MobileSession, internal
             session.scope.launch { try { former.leave() } catch (_: ReadingProblem) {} }
         }
         if (!device.save(new)) return false
+        startAnew()
         round?.cancel()
         client = null
         _state.update { it.copy(isPaired = true, problem = null, isAway = false) }
@@ -286,7 +306,9 @@ class MacSync internal constructor(internal val session: MobileSession, internal
 
     private suspend fun work() {
         if (!load()) {
-            _state.update { it.copy(problem = "读不出这部手机的同步记录，已保留原文件。请检查存储空间或更新 Spark 后再试。") }
+            val damaged = try { file.contents()?.let(::isDamaged) == true } catch (_: IOException) { false }
+            _state.update { it.copy(problem = if (damaged) "这部手机的同步记录坏了。请在 Mac 上重新扫码配对，两边的内容会重新比对，都不会删掉。"
+                else "读不出这部手机的同步记录，已保留原文件。请检查存储空间或更新 Spark 后再试。") }
             return
         }
         if (client == null) {
@@ -510,7 +532,9 @@ class MacSync internal constructor(internal val session: MobileSession, internal
             if (!known.isCurrent) return true
             contents.pairs[row.id] = Shared(text = row.text, rev = entry.rev, base = beginning, content = own.content + own.files)
         } else {
-            contents.pairs[row.id] = Shared(text = if (known.isCurrent) row.text else "", rev = 0, base = beginning, isHeld = !known.isCurrent)
+            // Never the present token of the Mac as the base of an upload: the older text here would take the place of a newer one there.
+            // What both had says with an empty token that these are two texts. Something older that was known is no comparison.
+            contents.pairs[row.id] = Shared(rev = 0, base = beginning, isHeld = true, content = if (known.isCurrent) known.content + known.files else null)
         }
         return false
     }

@@ -177,16 +177,18 @@ class MacFeedsTest {
         turnOn(session)
         val library = session.library!!
         val store = session.openLibrary()!!.store
-        val ids = listOf("one", "two", "three").map { name ->
+        val ids = listOf("one", "two", "three", "four").map { name ->
             library.take(FeedItem(name, "https://a.example/$name", "正文。".repeat(400), published = 1_790_000_000), session.feeds[0], NOW)!!
         }
         fun key(id: String) = ShelfItem.Key(ResourceKind.DOC, id)
         store.change(key(ids[0])) { it.copy(read = LocalFlag(true), section = ReadingSection.BODY, part = 0.5f) }
         store.change(key(ids[1])) { it.copy(reflection = "想法") }
-        for (name in listOf("one", "two")) mac.articles["mac-$name"] = FakeMac.Article("Mac 的正文。", "Mac 上的$name", link = "https://a.example/$name")
+        for (name in listOf("one", "two")) mac.articles["mac-$name"] = FakeMac.Article("Mac 的正文。", name, link = "https://a.example/$name")
+        // A feed with one link for everything: on the same day it brought something else.
+        mac.articles["mac-four"] = FakeMac.Article("Mac 的正文。", "另一期", link = "https://a.example/four")
         sync(session)
         // What the person worked on stays, and so does what the Mac does not have.
-        assertEquals(listOf(true, false, false), ids.map { library.entry(it)!!.archived })
+        assertEquals(listOf(true, false, false, false), ids.map { library.entry(it)!!.archived })
         assertEquals(true, store.record(key("mac-one")).read?.value)
         assertEquals(ReadingSection.BODY to 0.5f, store.record(key("mac-one")).let { it.section to it.part })
     }
