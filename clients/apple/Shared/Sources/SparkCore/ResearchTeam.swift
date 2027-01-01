@@ -26,6 +26,7 @@ extension ResearchPipeline {
         var answers: [String:String]
         var trace: [String]
         var switched: Role?
+        var task: UUID?
         var draft: ResearchVersions.Version?
         var deliveries: [ResearchTrace.Delivery]?
     }
@@ -121,8 +122,15 @@ extension ResearchPipeline {
                 calls = state.attempts
             } else { snapshot = .init(scope:scope,attempts:calls,answers:[:],trace:[]) }
         }
+        if tracking {
+            // Old checkpoints have no UUID. A scoped digest gives them a repeatable key.
+            if snapshot.task == nil && snapshot.answers.isEmpty && !readingCheckpoint { snapshot.task = UUID() }
+            stream.taskKey = snapshot.task?.uuidString ?? scope
+            stream.topicKey = previous?.versions?.topicKey ?? previous?.id.uuidString ?? stream.taskKey
+            stream.restored = snapshot.draft
+        }
         if !snapshot.answers.isEmpty { progress("恢复上次研究，已保留 \(snapshot.answers.count) 项有效结果") }
-        let result = try await runEdited(ask:{ [self] request in
+        var result = try await runEdited(ask:{ [self] request in
             let role: Role = editorChecksSelfReview && request.stage == .crossCheck ? .editor : request.stage.role
             guard let primary = team.models[role] else { throw ResearchFailure("尚未配置研究角色。") }
             let target = snapshot.switched == role ? (team.reserve ?? primary) : primary
@@ -144,6 +152,8 @@ extension ResearchPipeline {
         },progress:progress)
         try Task.checkCancellation()
         if tracking {
+            result.versions?.taskKey = stream.taskKey
+            result.versions?.topicKey = stream.topicKey
             stream.finish(result)
             trace.milestones = stream.milestones
         }
@@ -154,7 +164,7 @@ extension ResearchPipeline {
             report.notebook = notes+history
             return report
         }
-        return Report(markdown:result.markdown+history,citedSources:result.citedSources,unresolved:result.unresolved,claims:result.claims)
+        return Report(markdown:result.markdown+history,citedSources:result.citedSources,unresolved:result.unresolved,claims:result.claims,versions:result.versions)
     }
     public func discardCheckpoint() throws {
         guard !running, let file = checkpoint, FileManager.default.fileExists(atPath:file.path) else { return }

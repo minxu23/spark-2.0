@@ -154,7 +154,7 @@ extension ResearchPipeline {
             \(outline)
             面向研究者，以一个具体结论或建议作章名，明确范围。写出有连贯因果链的长文，建议8至11个有实质内容的自然段。首段直接回答研究问题。讲清技术机制及其代价，具体基线、量级、反例和可区分解释，引用多个独立来源，案例的数字不能推成普遍规律。首句和末句也须保留样本边界。没有反事实对照时，严禁使用「不可压缩」「最慢」「唯一」「必然」等断言。区分单步优化与跨轮持续改进，区分建议、推测与已有事实。原文仅为观点、转述时须归因。解释缺失哪种观测，什么情况下需要改变判断。避免口号和泛泛清单。
             每段只论证一个命题，通常两句。事实段到观测为止，不在句尾追加「这意味着」式推论。将推论另立为观点，指明它依赖的事实。增益不等于必要性，倡议不等于已具备。区分同一观测的多次转述和独立复现。首末段同样要有具体论证和非空引文，禁止无证据的过场段。kind 只准从事实、观点、假设中选一个词。同一判断尽量用最小的充分证据组，避免重复引文。事实限有原文依据的事实，观点写明推理或建议的前提，假设写出观察或推翻条件。每段独立写清对象，不用上文代词。不在文中手写引用。只引用本次原文 E 号，不能用资料号。
-            若本章有判断依赖另一段作前提，links 写整数对 [结论段序号,前提段序号]，段序号从1开始，前提须在前，独立判断不填。仅输出 JSON {"links":[],"chapter":\(number),"title":"结论式标题","paragraphs":[{"kind":"观点","text":"判断与依据","evidence":[\(visible[0])]}]}。
+            仅当撤掉前提会令推论失效时才填依赖。承上启下、同主题和直接引自原文的独立事实都不算。若本章有判断依赖另一段作前提，links 写整数对 [结论段序号,前提段序号]，段序号从1开始，前提须在前，独立判断不填。仅输出 JSON {"links":[],"chapter":\(number),"title":"结论式标题","paragraphs":[{"kind":"观点","text":"判断与依据","evidence":[\(visible[0])]}]}。
             """,sources.text(visible),ask,progress,detail:"第\(number)章") { raw in
                 let chapter = try proseAnswer(DirectedChapter.self,raw)
                 guard chapter.chapter == number, chapter.paragraphs.count >= 3 else { throw ResearchFailure("完整撰写第\(number)章。") }
@@ -166,7 +166,7 @@ extension ResearchPipeline {
             }
             let completed = try await completeParagraphs(manuscript,visible:visible,sources:sources,ask:ask,progress:progress)
             let rows = completed.enumerated().map { n,r in
-                let previous = Set((manuscript.links ?? []).filter { $0[0] == n+1 }.map { "C\(number).\($0[1])" })
+                let previous = Set((r.kind == "事实" ? [] : (manuscript.links ?? [])).filter { $0[0] == n+1 }.map { "C\(number).\($0[1])" })
                 return Unit(id:"C\(number).\(n+1)",section:number,kind:r.kind,text:r.text,
                      evidence:Set(r.evidence).sorted(),dependencies:previous.sorted(),revision:1)
             }

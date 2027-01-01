@@ -58,6 +58,12 @@ import Testing
             let restored = try await next.readCheckpoint(team,directory:dir)
             let s = try #require(restored)
             #expect(next.calls == original.calls && s.milestones.resumed)
+            let event = try #require(s.event)
+            #expect(event.task == original.stream.event?.task && event.needsNewAuthorization)
+            let again = try fixture.engine()
+            let repeated = try await again.readCheckpoint(team,directory:dir)
+            #expect(repeated?.event?.task == event.task && repeated?.event?.latest == event.latest)
+            #expect(event.latest == original.stream.event?.latest)
             #expect(s.phase == .paused && s.result == nil)
             if stage == .write { #expect(s.chapters.count == 1 && s.draft == nil) }
             else { #expect(s.draft?.status == .draft) }

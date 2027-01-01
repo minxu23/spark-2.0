@@ -149,7 +149,13 @@ extension Episodes {
         }
         try await validate(samples,client)
         guard previous === study, study?.running != true else { throw ResearchFailure("任务已切换。") }
-        let run = StudyRun(frame,samples:samples,model:model,limit:limit,grouped:grouped,joint:joint,parent:parent,policy:policy)
+        if let previous, let key = stream.taskKey, previous.stream?.taskKey == key,
+           previous.archiveID == nil {
+            previous.stream = stream
+            return previous
+        }
+        let run = StudyRun(frame,samples:samples,model:model,limit:limit,grouped:grouped,joint:joint,parent:parent,policy:policy,
+                           id:stream.taskKey.flatMap(UUID.init(uuidString:)) ?? UUID())
         run.stream = stream
         study = run
         return run
@@ -256,7 +262,7 @@ extension Episodes {
 /// Owned by the local library. Navigation never owns a running approval.
 /// A paused job needs renewed confirmation even when every answer is cached.
 @MainActor @Observable public final class StudyRun: Identifiable {
-    public let id = UUID()
+    public let id: UUID
     public let frame: ResearchDialogue
     public let samples: [Episodes.ReadingSample]
     public let model: ModelChoice
@@ -273,7 +279,8 @@ extension Episodes {
     @ObservationIgnored private var task: Task<Void,Never>?
 
     init(_ frame:ResearchDialogue, samples:[Episodes.ReadingSample], model:ModelChoice, limit:Int, grouped:Bool,
-         joint:Bool = false, parent:UUID? = nil, policy:ResearchPipeline.ReviewPolicy? = nil) {
+         joint:Bool = false, parent:UUID? = nil, policy:ResearchPipeline.ReviewPolicy? = nil, id:UUID = UUID()) {
+        self.id = id
         self.frame = frame
         self.samples = samples
         self.model = model
