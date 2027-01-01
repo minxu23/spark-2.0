@@ -93,10 +93,49 @@ import Testing
         let again = try catalog(new, defaults)
         try await again.refresh(always: true)
         let has = try #require(try await again.list(large: false, since: "", name: "").items)
-        #expect(Set(has.map(\.id)) == Set(had.map(\.id)) && has.count == 3)
-        #expect(await again.ledger?.rows.contains { $0.isGone != nil || $0.missing != nil } == false)
+        // No new name. The draft that became part of another article goes away, and nothing else does.
+        #expect(had.count == 4 && has.count == 3 && Set(has.map(\.id)).isSubset(of: had.map(\.id)))
+        let gone = try #require(await again.ledger?.rows.filter { $0.isGone == true })
+        #expect(Set(gone.map(\.id)) == Set(had.map(\.id)).subtracting(has.map(\.id)) && gone.count == 1)
+        #expect(await again.ledger?.rows.contains { $0.missing != nil } == false)
         // The list is used up. Opening the library again does nothing.
         #expect(try LibraryMove.carry(to: library, from: before.location, defaults: defaults, store: store) == nil)
+    }
+
+    /// The whole way, as the person goes it, and back again.
+    @Test func theWindowGoesToTheNewLibraryAndBack() async throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let numbers = try makeBoth(), session = LibrarySession(defaults: defaults, moves: store)
+        func open(_ folder: URL) async throws {
+            session.inspect(folder)
+            let start = ContinuousClock.now
+            while session.busy, start.duration(to: .now) < .seconds(15) {
+                if case .confirm = session.phase { session.confirm() }
+                if case .failure = session.phase { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        try await open(old)
+        let first = try #require(session.workspace.local?.articles.first { $0.title == "甲" })
+        var journal = ReadingJournal(try LibraryLocation(old), defaults: defaults)
+        let id = try #require(journal.identity(of: first))
+        journal.setFlag("star", id, value: true)
+
+        // Without an article for most texts nothing happens, and the old library stays open.
+        try write(numbers.mapValues { _ in "none" })
+        try await open(new)
+        #expect(session.workspace.local?.location.folder.path == old.path)
+        guard case .failure = session.phase else { Issue.record("没有说明原因"); return }
+        session.cancel()
+
+        try write(numbers)
+        try await open(new)
+        #expect(session.workspace.local?.location.folder.path == new.path && session.workspace.local?.articles.count == 3)
+        #expect(ReadingJournal(try LibraryLocation(new), defaults: defaults).flag("star", id) == true)
+        try await open(old)
+        #expect(session.workspace.local?.location.folder.path == old.path)
+        #expect(ReadingJournal(try LibraryLocation(old), defaults: defaults).flag("star", id) == true)
     }
 
     @Test func aListThatDoesNotFitChangesNothing() async throws {
