@@ -2956,6 +2956,16 @@ let x = 1
         waitFor("等待新证据")
         waitFor("何时再检查", gone = true)
         assertEquals("", file.state.value.judgements.single().text("nextReview"))
+        val prefs = app.getSharedPreferences(TrackingAlarm.STORE, 0)
+        val key = "wait/${file.id}/${deferred.id}"
+        val latest = file.state.value.proofs("thesis", deferred.id).maxOf { it.link.seq }
+        assertEquals(latest, prefs.getInt(key, -1))
+        prefs.edit().putInt(key, 0).apply()
+        waitFor("有新证据")
+        press("改期")
+        press("确认暂缓")
+        waitFor("等待新证据")
+        assertEquals(latest, prefs.getInt(key, -1))
         wait { screen.onAllNodes(hasText("我的关注") and androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
         screen.onNode(hasText("我的关注") and androidx.compose.ui.test.hasClickAction()).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         press("暂停跟踪")
@@ -3066,8 +3076,52 @@ let x = 1
             file.writeText(feed.put("checked", now).put("attempted", now).toString())
         }
         start()
-        waitFor("关注的事项暂无新变化")
+        waitFor("已检查的来源暂无新内容")
         captureThemePair(mode, "quiet")
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w390dp-h844dp-xhdpi")
+    fun brainTrackingSaysWhatArrived() {
+        follow()
+        val now = System.currentTimeMillis() / 1000
+        val feeds = File(app.filesDir, "Library/Feeds").listFiles()!!.filter { it.extension == "json" }
+        feeds.forEach { file ->
+            val feed = org.json.JSONObject(file.readText())
+            feed.remove("failure")
+            file.writeText(feed.put("checked", now).put("attempted", now).put("arrived", now).toString())
+        }
+        start()
+        waitFor("个来源有新内容")
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h720dp-xhdpi")
+    fun brainInquiryDraftScope() {
+        val place = Place()
+        val initial = place.inquiry("a")
+        initial.editing = true
+        initial.draft = "范围"
+        initial.back()
+        val first = place.inquiry("a", "1")
+        assertEquals("范围", first.draft)
+        first.editing = true
+        val second = place.inquiry("a", "2")
+        assertTrue(second.editing)
+        second.draft = null
+        second.back()
+        assertTrue(!first.editing)
+        assertNull(first.draft)
+        first.question = "问题"
+        first.scope = "旧来源"
+        first.ask()
+        assertEquals("", first.filter)
+        first.followUp()
+        first.clarify = true
+        first.question = "追问"
+        first.back()
+        assertEquals("问题", place.inquiry("a", "1").question)
+        assertEquals("", first.filter)
+        assertEquals("", place.inquiry("a", "2").question)
+        assertNull(place.inquiry("b", "1").draft)
     }
 
     @Test @Config(qualifiers = "zh-rCN-w360dp-h720dp-xhdpi")
@@ -3187,6 +3241,19 @@ let x = 1
         waitFor("核对原段")
         waitFor(excerpts.first())
         captureThemePair(mode, "answerB")
+        press("继续追问")
+        waitFor("返回上轮查证")
+        screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("查证问题")).performTextInput("第二轮问题")
+        press("查阅本机材料")
+        press("全部材料")
+        press("全部对照")
+        waitFor("查证结果")
+        back()
+        back()
+        back()
+        waitFor("返回上轮查证")
+        back()
+        waitFor(excerpts.first())
         press("核对原段")
         waitFor("关联")
         back()
@@ -4006,6 +4073,7 @@ let x = 1
         back()
         back()
         assertEquals(revision, file.state.value.judgements.single().text("statement"))
+        waitFor("恢复这版判断")
         back()
         back()
         goto("我的")

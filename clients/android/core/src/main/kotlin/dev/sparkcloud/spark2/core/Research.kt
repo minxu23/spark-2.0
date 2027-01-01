@@ -554,7 +554,13 @@ class ResearchFile internal constructor(private val research: Research, val id: 
             records.values.filter { it.seq > since && it.data != null && it.type in ResearchWords.types }.groupingBy { it.type }.eachCount().map { (type, count) -> "${count}项${ResearchWords.types[type]}" }
         }
 
-        fun proofs(type: String, id: String): List<Proof> = current("link").filter { link -> (link.data?.get("target") as? JsonObject).let { it.text("type") == type && it.text("id") == id } }.sortedByDescending { it.seq }
+        private fun links(type: String, id: String) = current("link").filter { link -> (link.data?.get("target") as? JsonObject).let { it.text("type") == type && it.text("id") == id } }.sortedByDescending { it.seq }
+        fun referencesAvailable(thesis: String): Boolean {
+            val found = proofs("thesis", thesis)
+            return found.size == links("thesis", thesis).size && found.all { it.material?.readable == true }
+        }
+
+        fun proofs(type: String, id: String): List<Proof> = links(type, id)
             .mapNotNull { link -> record("evidence", link.text("evidence"))?.let { evidence -> Proof(link, evidence, materials.firstOrNull { it.id == evidence.text("material") }) } }
 
         fun isLocked(figure: ResearchRecord) = figure.id in locked
@@ -590,7 +596,7 @@ class ResearchFile internal constructor(private val research: Research, val id: 
         val now = state.value
         val project = now.project ?: return false
         return project.isOpen && (project.lead == research.me(id) || record.text("owner") == research.me(id)) &&
-            (record.type != "thesis" || now.proofs("thesis", record.id).all { it.material?.readable == true })
+            (record.type != "thesis" || now.referencesAvailable(record.id))
     }
 
     /** Reads what came since the last time. One after the other, so whoever waited has the latest. */
@@ -701,7 +707,8 @@ class ResearchFile internal constructor(private val research: Research, val id: 
         }.distinct().toList()
         if (words.isEmpty()) return emptyList()
         val matches = mutableListOf<Pair<Int, Match>>()
-        for (proof in state.value.proofs("thesis", thesis)) {
+        val snapshot = state.value.proofs("thesis", thesis)
+        for (proof in snapshot) {
             val source = proof.material?.takeIf { it.readable } ?: continue
             if (opposing && proof.relation != "opposes") continue
             if (!(source.title + " " + source.origin).contains(scope.trim(), true)) continue
@@ -712,7 +719,12 @@ class ResearchFile internal constructor(private val research: Research, val id: 
             }
             if (score > 0) matches.add(score to Match(proof.link.id, quote))
         }
-        val live = state.value.proofs("thesis", thesis).filter { it.material?.readable == true }.mapTo(hashSetOf()) { it.link.id }
+        val current = state.value.proofs("thesis", thesis).associateBy { it.link.id }
+        val live = snapshot.filter { old ->
+            val latest = current[old.link.id]
+            latest != null && old.link == latest.link && old.evidence == latest.evidence &&
+                old.material == latest.material && latest.material?.readable == true
+        }.mapTo(hashSetOf()) { it.link.id }
         return matches.sortedByDescending { it.first }.map { it.second }.filter { it.link in live }.take(10)
     }
 

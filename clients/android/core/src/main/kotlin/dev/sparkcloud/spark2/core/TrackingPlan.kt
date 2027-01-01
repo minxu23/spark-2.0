@@ -34,7 +34,7 @@ fun Feed.checkedSince(start: Long?, now: Long): Boolean =
     failure == null && checked != null && checked <= now && checked >= (start ?: 0) && (attempted ?: 0) <= checked
 
 fun ResearchFile.State.hasNewEvidence(id: String, after: Int) =
-    proofs("thesis", id).any { it.link.seq > after && it.material != null }
+    proofs("thesis", id).any { it.link.seq > after && it.material?.readable == true }
 
 enum class ReviewSchedule(val label: String, private val days: Long?) {
     TOMORROW("明天", 1), WEEK("一周后", 7), EVIDENCE("收到新证据时", null);

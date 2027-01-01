@@ -83,6 +83,10 @@ import kotlinx.coroutines.launch
 
 /** Where the person is on one connection. Another account gets a new one, so nothing of the earlier one can stay on the screen. */
 class Place {
+    private val inquiries = mutableMapOf<String, InquiryBook>()
+    internal fun inquiry(project: String, thesis: String? = null) =
+        inquiries.getOrPut(project) { InquiryBook() }.forThesis(thesis)
+
     enum class Tab(val title: String, val icon: Int, val chosen: Int) {
         TODAY("今天", R.drawable.tab_today, R.drawable.tab_today_on), SHELF("书架", R.drawable.tab_shelf, R.drawable.tab_shelf_on),
         REVIEW("复盘", R.drawable.tab_review, R.drawable.tab_review_on), MINE("我的", R.drawable.tab_mine, R.drawable.tab_mine_on)

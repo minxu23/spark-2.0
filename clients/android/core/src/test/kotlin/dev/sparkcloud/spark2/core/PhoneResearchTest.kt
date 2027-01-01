@@ -167,6 +167,15 @@ class PhoneResearchTest {
         val source = research.source(page, file.id)!!
         suspend fun add(relation: String = "supports") = file.addEvidence(source, ReadingSection.BODY, listOf("产能在去年翻了一倍。"), "翻了一倍", thesis, relation)
         assertNull(add())
+        val snapshot = file.state.value
+        assertTrue(snapshot.referencesAvailable(thesis.id))
+        assertTrue(snapshot.hasNewEvidence(thesis.id, 0))
+        val recent = snapshot.proofs("thesis", thesis.id).single().link.seq
+        assertFalse(snapshot.hasNewEvidence(thesis.id, recent))
+        val unreadableSnapshot = snapshot.copy(materials = snapshot.materials.map { it.copy(readable = false) })
+        assertFalse(unreadableSnapshot.hasNewEvidence(thesis.id, 0))
+        assertFalse(snapshot.copy(records = snapshot.all.filterValues { it.type != "evidence" }).referencesAvailable(thesis.id))
+        assertFalse(unreadableSnapshot.referencesAvailable(thesis.id))
         assertEquals("这一处已经加入过。", add())
         assertTrue(add("opposes")!!.contains("支持"))
         val proof = file.state.value.proofs("thesis", thesis.id).single()

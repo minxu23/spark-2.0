@@ -118,11 +118,11 @@ private fun LineRow(kind: String, state: String, title: String, isWarm: Boolean 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ColumnScope.ResearchLines(reload: suspend () -> Unit, content: LazyListScope.() -> Unit) {
+internal fun ColumnScope.ResearchLines(reload: suspend () -> Unit, rows: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(), content: LazyListScope.() -> Unit) {
     val scope = rememberCoroutineScope()
     var pulled by remember { mutableStateOf(false) }
     PullToRefreshBox(pulled, { pulled = true; scope.launch { try { reload() } finally { pulled = false } } }, Modifier.weight(1f).fillMaxWidth()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+        LazyColumn(Modifier.fillMaxSize(), state = rows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally, content = content)
     }
 }
 
@@ -154,6 +154,12 @@ internal fun ColumnScope.ProjectPage(place: Place, look: Side.Project, back: () 
             Side.Project.Part.OVERVIEW -> {
                 if (state.isOnPhone && project.isOpen) item("local-materials") {
                     Wide {
+                        if (state.judgements.isEmpty()) {
+                            val form = place.inquiry(project.id)
+                            BackHandler(enabled = form.editing) { form.back() }
+                            ResearchFramework(file, project.name, form)
+                            Meta("先从书架选材，再打开原文选段加入研究。自动选材尚未接入。")
+                        }
                         PlainLink("研究材料") { place.over = Place.Over.Materials(project.id) }
                         if (state.judgements.size == 1) PlainLink("研究框架与提问") {
                             place.over = Place.Over.Evidence(project.id, state.judgements.single().id, EvidencePage.RESEARCH)
@@ -297,8 +303,8 @@ internal fun ColumnScope.JudgementPage(place: Place, look: Side.Judgement, back:
     if (file == null || state == null) return Inset { Note("连接支持研究项目的服务后可以使用。") }
     LaunchedEffect(file) { file.load() }
     val scope = rememberCoroutineScope()
-    var selected by remember(file, look.id) { mutableStateOf<String?>(null) }
-    ResearchLines(file::load) {
+    var selected by look.selectedProof
+    ResearchLines(file::load, look.rows) {
         state.problem?.let { item("problem") { Inset { if (state.isGone) Note(it) else Note(it, "重试") { scope.launch { file.load() } } } } }
         val project = state.project ?: return@ResearchLines run { if (state.problem == null) item("loading") { Inset { Working("正在读取…") } } }
         val one = state.record("thesis", look.id) ?: return@ResearchLines run { item("gone") { Inset { Note("这条判断已被删除。") } } }
@@ -319,9 +325,10 @@ internal fun ColumnScope.JudgementPage(place: Place, look: Side.Judgement, back:
                     Meta("保留理由已记入研究日记")
                 if (Research.isOnPhone(file.id) && project.isOpen) {
                     PlainLink("证据和资料") { place.over = Place.Over.Evidence(file.id, one.id, EvidencePage.MATERIALS) }
-                    History(file, one) { old -> place.over = Place.Over.Review(file.id, one.id, old, one.rev) }
+                    History(file, one, look) { old -> place.over = Place.Over.Review(file.id, one.id, old, one.rev) }
                 }
-                if (project.isOpen && !file.mayReview(one)) Meta("由负责人或${state.name(one.text("owner"))}复核", Modifier.padding(top = 4.dp))
+                if (!state.referencesAvailable(one.id)) Note("部分依据不可用，暂不能复核或恢复版本。")
+                else if (project.isOpen && !file.mayReview(one)) Meta("由负责人或${state.name(one.text("owner"))}复核", Modifier.padding(top = 4.dp))
                 HorizontalDivider(Modifier.padding(top = 12.dp), color = Spark.colors.rule)
                 Column(Modifier.padding(vertical = 12.dp)) { Fact("最近确认", if (one.rev > 1) "${shortDay(one.at)}，${one.text("reason")}" else "尚未确认") }
             }
@@ -497,16 +504,21 @@ internal fun NewProjectScreen(done: (String) -> Unit, close: () -> Unit) {
 }
 
 @Composable
-private fun History(file: ResearchFile, one: ResearchRecord, restore: (ResearchRecord) -> Unit) {
-    var showing by remember(file, one.rev) { mutableStateOf(false) }
+private fun History(file: ResearchFile, one: ResearchRecord, look: Side.Judgement, restore: (ResearchRecord) -> Unit) {
+    var showing by look.historyVisible
     PlainButton(if (showing) "收起版本记录" else "版本记录") { showing = !showing }
     if (!showing) return
-    val versions by produceState<List<ResearchRecord>?>(null, file, one.id, one.rev) {
+    var attempt by remember(file, one.id, one.rev) { mutableStateOf(0) }
+    val versions by produceState<List<ResearchRecord>?>(null, file, one.id, one.rev, attempt) {
+        value = null
+        if (attempt > 0) file.load()
         value = file.judgementHistory(one.id).orEmpty()
     }
     val records = versions ?: return Working("正在读取…")
-    if (records.firstOrNull()?.rev != one.rev) return Note("版本已变化或暂时无法读取，请刷新判断。")
-    var opened by remember(one.id, one.rev) { mutableStateOf<Int?>(null) }
+    if (records.firstOrNull()?.rev != one.rev) {
+        return Note("版本已变化或暂时无法读取。", "重试") { attempt++ }
+    }
+    var opened by look.expandedRevision
     for (record in records) {
         val current = record.rev == one.rev
         PlainButton("第 ${record.rev} 版" + if (current) " · 当前" else "") {
