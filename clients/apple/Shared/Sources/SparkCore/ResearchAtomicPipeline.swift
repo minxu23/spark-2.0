@@ -115,9 +115,16 @@ extension ResearchPipeline {
             let status: String
             let reason: String
         }
+        /// One observation (O1…) or the analysis (A).
+        struct PartCheck: Decodable {
+            let part: String
+            let supported: Bool
+            let reason: String
+        }
         struct Row: Decodable {
             let id: String
-            let observationsSupported: Bool
+            var observationsSupported: Bool
+            var parts: [PartCheck]?
             let reason: String
             var counterStatus: [CounterCheck]
             // Cards that do not concern this claim share one reason, which
@@ -154,8 +161,42 @@ extension ResearchPipeline {
     /// 1. Deterministic `SentenceBank` (`E<p>#S<s>`) — zero quote copying.
     /// 2. Fact cards + blind counter cards via integer sentence coordinates.
     /// 3. Single-pass chapter drafting with structural `observations` / `analysis` separation.
-    /// 4. One review + at most one targeted repair pass.
     /// 5. Deterministic `ConfidenceGrade` inline assignment — never loops or deletes disputed items.
+    private static func hasAnalysis(_ para: AtomicParagraphInput) -> Bool {
+        para.analysis?.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty == false
+    }
+
+    private static func partNames(_ para: AtomicParagraphInput) -> [String] {
+        para.observations.indices.map { "O\($0 + 1)" } + (hasAnalysis(para) ? ["A"] : [])
+    }
+
+    /// Keep what passed, take the rewrite only where the review failed. With no
+    /// part verdicts, or an open counter and no failed part, the rewrite stands.
+    private static func splice(_ old: AtomicParagraphInput?, _ new: AtomicParagraphInput,
+                               failed: [String], counterOpen: Bool) -> AtomicParagraphInput {
+        guard let old, !failed.isEmpty else { return new }
+        func same(_ a: AtomicObservationInput, _ b: AtomicObservationInput) -> Bool {
+            a.text == b.text && a.cardIDs == b.cardIDs
+        }
+        var observations: [AtomicObservationInput]
+        if new.observations.count == old.observations.count {
+            observations = old.observations.indices.map {
+                failed.contains("O\($0 + 1)") ? new.observations[$0] : old.observations[$0]
+            }
+        } else {
+            // Observations were split, merged or removed: passed ones must survive.
+            let passed = old.observations.enumerated().filter { !failed.contains("O\($0.offset + 1)") }.map(\.element)
+            observations = new.observations + passed.filter { keep in !new.observations.contains { same($0, keep) } }
+        }
+        let keepAnalysis = !failed.contains("A") && !counterOpen
+        return AtomicParagraphInput(kind: keepAnalysis ? old.kind : new.kind,
+                                    analysisKind: keepAnalysis ? old.analysisKind : new.analysisKind,
+                                    observations: observations,
+                                    analysis: keepAnalysis ? old.analysis : new.analysis, dependsOn: old.dependsOn)
+    }
+
+    /// 4. Review by part, two targeted repairs, then removal of still
+    ///    unsupported observations.
     func atomicReport(_ passages: [ResearchCorpus.Passage], ask: @escaping Ask, progress: @escaping Progress) async throws -> Report {
         if let followUp {
             // The archive uses the same source order as the frozen corpus, even
@@ -384,6 +425,9 @@ extension ResearchPipeline {
             return nil
         }
 
+        // Card bindings per observation; the assembled unit keeps only text.
+        var paragraphs = [String:AtomicParagraphInput]()
+
         func citable(_ card: AtomicCounterCard) {
             cardMap[card.id] = AtomicFactCard(id:card.id,passage:card.passage,sentences:card.sentences,chapter:0,
                 actor:"反证原句",metricOrScope:card.summary,evidenceKind:"未分类")
@@ -457,6 +501,7 @@ extension ResearchPipeline {
                         throw ResearchFailure(invalidResponse:id+" 观测分句无法与原句逐项对齐。")
                     }
                     bindings[id] = built.proof
+                    paragraphs[id] = para
                     units.append(built.unit)
                     if !built.ungrounded.isEmpty { numericIssues[id] = built.ungrounded }
                     let cardIDs = Set(para.observations.flatMap(\.cardIDs))
@@ -554,7 +599,11 @@ extension ResearchPipeline {
                 return "E\($0.passage)#S\($0.sentence)" + (title ?? " ") + (bank.byAnchor[$0]?.text ?? "")
             }
             let against = counterCards.filter { routes[$0.id]?.contains(item.id) == true }.map(\.passage)
-            return (["\(item.id)【\(item.kind)】\(item.text)"] + rows + quotes).joined(separator: "\n")
+            let named = paragraphs[item.id].map { para in
+                ["分项"] + para.observations.enumerated().map { "O\($0.offset + 1) " + $0.element.text }
+                    + (Self.hasAnalysis(para) ? ["A " + (para.analysis ?? "")] : [])
+            } ?? []
+            return (["\(item.id)【\(item.kind)】\(item.text)"] + rows + quotes + named).joined(separator: "\n")
                 + shared.guide(item.evidence + against, source: sourceOf)
         }
 
@@ -581,10 +630,11 @@ extension ResearchPipeline {
                 let values: [Verdict] = try await request(stage, """
                     \(direction)
                     逐条核对每一句与绑定原文。主体、指标、单位、方向、条件、对照均须一致。区分实测和归因，标明推论的前提。原句前的资料标题只用于核对主体归属。
+                    “分项”里的每一项（观测 O1… 与推论 A）都在 parts 里给一次结论，通读全段后一次列全所有问题；不通过的写明原因，通过的 reason 留空。
                     若提供旧判断和退修理由，须验证新表述已解决原问题。每个 C 编号恰好一项。对每项逐一核对本批全部 X 卡，共 \(packet.count) 张。逐个给出简明具体理由，不添加清单以外编号。若本批无反证，counterStatus 为空数组。
                     与该判断无关的卡不要写进 counterStatus，只把编号列入 irrelevant，并在 irrelevantReason 写一句共同理由；没有则给空数组和空字符串。每张卡在两处合计恰好出现一次。
                     addressed 表示已明确处理，unclosed 表示未解决，irrelevant 仅适用于不涉及该判断且有具体理由的反证。
-                    返回 {"reviews":[{"id":"C1.1","observationsSupported":true,"reason":"具体理由","counterStatus":[{"cardID":"X1","status":"addressed","reason":"理由"}],"irrelevant":["X2"],"irrelevantReason":"指标不同"}]}。
+                    返回 {"reviews":[{"id":"C1.1","observationsSupported":true,"reason":"具体理由","parts":[{"part":"O1","supported":true,"reason":""}],"counterStatus":[{"cardID":"X1","status":"addressed","reason":"理由"}],"irrelevant":["X2"],"irrelevantReason":"指标不同"}]}。
                     """, body + "\n反证\n" + counters, ask, progress, detail: "逐项核对 " + batch.map(\.id).joined(separator: "、"),
                     counterIDs:packet.map(\.id),jsonSchema: AtomicSchemas.review) { raw in
                     var reply = try proseAnswer(AtomicReviewReply.self, raw)
@@ -604,8 +654,18 @@ extension ResearchPipeline {
             }
             return batch.compactMap { item in
                 guard let checks = replies[item.id], !checks.isEmpty else { return nil }
-                return Verdict(id: item.id, observationsSupported: checks.allSatisfy(\.observationsSupported),
-                               reason: checks.map(\.reason).joined(separator:"，"), counterStatus: checks.flatMap(\.counterStatus))
+                // A split review passes a part only when every reply does. A
+                // reply that skips parts leaves only the whole-claim verdict.
+                let names = paragraphs[item.id].map(Self.partNames) ?? []
+                let complete = checks.allSatisfy { Set($0.parts?.map(\.part) ?? []) == Set(names) }
+                let parts: [AtomicReviewReply.PartCheck]? = !complete || names.isEmpty ? nil : names.map { name in
+                    let all = checks.flatMap { $0.parts ?? [] }.filter { $0.part == name }
+                    return .init(part: name, supported: all.allSatisfy(\.supported),
+                                 reason: all.filter { !$0.supported }.map(\.reason).joined(separator:"，"))
+                }
+                let flagged = checks.contains { $0.parts?.contains { !$0.supported } == true }
+                return Verdict(id: item.id, observationsSupported: !flagged && checks.allSatisfy(\.observationsSupported),
+                               parts: parts, reason: checks.map(\.reason).joined(separator:"，"), counterStatus: checks.flatMap(\.counterStatus))
             }
         }
 
@@ -647,6 +707,7 @@ extension ResearchPipeline {
                 review.counterStatus.contains { $0.status == "unclosed" }
         }
         var prior = [String:String]()
+        var removed = [String:Int]()
         do {
             try await reviewBatches(allItems, stage: .review)
             // An objection routed to a neighbour may have changed this claim.
@@ -661,12 +722,21 @@ extension ResearchPipeline {
                     formerReasons[id,default:[:]][relation.cardID] = relation.reason
                 }
             }
-            let targets = allItems.filter { decisions[$0.id] != nil && needsRepair($0) }
+            func failed(_ id: String) -> [String] {
+                decisions[id]?.parts?.filter { !$0.supported }.map(\.part) ?? []
+            }
+            func openCounters(_ id: String) -> Bool {
+                (decisions[id]?.counterStatus ?? []).contains { $0.status == "unclosed" }
+            }
             func issue(_ item: Unit) -> String {
                 let numeric = numericIssues[item.id]?.joined(separator:",") ?? ""
                 let scope = item.kind == "事实" ? "核对是否混入二手转述或推论。二手材料必须明确归属并将分析标为观点或假设。" : ""
-                return ([item.id + " " + item.text, decisions[item.id]?.reason ?? "", numeric, scope]).joined(separator:"\n")
+                let wrong = (decisions[item.id]?.parts ?? []).filter { !$0.supported }.map { "未过：" + $0.part + " " + $0.reason }
+                let keep = wrong.isEmpty ? "" : "未列为未过的观测原样保留，只改未过项。"
+                return ([item.id + " " + item.text, decisions[item.id]?.reason ?? "", numeric, scope] + wrong + [keep]).joined(separator:"\n")
             }
+            func revisionRound(_ targets: [Unit]) async throws {
+            var edited = Set<String>()
             struct RevisionInput {
                 let id, text: String
                 let counters: [String]
@@ -741,7 +811,9 @@ extension ResearchPipeline {
                     guard let index = parts.firstIndex(where: { $0.items.contains { $0.id == edit.id } }),
                           let position = parts[index].items.firstIndex(where: { $0.id == edit.id }) else { continue }
                     let item = parts[index].items[position]
-                    let correction = edit.paragraph
+                    // Sentences that passed come through unchanged.
+                    let correction = Self.splice(paragraphs[item.id], edit.paragraph, failed: failed(item.id),
+                                                 counterOpen: openCounters(item.id))
                     let allowed = offered[item.id] ?? []
                     let rejected = item.id + " 退修未采纳，保留原判断。"
                     if let issue = defect(correction,allowed:allowed,number:1) {
@@ -764,6 +836,8 @@ extension ResearchPipeline {
                         continue
                     }
                     if prior[item.id] == nil { prior[item.id] = issue(item) }
+                    edited.insert(item.id)
+                    paragraphs[item.id] = correction
                     setAside(item.id)
                     numericIssues[item.id] = nil
                     bindings[item.id] = rebuilt.proof
@@ -771,24 +845,70 @@ extension ResearchPipeline {
                     parts[index].items[position] = rebuilt.unit
                 }
             }
-            for id in prior.keys {
+            guard !edited.isEmpty else { return }
+            try await recheckChanged(edited)
+            }
+            func recheckChanged(_ edited: Set<String>) async throws {
+            for id in edited {
                 for card in shown[id] ?? [] { routes[card,default:[]].insert(id) }
             }
             // A rewrite can make a counter relevant that was never routed to this
             // claim. Route again against the whole current body, so a card is not
             // forced onto a rewritten claim, and keep only the rewritten ones.
-            if !prior.isEmpty {
+            if !edited.isEmpty {
                 let fresh = try await routeCounters(counterCards,to:parts.flatMap(\.items),bank:bank,ask:ask,progress:progress)
-                for (card,claims) in fresh { routes[card,default:[]].formUnion(claims.intersection(prior.keys)) }
+                for (card,claims) in fresh { routes[card,default:[]].formUnion(claims.intersection(edited)) }
             }
-            let changed = draft.affected(by: Set(prior.keys))
+            let changed = draft.affected(by: edited)
             let recheck = parts.flatMap(\.items).filter { changed.contains($0.id) }
-            var previous = prior
+            var previous = prior.filter { changed.contains($0.key) }
             for item in recheck {
                 if previous[item.id] == nil { previous[item.id] = issue(item) }
                 setAside(item.id)
             }
             try await reviewBatches(recheck, stage: .recheck, old: previous)
+            }
+            try await revisionRound(parts.flatMap(\.items).filter { decisions[$0.id] != nil && needsRepair($0) })
+            // One more repair for what is still unsupported or contradicted.
+            // Open applicability limits alone are printed, not rewritten again.
+            try await revisionRound(parts.flatMap(\.items).filter { item in
+                guard let verdict = decisions[item.id] else { return false }
+                return !verdict.observationsSupported || numericIssues[item.id] != nil || verdict.counterStatus.contains {
+                    $0.status == "unclosed" && counterMap[$0.cardID]?.relation != .bounds
+                }
+            })
+            // Observations still unsupported come out. The analysis never does,
+            // a paragraph never empties, and what is left is reviewed whole.
+            var trimmed = Set<String>()
+            for s in parts.indices {
+                for i in parts[s].items.indices {
+                    let item = parts[s].items[i]
+                    let wrong = failed(item.id)
+                    guard !wrong.isEmpty, !wrong.contains("A"), let para = paragraphs[item.id] else { continue }
+                    let kept = para.observations.enumerated().filter { !wrong.contains("O\($0.offset + 1)") }.map(\.element)
+                    let dropped = para.observations.enumerated().filter { wrong.contains("O\($0.offset + 1)") }.map(\.element.text)
+                    guard !kept.isEmpty, !dropped.isEmpty else { continue }
+                    let shorter = AtomicParagraphInput(kind: para.kind, analysisKind: para.analysisKind, observations: kept,
+                                                       analysis: para.analysis, dependsOn: para.dependsOn)
+                    let allowed = Set(kept.flatMap(\.cardIDs))
+                    guard defect(shorter, allowed: allowed, number: 100) == nil, let kind = shorter.classification,
+                          let rebuilt = buildUnit(id: item.id, section: item.section, revision: item.revision + 1,
+                                                 allowed: allowed, dependencies: item.dependencies,
+                                                 input: (kind, kept, shorter.analysis)),
+                          rebuilt.ungrounded.isEmpty else { continue }
+                    journal.log.append(item.id + " 删去两次退修仍无原文支持的句子：" + dropped.joined(separator: " "))
+                    removed[item.id] = dropped.count
+                    trimmed.insert(item.id)
+                    if prior[item.id] == nil { prior[item.id] = item.id + " " + item.text }
+                    setAside(item.id)
+                    numericIssues[item.id] = nil
+                    paragraphs[item.id] = shorter
+                    bindings[item.id] = rebuilt.proof
+                    claimCards[item.id] = allowed.sorted().compactMap { cardMap[$0] }
+                    parts[s].items[i] = rebuilt.unit
+                }
+            }
+            if !trimmed.isEmpty { try await recheckChanged(trimmed) }
         } catch is EndOfPreview { throw EndOfPreview() }
           catch is CancellationError { throw CancellationError() }
           catch let failure as ResearchFailure where failure.invalidResponse {
@@ -912,7 +1032,14 @@ extension ResearchPipeline {
                 }
             }
         }
-        let limitLines = order.map { "\($0.summary) [E\($0.passage)]　适用于：" + (noted[$0.id] ?? []).joined(separator:"；") }
+        var limitLines = order.map { "\($0.summary) [E\($0.passage)]　适用于：" + (noted[$0.id] ?? []).joined(separator:"；") }
+        for (chapter, part) in finalParts.enumerated() {
+            for (n, item) in part.items.enumerated() {
+                if let count = removed[item.id] {
+                    limitLines.append("第\(chapter+1)章第\(n+1)段删去 \(count) 句未获原文支持的表述，原句见研究底稿。")
+                }
+            }
+        }
         let final = Self.assemble(finalParts, front: lead, status: signed ? .published : .partial,
                                   pending: contestedNotes, previous: draft, limits: limitLines)
         journal.signingComplete = signed

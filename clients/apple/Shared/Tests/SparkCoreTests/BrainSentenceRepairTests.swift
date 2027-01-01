@@ -1,0 +1,107 @@
+import Foundation
+import Testing
+@testable import SparkCore
+
+/// Review answers per part: each observation (O1…) and the analysis (A).
+/// Passed observations are never rewritten. A failed one gets two repairs and
+/// is then removed; a failed analysis is never removed.
+@MainActor struct BrainSentenceRepairTests {
+    typealias P = ResearchPipeline
+    final class Fake { var revisions = 0; var prompts = [String]() }
+
+    /// `failing` names the part the reviewer rejects while `still` holds.
+    private func run(_ fake:Fake, failing:[String], still:@escaping (_ context:String, _ revisions:Int)->Bool) async throws -> P.Report {
+        let corpus = try ResearchCorpus([.init(title:"风场运行记录",paragraphs:["一号机功耗下降。","二号机功耗下降。"])])
+        let p = P(question:"能耗",corpus:corpus,limit:80,chapterLimit:1,tracking:true,policy:.atomic)
+        return try await p.runTeam(.init(research:"r",author:"a",critic:"c",editor:"e"),send:{ _,req in
+            switch req.stage {
+            case .read: return #"{"cards":[{"passage":1,"sentences":[1],"chapter":1,"actor":"风场","metricOrScope":"功耗","evidenceKind":"实测"},{"passage":2,"sentences":[1],"chapter":1,"actor":"风场","metricOrScope":"功耗","evidenceKind":"实测"}]}"#
+            case .challenge: return #"{"counters":[]}"#
+            case .write:
+                let n = req.prompt.contains("只写第1章") ? 1 : 2
+                return #"{"chapter":\#(n),"title":"记录","paragraphs":[{"observations":[{"text":"一号机功耗下降。","cardIDs":["F1"]},{"text":"二号机功耗大幅下降。","cardIDs":["F2"]}],"analysis":"下降值得复核。","analysisKind":"观点","dependsOn":[]}]}"#
+            case .review,.recheck:
+                var rows = [String]()
+                for id in ["C1.1","C2.1"] {
+                    guard let start = req.context.range(of:id+"【") else { continue }
+                    let rest = String(req.context[start.lowerBound...])
+                    let block = rest.range(of:"\nC2.1【").map { String(rest[..<$0.lowerBound]) } ?? rest
+                    let names = block.contains("\nO2 ") ? ["O1","O2","A"] : ["O1","A"]
+                    let parts = names.map { name -> String in
+                        let bad = failing.contains(name) && still(block,fake.revisions)
+                        return #"{"part":"\#(name)","supported":\#(!bad),"reason":"\#(bad ? "原句没有这个说法" : "")"}"#
+                    }
+                    rows.append(#"{"id":"\#(id)","observationsSupported":true,"reason":"逐项核对","parts":[\#(parts.joined(separator:","))],"counterStatus":[],"irrelevant":[],"irrelevantReason":""}"#)
+                }
+                return "{\"reviews\":["+rows.joined(separator:",")+"]}"
+            case .revise:
+                fake.revisions += 1
+                fake.prompts.append(req.context)
+                let second = fake.revisions > 1 ? "二号机功耗下降。" : "二号机功耗有所下降。"
+                let edits = ["C1.1","C2.1"].filter { req.context.contains($0+" ") }.map {
+                    #"{"id":"\#($0)","observations":[{"text":"一号机的功耗在下降。","cardIDs":["F1"]},{"text":"\#(second)","cardIDs":["F2"]}],"analysis":"下降应当复核。","analysisKind":"观点"}"#
+                }
+                return "{\"edits\":["+edits.joined(separator:",")+"]}"
+            case .summary:
+                return #"{"titles":["低风速记录","复核建议"],"summary":[{"kind":"观点","text":"功耗下降值得复核。","claims":["C1.1"]}],"insights":[{"title":"复核","kind":"观点","text":"功耗下降值得复核。","claims":["C1.1"]}]}"#
+            case .crossCheck:
+                var ids = [String]()
+                for line in req.context.split(separator:"\n") where line.contains(" ← ") {
+                    let id = String(line.split(separator:" ").first ?? "")
+                    if id.hasPrefix("H") || id.hasPrefix("S") || id.hasPrefix("I") { ids.append(id) }
+                }
+                return "{\"checks\":["+ids.map { #"{"id":"\#($0)","pass":true,"reason":"忠于正文"}"# }.joined(separator:",")+"]}"
+            default: throw ResearchFailure(invalidResponse:"到此为止")
+            }
+        })
+    }
+
+    private func first(_ report:P.Report) -> ResearchVersions.Item? {
+        report.versions?.current?.items.first { $0.id == "C1.1" }
+    }
+
+    @Test func aPassedSentenceStaysWordForWord() async throws {
+        let fake = Fake()
+        let report = try await run(fake,failing:["O2"]) { block,_ in block.contains("\nO2 二号机功耗大幅") }
+        #expect(fake.revisions == 1)
+        #expect(fake.prompts.first?.contains("未过：O2") == true)
+        #expect(first(report)?.observations == ["一号机功耗下降。","二号机功耗有所下降。"])
+        #expect(first(report)?.analysis == "下降值得复核。")
+        #expect(report.versions?.signingComplete == true)
+    }
+
+    @Test func aSentenceGetsOneMoreRepair() async throws {
+        let fake = Fake()
+        let report = try await run(fake,failing:["O2"]) { _,revisions in revisions < 2 }
+        #expect(fake.revisions == 2)
+        #expect(first(report)?.observations?.last == "二号机功耗下降。")
+        #expect(report.versions?.signingComplete == true)
+    }
+
+    @Test func afterTwoRepairsTheSentenceIsRemovedAndSaidSo() async throws {
+        let fake = Fake()
+        let report = try await run(fake,failing:["O2"]) { block,_ in block.contains("二号机") }
+        #expect(fake.revisions == 2)
+        #expect(first(report)?.observations == ["一号机功耗下降。"])
+        #expect(!report.markdown.contains("二号机功耗"))
+        #expect(report.markdown.contains("第1章第1段删去 1 句未获原文支持的表述"))
+        #expect(report.versions?.signingComplete == true)
+    }
+
+    @Test func aFailedAnalysisIsNeverRemoved() async throws {
+        let fake = Fake()
+        let report = try await run(fake,failing:["A"]) { _,_ in true }
+        #expect(fake.revisions == 2)
+        #expect(first(report)?.analysis?.isEmpty == false)
+        #expect(first(report)?.kind == "观点")
+        #expect(report.versions?.signingComplete == false)
+        #expect(report.unresolved.contains("C1.1 原文或审阅依据不足"))
+    }
+
+    @Test func aParagraphWithNothingSupportedStaysPending() async throws {
+        let fake = Fake()
+        let report = try await run(fake,failing:["O1","O2"]) { _,_ in true }
+        #expect(first(report)?.observations?.count == 2)
+        #expect(report.versions?.signingComplete == false)
+    }
+}

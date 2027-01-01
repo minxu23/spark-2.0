@@ -151,7 +151,8 @@ import Testing
             default: throw ResearchFailure("不应进入签发")
             }
         })
-        #expect(edits == 2)
+        // Two split batches, then the one extra round for the open contradiction.
+        #expect(edits == 3)
         #expect(report.versions?.current?.items.first { $0.id == "C1.1" }?.evidence == [1,2])
     }
 
@@ -183,7 +184,8 @@ import Testing
             default: throw ResearchFailure("不应进入签发")
             }
         })
-        #expect(edits == 2)
+        // Two split batches, then the one extra round for the open contradiction.
+        #expect(edits == 3)
         #expect(report.versions?.current?.sections.flatMap(\.items).first { $0.id == "C1.2" }?.dependencies == ["C1.1"])
     }
 
