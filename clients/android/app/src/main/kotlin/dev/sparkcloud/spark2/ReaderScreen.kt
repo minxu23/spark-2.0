@@ -215,7 +215,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     val hasWords = episodes?.state?.collectAsStateWithLifecycle()?.value?.offers?.get(page.item.id)?.hasWords == true
     val said = words?.takeIf { hasWords || it > 0 }
     Themed(colors) {
-        CompositionLocalProvider(LocalReadingLook provides ReadingLook(style)) {
+        CompositionLocalProvider(LocalReadingLook provides ReadingLook(style, tablet = place.shape == Shape.WIDE)) {
             val changes by connection.changes.collectAsStateWithLifecycle()
             val versions = remember(page, changes) { connection.versions(page.key) }
             val version: @Composable () -> Unit = {
@@ -671,7 +671,10 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
         }
         page.reachedEnd()
     }
-    LaunchedEffect(state.document?.rev) { page.loadPictures() }
+    LaunchedEffect(page, state.document?.rev) {
+        page.loadPictures()
+        if (page.hasWebPictures) page.host.clipper?.completePictures(page.item.id)
+    }
     var footnote by remember { mutableStateOf<Pair<ReadingSection, String>?>(null) }
     var formula by remember { mutableStateOf<String?>(null) }
     var undo by remember { mutableStateOf<Undo?>(null) }

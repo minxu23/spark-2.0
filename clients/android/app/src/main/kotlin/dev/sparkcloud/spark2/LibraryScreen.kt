@@ -303,7 +303,7 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BackButton(back)
                     val label = if (part.paperFormat == null) facets.value?.let { count(part, it) } else null
-                    BrainLine(label ?: part.category, "选材",
+                    BrainLine(label ?: part.category, "选材", color = Spark.colors.muted,
                         focus = if (bySource || state.filter != part || focused.isEmpty()) null else ({ place.focusKey = focused.first().key })
                     ) { place.over = Place.Over.Materials() }
                 }

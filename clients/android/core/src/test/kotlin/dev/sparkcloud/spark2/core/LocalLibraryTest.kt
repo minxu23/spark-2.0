@@ -230,6 +230,69 @@ class LocalLibraryTest {
         assertTrue("![家](<图片-2.png>)" in page.state.value.document!!.body)
     }
 
+    @Test fun missingPicturesRetryOnceAndManualDownloadStillWorks() = runTest {
+        val library = library()
+        val url = "https://a.example/image.png"
+        val body = "合成正文\n\n![示例](<$url>)"
+        val id = library.collect(Clip("测试剪藏", "https://a.example/item", body), keepBody = true)
+        val connection = connection(library)
+        val page = connection.page(key(id))!!
+        page.open()
+        assertTrue(page.hasWebPictures)
+        val clipper = connection.clipper!!
+        clipper.completePictures(id)
+        assertEquals(listOf(url), asked)
+        assertEquals(body, library.content(id).body)
+        assertNull(clipper.states.value[id]?.pictures)
+        web[url] = byteArrayOf(1, 2, 3)
+        clipper.completePictures(id)
+        assertEquals(listOf(url), asked)
+        clipper.fetchPictures(id)
+        assertEquals("合成正文\n\n![示例](<图片-1.png>)", library.content(id).body)
+        assertFalse(page.hasWebPictures)
+    }
+
+    @Test fun automaticPicturesWaitForDraftWithoutUsingUpTheRetry() = runTest {
+        val library = library()
+        val url = "https://a.example/image.png"
+        val body = "![示例](<$url>)"
+        web[url] = byteArrayOf(1, 2, 3)
+        val id = library.collect(Clip("合成剪藏", "https://a.example/item", body), keepBody = true)
+        val connection = connection(library)
+        val editor = connection.editor(id)!!
+        editor.open()
+        editor.change(body = "未保存的修改")
+        assertTrue(editor.keep())
+
+        val clipper = connection.clipper!!
+        clipper.completePictures(id)
+        assertTrue(asked.isEmpty())
+        assertEquals(body, library.content(id).body)
+
+        editor.discard()
+        clipper.completePictures(id)
+        assertEquals(listOf(url), asked)
+        assertEquals("![示例](<图片-1.png>)", library.content(id).body)
+    }
+
+    @Test fun onlyOwnClipsCompletePicturesAutomatically() = runTest {
+        val library = library()
+        val url = "https://a.example/image.png"
+        val body = "![示例](<$url>)"
+        web[url] = byteArrayOf(1, 2, 3)
+        val note = library.collect(Clip("本机笔记", text = body), keepBody = true)
+        library.bring(LocalLibrary.Brought("导入剪藏", body, "剪藏", "", 100, emptyList(), "other"), "imported", null)
+        val subscribed = "subscribed"
+        library.make(LocalLibrary.Entry(id = subscribed, title = "订阅条目", rev = 1, created = 100, updated = 100, category = "剪藏", feed = "test"), body)
+        val own = library.collect(Clip("本机剪藏", "https://a.example/item", body), keepBody = true)
+        val clipper = connection(library).clipper!!
+        for (id in listOf(note, "imported", subscribed)) clipper.completePictures(id)
+        assertTrue(asked.isEmpty())
+        clipper.completePictures(own)
+        assertEquals(listOf(url), asked)
+        assertEquals("![示例](<图片-1.png>)", library.content(own).body)
+    }
+
     @Test fun whoWroteAPageStandsAboveIt() = runTest {
         val day = ArticleFacts.moment("2026-03-04")
         read = { PageReader.Page("题", "正文", ArticleFacts(ArticleFacts.name(" 甲  ·  乙 "), day)) }

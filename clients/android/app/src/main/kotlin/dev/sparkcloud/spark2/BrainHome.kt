@@ -69,11 +69,10 @@ internal fun BrainWindow(connection: Connection, place: Place, content: @Composa
         val compact = place.shape == Shape.PHONE && place.find == null && place.focusKey == null && place.tracker == null &&
             (place.tab != Place.Tab.MINE || place.mineDetail == null)
         val tools: @Composable () -> Unit = {
-            if (place.find == null) PictureButton(R.drawable.search, "搜索") {
-                if (place.tab == Place.Tab.MINE) place.tab = Place.Tab.SHELF
+            if (place.find == null && place.tab != Place.Tab.MINE) PictureButton(R.drawable.search, "搜索") {
                 place.search(if (section) place.part ?: ShelfFilter() else ShelfFilter())
             }
-            PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add }
+            if (place.tab == Place.Tab.TODAY || place.tab == Place.Tab.SHELF) PictureButton(R.drawable.add, "收录") { place.over = Place.Over.Add }
             if (place.shape == Shape.OPEN && (!section || place.track == null)) {
                 PictureButton(R.drawable.aside, if (place.aside) "收起右栏" else "显示右栏") { place.aside = !place.aside }
             }
@@ -101,7 +100,7 @@ private val LocalPageTools = staticCompositionLocalOf<(@Composable () -> Unit)?>
 internal fun BrainPageTitle(title: String, action: String? = null, focus: (() -> Unit)? = null, run: () -> Unit = {}) = BrainBlock {
     val tools = LocalPageTools.current
     val line = Modifier.testTag("brain-first-line")
-    if (tools == null) BrainLine(title, action, line, focus, run)
+    if (tools == null) BrainLine(title, action, line, focus, run = run)
     else BoxWithConstraints(Modifier.fillMaxWidth().testTag("brain-header")) {
         val stacked = maxWidth < 300.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f
         Row(line.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -119,9 +118,9 @@ internal fun BrainPageTitle(title: String, action: String? = null, focus: (() ->
 }
 
 @Composable
-internal fun BrainLine(title: String, action: String? = null, modifier: Modifier = Modifier, focus: (() -> Unit)? = null, run: () -> Unit = {}) {
+internal fun BrainLine(title: String, action: String? = null, modifier: Modifier = Modifier, focus: (() -> Unit)? = null, color: Color = Spark.colors.ink, run: () -> Unit = {}) {
     Row(modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f).semantics { heading() }, Spark.colors.ink, style = Spark.body.copy(fontSize = 15.sp), fontWeight = FontWeight.Medium)
+        Text(title, Modifier.weight(1f).semantics { heading() }, color, style = Spark.body.copy(fontSize = 15.sp), fontWeight = FontWeight.Medium)
         if (focus != null) {
             FocusLink(focus)
             if (action != null) Spacer(Modifier.width(14.dp))
@@ -148,7 +147,7 @@ private fun Modifier.drawBehindField(fill: Color, outline: Color) = drawBehind {
 
 @Composable
 internal fun FocusLink(run: () -> Unit) {
-    val tint = if (Spark.colors.isDark) Color(0xFF5EE2B6) else Color(0xFF007252)
+    val tint = Spark.colors.accent
     Row(Modifier.clickable(role = Role.Button, onClick = run).heightIn(min = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.brain_focus), null, Modifier.size(16.dp), tint)
@@ -185,7 +184,7 @@ internal fun BrainToday(place: Place, edition: Edition?, due: Pair<ResearchAgend
         edition != null -> "最近的划线"
         else -> null
     }
-    if (label != null) Text(label, color = Spark.colors.warm, style = Spark.meta, fontWeight = FontWeight.Medium)
+    if (label != null) Text(label, color = Spark.colors.muted, style = Spark.meta, fontWeight = FontWeight.Medium)
     if (empty || label != null) {
         val title = due?.second?.label?.ifBlank { due.first.name } ?: edition?.item?.title ?: "还没有资料"
         val body = due?.first?.name ?: edition?.words ?: "点＋添加订阅、链接或随手记，也可以在别的应用里点「分享」收录。"
@@ -365,7 +364,7 @@ internal fun FocusReading(place: Place, connection: Connection, items: List<Shel
                 PlainLink(if (place.tab == Place.Tab.SHELF) place.part?.title ?: "书架" else "今天", close)
                 Text("专注阅读", style = Spark.body)
             }
-            BrainLine(listOfNotNull(row.category, row.source).filter { it.isNotBlank() }.joinToString(" · "))
+            Meta(listOfNotNull(row.category, row.source).filter { it.isNotBlank() }.joinToString(" · "))
             Meta("${index + 1} / ${items.size}")
             Spacer(Modifier.height(44.dp))
             Text(row.title, style = Spark.heading.copy(fontSize = if (wide) 32.sp else 28.sp, lineHeight = if (wide) 46.sp else 41.sp))

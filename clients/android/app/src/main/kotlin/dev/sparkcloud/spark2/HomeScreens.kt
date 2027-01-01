@@ -730,14 +730,10 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                         place.over = Place.Over.Materials()
                     }
                 }
-                if (brain) BrainBlock {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        PlainLink("读书笔记") { place.look(Side.Notes) }
-                        PlainLink("复盘报告") { place.look(Side.Reports) }
-                    }
-                } else Pair2 {
-                    PaperTile("读书笔记", R.drawable.notes, back?.noted?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Notes) }
-                    PaperTile("复盘报告", R.drawable.report, back?.reports?.toString().orEmpty(), Modifier.weight(1f)) { place.look(Side.Reports) }
+                BrainBlock {
+                    RecentRow("读书笔记", back?.noted?.let { "${it}篇" }.orEmpty(), "") { place.look(Side.Notes) }
+                    RecentRow("复盘报告", back?.reports?.let { "${it}篇" }.orEmpty(), "") { place.look(Side.Reports) }
+                    RecentRow("阅读回顾与批注", "", "") { place.look(Side.Overview) }
                 }
                 if (session.episodes != null) BrainBlock {
                     RecentRow("讨论", "", "向整个资料库提问，回答注明出处") { place.talk() }
@@ -783,7 +779,7 @@ private fun Recent(title: String, add: String? = null, onAdd: () -> Unit = {}, c
 
 /** One project: what is to be done about it, and a judgement of it that is not the one in [except]. */
 @Composable
-private fun ProjectRow(research: Research, project: ResearchProject, except: String?, open: () -> Unit) {
+internal fun ProjectRow(research: Research, project: ResearchProject, except: String?, open: () -> Unit) {
     val file = remember(research, project.id) { research.file(project.id) }
     val state by file.state.collectAsStateWithLifecycle()
     // What is due depends on the day, which may change while the project does not.
