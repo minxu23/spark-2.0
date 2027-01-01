@@ -117,7 +117,12 @@ sealed interface Side {
     data object Projects : Side
     /** One page of a research project. */
     data class Project(val id: String, val part: Part = Part.OVERVIEW) : Side { enum class Part(val title: String) { OVERVIEW("概览"), JUDGEMENTS("判断"), FIGURES("指标"), CALENDAR("日历"), REPORTS("报告") } }
-    data class Judgement(val project: String, val id: String) : Side
+    data class Judgement(val project: String, val id: String) : Side {
+        internal val rows = LazyListState()
+        internal val selectedProof = mutableStateOf<String?>(null)
+        internal val historyVisible = mutableStateOf(false)
+        internal val expandedRevision = mutableStateOf<Int?>(null)
+    }
     /** A topic of 「最近关注」, or what the followed institutions changed where [name] is [ORGS]. It needs no service. */
     data class Focus(val name: String) : Side { companion object { const val ORGS = "机构观点" } }
     /** It shows what only the connected service has. */
