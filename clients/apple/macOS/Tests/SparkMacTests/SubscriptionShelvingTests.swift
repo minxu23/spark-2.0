@@ -37,7 +37,8 @@ import Testing
         jobs.results[feed.id] = try FeedResult.checking([entry("甲", "2027-01-01")], feed: feed,
             library: try #require(workspace.local), previous: [], index: EpisodeIndex(try #require(workspace.local)))
         let old = (1...30).map { entry("旧\($0)", "2026-03-\(String(format: "%02d", $0))") }
-        jobs.checkSubscriptions([feed], workspace: workspace, read: { _, _ in [entry("甲", "2027-01-01")] + old })
+        let longer = [entry("甲", "2027-01-01")] + old
+        jobs.checkSubscriptions([feed], workspace: workspace, read: { _, _ in longer })
         await jobs.task?.value
         #expect(try await LocalLibrary.scan(location).files.isEmpty)
     }
