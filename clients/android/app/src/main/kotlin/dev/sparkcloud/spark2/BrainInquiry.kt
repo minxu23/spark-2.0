@@ -143,7 +143,8 @@ internal fun ResearchFramework(file: ResearchFile, statement: String, form: Inqu
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
             PlainButton("取消编辑") { form.draft = null; form.back() }
             PlainButton("保存框架") {
-                framework = form.draft.orEmpty().trim().ifBlank { null }
+                // The text that stood there before anything was written is no framework of the project.
+                framework = form.draft.orEmpty().trim().takeIf { it.isNotEmpty() && (framework != null || it != statement) }
                 preferences.edit().putString(file.id, framework).apply()
                 form.draft = null
                 form.back()
