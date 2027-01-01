@@ -658,7 +658,7 @@ public extension ShelfItem {
     private let store: any DeviceStore
     /// Where the reading state of this phone lies. Without it the state ends with the app.
     private let notes: URL?
-    let library: LocalLibrary?
+    public let library: LocalLibrary?
     /// Brings the library of the person's own Mac here. It stands beside a service and never takes its place.
     public let mac: MacSync?
     /// The pairing with that Mac, while it goes on.

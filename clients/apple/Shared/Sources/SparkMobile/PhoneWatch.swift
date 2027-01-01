@@ -100,7 +100,7 @@ import SparkCore
             for id in Set(changes.filter { $0.kind == .added }.map(\.material)) {
                 guard let one = byID[id], let (revision, text) = try read(one) else { continue }
                 let isNew = one.created >= now.addingTimeInterval(-PhoneWatch.fresh)
-                let topics = isNew ? names.filter { one.text.title.localizedCaseInsensitiveContains($0) || text.localizedCaseInsensitiveContains($0) } : []
+                let topics: Set<String> = isNew ? names.filter { one.text.title.localizedCaseInsensitiveContains($0) || text.localizedCaseInsensitiveContains($0) } : []
                 found[id] = .init(id: id, local: id, title: one.text.title, revision: revision, origin: one.text.link.map(LinkText.identity), topics: topics)
             }
             return (stored, changes, next, found)
