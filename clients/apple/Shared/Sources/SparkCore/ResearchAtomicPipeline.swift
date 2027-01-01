@@ -186,7 +186,7 @@ extension ResearchPipeline {
             let cited = index < sources.count ? sources[index] : []
             if text.range(of: "越来越|日益|不断|逐渐|逐步|越发", options: .regularExpression) == nil,
                cited.contains(where: { sentence in
-                   sentence.matches(of: /越来越\p{Han}{1,3}的(\p{Han}{4})/).contains { text.contains($0.1) }
+                   sentence.matches(of: /越来越(?:长|短|快|慢)的(\p{Han}{4})/).contains { text.contains($0.1) }
                }) {
                 return (index, "原句写的是“越来越”的趋势，不得写成已经如此的现状。")
             }
@@ -220,13 +220,20 @@ extension ResearchPipeline {
             let text = substance(entry.text)
             return !passed.contains { substance($0.text).contains(text) }
         }
-        for keep in passed where candidates.count > slots {
+        let unmatched = passed.filter { keep in !new.observations.contains { substance($0.text) == substance(keep.text) } }
+        for keep in unmatched where candidates.count > slots {
             if let i = candidates.firstIndex(where: { Set($0.cardIDs) == Set(keep.cardIDs) }) { candidates.remove(at: i) }
         }
         var observations = [AtomicObservationInput]()
         for (i, entry) in old.observations.enumerated() {
             if !isFailed(i) { observations.append(entry) }
             else if !candidates.isEmpty { observations.append(candidates.removeFirst()) }
+            // No rewrite came for it. It is reviewed again, so only the
+            // removal step can take it out, and says so when it does.
+            else if !(passed + observations).contains(where: { substance($0.text).contains(substance(entry.text)) })
+                        && !new.observations.contains(where: { substance($0.text).contains(substance(entry.text)) }) {
+                observations.append(entry)
+            }
         }
         if slots > 0 || counterOpen { observations += candidates }
         let keepAnalysis = !failed.contains("A") && !counterOpen
@@ -783,7 +790,11 @@ extension ResearchPipeline {
                 var replies = [String:[Verdict]]()
                 for row in own.compactMap({ $0 }).joined() { replies[row.id,default:[]].append(row) }
                 let rows = merge(batch, replies)
-                for row in rows { decisions[row.id] = row }
+                for row in rows {
+                    decisions[row.id] = row
+                    let open = row.counterStatus.filter { $0.status == "unclosed" }
+                    carried[row.id] = open.isEmpty ? nil : open
+                }
                 stream.checked(rows.map(\.id))
             }
             let unanswered = items.filter { decisions[$0.id] == nil }
@@ -815,14 +826,17 @@ extension ResearchPipeline {
                 }
             }
             // The reviewer's failed parts, plus observations the number check refuses.
-            func failed(_ id: String) -> [String] {
-                var names = decisions[id]?.parts?.filter { !$0.supported }.map(\.part) ?? []
-                guard numericIssues[id] != nil, let para = paragraphs[id] else { return names }
-                let bad = para.observations.enumerated().filter { _, entry in
+            func numericFailures(_ para: AtomicParagraphInput) -> [String] {
+                para.observations.enumerated().filter { _, entry in
                     let texts = entry.cardIDs.compactMap { cardMap[$0] }.map { bank.text(for: $0.anchors) }
                     return !SentenceBank.ungroundedNumbers(in: entry.text, against: texts).isEmpty
                         || SentenceBank.reversesDirection(entry.text, against: texts)
                 }.map { "O\($0.offset + 1)" }
+            }
+            func failed(_ id: String) -> [String] {
+                var names = decisions[id]?.parts?.filter { !$0.supported }.map(\.part) ?? []
+                guard numericIssues[id] != nil, let para = paragraphs[id] else { return names }
+                let bad = numericFailures(para)
                 for name in bad.isEmpty ? (Self.hasAnalysis(para) ? ["A"] : []) : bad where !names.contains(name) {
                     names.append(name)
                 }
@@ -991,7 +1005,8 @@ extension ResearchPipeline {
             for s in parts.indices {
                 for i in parts[s].items.indices {
                     let item = parts[s].items[i]
-                    let wrong = failed(item.id).filter { !(wordingOnly[item.id]?.contains($0) ?? false) }
+                    let numeric = Set(paragraphs[item.id].map(numericFailures) ?? [])
+                    let wrong = failed(item.id).filter { numeric.contains($0) || !(wordingOnly[item.id]?.contains($0) ?? false) }
                     guard !wrong.isEmpty, !wrong.contains("A"), let para = paragraphs[item.id] else { continue }
                     let kept = para.observations.enumerated().filter { !wrong.contains("O\($0.offset + 1)") }.map(\.element)
                     let dropped = para.observations.enumerated().filter { wrong.contains("O\($0.offset + 1)") }.map(\.element.text)
@@ -1027,7 +1042,7 @@ extension ResearchPipeline {
             try await revisionRound(parts.flatMap(\.items).filter { item in
                 guard let verdict = decisions[item.id] else { return false }
                 let bad = failed(item.id)
-                if trimmed.contains(item.id) && bad.contains("A") { return true }
+                if bad.contains("A") && (trimmed.contains(item.id) || !trimmed.isDisjoint(with: item.dependencies)) { return true }
                 if !bad.isEmpty { return Set(bad).isSubset(of: wordingOnly[item.id] ?? []) }
                 let blocking = verdict.counterStatus.filter { $0.status == "unclosed" && !$0.isLimit(counterMap[$0.cardID]) }
                 return !blocking.isEmpty && blocking.allSatisfy { counterMap[$0.cardID]?.relation == .sameOrigin }
@@ -1254,7 +1269,8 @@ extension ResearchPipeline {
                 """, context, ask, progress, detail:"整稿签发核验", jsonSchema: AtomicSchemas.sign) { raw in
                 let result = try proseAnswer(Result.self, raw)
                 try Journal.checkTargets(result.checks.map(\.id), expected: batch.map(\.id))
-                return result.checks.filter { !$0.pass }.map { $0.id + " " + $0.reason }
+                return result.checks.filter { !$0.pass || $0.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    .map { $0.id + " " + $0.reason }
             }
             objections += refused
         }

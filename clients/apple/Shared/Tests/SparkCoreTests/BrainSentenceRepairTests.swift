@@ -56,7 +56,7 @@ import Testing
                 }
                 let refuse = fake.refusals > 0
                 if refuse { fake.refusals -= 1 }
-                return "{\"checks\":["+ids.map { #"{"id":"\#($0)","pass":\#(!refuse),"reason":"\#(refuse ? "章名越过正文" : "")"}"# }.joined(separator:",")+"]}"
+                return "{\"checks\":["+ids.map { #"{"id":"\#($0)","pass":\#(!refuse),"reason":"\#(refuse ? "章名越过正文" : "忠于正文")"}"# }.joined(separator:",")+"]}"
             default: throw ResearchFailure(invalidResponse:"到此为止")
             }
         })
@@ -156,6 +156,20 @@ import Testing
         #expect(P.wordingFaults(["一份访谈整理称，随着模型能自主处理数周的任务周期，评估可能覆盖不到。"], sources:source).count == 1)
         #expect(P.wordingFaults(["一份访谈整理称，随着模型能自主处理越来越长的任务周期，评估可能覆盖不到。"], sources:source).isEmpty)
         #expect(P.wordingFaults(["一份访谈整理称，评估周期约两个月。"], sources:source).isEmpty)
+    }
+
+    /// A repair that returns nothing for a failed entry does not drop it, and
+    /// a passed entry returned word for word claims no other rewrite.
+    @Test func aRewriteCannotQuietlyDropOrSwallowAnEntry() {
+        func paragraph(_ texts:[String]) -> P.AtomicParagraphInput {
+            .init(kind:nil, analysisKind:"观点", observations:texts.map { .init(text:$0, cardIDs:["F1"]) },
+                  analysis:"推论。", dependsOn:nil)
+        }
+        let old = paragraph(["一号机功耗下降。","二号机功耗上升。"])
+        let none = P.splice(old, paragraph(["一号机功耗下降。"]), failed:["O2"], counterOpen:false)
+        #expect(none.observations.map(\.text) == ["一号机功耗下降。","二号机功耗上升。"])
+        let two = P.splice(old, paragraph(["一号机功耗下降。","二号机功耗持平。","三号机功耗持平。"]), failed:["O2"], counterOpen:false)
+        #expect(two.observations.map(\.text) == ["一号机功耗下降。","二号机功耗持平。","三号机功耗持平。"])
     }
 
     @Test func aQuotationWithoutASpeakerNeverPasses() {
