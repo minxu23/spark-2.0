@@ -398,7 +398,8 @@ struct SparkTools: View {
                 Spacer(minLength: 0)
             }
         }
-        .frame(height: 136, alignment: .top)
+        // Room for two tools. The rail begins low enough for the dial with the location arrow above it.
+        .frame(height: 106, alignment: .top)
         .padding(.bottom, 23)
         .overlay(alignment: .bottom) {
             Color.tone(.rule).frame(width: 24, height: 1).padding(.bottom, 11)

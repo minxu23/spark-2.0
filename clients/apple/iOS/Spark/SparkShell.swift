@@ -253,7 +253,7 @@ private struct SparkRail: View {
 
     // The system may add a location glyph above the network dial. Reserve its
     // tallest footprint on both screens and keep tools on the dial's axis.
-    private var top: CGFloat { max(12, 176 - insets.top) }
+    private var top: CGFloat { max(12, 206 - insets.top) }
     private var axisInset: CGFloat { 6 }
 
     var body: some View {
