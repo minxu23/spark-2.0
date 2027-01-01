@@ -14,7 +14,8 @@ struct EpisodeCompletionTests {
 
     @Test func linkOnlyEpisodeOffersTranscription() async throws {
         let (_,loaded) = try await library(linkOnly)
-        let item = try #require(EpisodeCompletion(try #require(loaded.articles.first)))
+        let article = try #require(loaded.articles.first)
+        let item = try #require(EpisodeCompletion(article))
         #expect(item.step == .transcribe(URL(string:"https://example.org/a.mp3")))
         #expect(!EpisodeAudio.allows(try #require(URL(string:"https://127.0.0.1/a.mp3"))))
         #expect(!EpisodeAudio.allows(try #require(URL(string:"http://example.org/a.mp3"))))

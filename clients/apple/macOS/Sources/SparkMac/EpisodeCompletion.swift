@@ -22,7 +22,7 @@ struct EpisodeCompletion: Equatable, Sendable {
             step = .organize
         } else if article.meta.audio.isEmpty, FeedResult.rssLinkOnly(original) {
             let address = original.split(separator:"\n").last { $0.hasPrefix("[媒体](<") && $0.hasSuffix(">)") }
-            step = .transcribe(address.flatMap { URL(string:String($0.dropFirst(7).dropLast(2))) }.flatMap {
+            step = .transcribe(address.flatMap { URL(string:String($0.dropFirst("[媒体](<".count).dropLast(2))) }.flatMap {
                 EpisodeAudio.allows($0) ? $0 : nil
             })
         } else { return nil }
