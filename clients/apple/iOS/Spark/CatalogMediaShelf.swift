@@ -177,7 +177,7 @@ struct CatalogMediaShelf: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(scopes, id: \.self) { scope in
-                        scopeRow(scope, snapshot: snapshot, metadata: metadata)
+                        scopeRow(scope, snapshot: snapshot, metadata: metadata, separated: scope != scopes.last)
                     }
                     VStack(spacing: 0) {
                         Button {
@@ -209,7 +209,7 @@ struct CatalogMediaShelf: View {
         .catalogPresentation(in: form, height: 480, detents: [.height(480), .large])
     }
 
-    private func scopeRow(_ scope: CatalogScope, snapshot: CatalogSnapshot, metadata: CatalogFeedMetadata) -> some View {
+    private func scopeRow(_ scope: CatalogScope, snapshot: CatalogSnapshot, metadata: CatalogFeedMetadata, separated: Bool) -> some View {
         var filter = options
         filter.scope = scope
         filter.groups = true
@@ -239,7 +239,7 @@ struct CatalogMediaShelf: View {
             .foregroundStyle(Color.tone(active ? .accent : .ink))
             .frame(minHeight: 53)
             .contentShape(.rect)
-            .overlay(alignment: .bottom) { Rule() }
+            .overlay(alignment: .bottom) { if separated { Rule() } }
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])

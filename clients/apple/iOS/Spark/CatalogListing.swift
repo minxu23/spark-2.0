@@ -119,34 +119,54 @@ struct CatalogListing: View {
                 .catalogRow(margin, separated: !isLast)
             }
             if !shownNotes.isEmpty {
-                Section {
+                TitledSection {
                     ForEach(shownNotes, id: \.key) { item in
                         row(item).catalogRow(margin, separated: item.key != shownNotes.last?.key)
                     }
                 } header: {
                     Text(words("这台设备上的笔记", "Notes on this device"))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.tone(.muted))
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 10)
+                        .padding(.bottom, 4)
+                        .catalogRow(margin, separated: false)
                 }
             }
             if list.query.isEmpty, list.base == ShelfFilter(), case let savedGuests = list.visibleOffline(connection.savedOfGuests), !savedGuests.isEmpty {
-                Section {
+                TitledSection {
                     ForEach(savedGuests, id: \.key) { entry in
                         Button { place.shelf = entry.key.away } label: {
                             Text(verbatim: entry.title).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         }
-                        .buttonStyle(.plain).catalogRow(margin)
+                        .buttonStyle(.plain).catalogRow(margin, separated: entry.key != savedGuests.last?.key)
                     }
-                } header: { Text(words("云端离线可读", "Cloud materials available offline")) }
+                } header: {
+                    Text(words("云端离线可读", "Cloud materials available offline"))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.tone(.muted))
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 10)
+                        .padding(.bottom, 4)
+                        .catalogRow(margin, separated: false)
+                }
             }
             if list.problem != nil, list.query.isEmpty, case let savedLocal = list.visibleOffline(connection.offline.entries), !savedLocal.isEmpty {
-                Section {
+                TitledSection {
                     ForEach(savedLocal, id: \.key) { entry in
                         Button { place.shelf = entry.key } label: {
                             Text(verbatim: entry.title).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         }
-                        .buttonStyle(.plain).catalogRow(margin)
+                        .buttonStyle(.plain).catalogRow(margin, separated: entry.key != savedLocal.last?.key)
                     }
                 } header: {
                     Text(words("离线可读", "Available offline"))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.tone(.muted))
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 10)
+                        .padding(.bottom, 4)
+                        .catalogRow(margin, separated: false)
                 }
             }
             if list.isCut || list.unlisted > 0 {
