@@ -12,6 +12,7 @@ extension EpisodeWriter {
 
     static func summaryFailure(_ error:Error) -> String {
         if let failure=error as? LibraryWriter.Failure {return failure.localizedDescription}
+        if let truncated=error as? ModelConnection.Truncated {return truncated.localizedDescription}
         if error is DecodingError {return "节目小结格式不完整，请继续整理。"}
         if error is URLError {return "模型连接失败，请检查服务或网络。"}
         return "未能完成节目整理，请检查稿件是否有改动。"
