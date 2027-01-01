@@ -171,6 +171,7 @@ import Testing
     /// Lines with nothing but a word joiner, as X keeps them. The numbers of the paragraphs stay.
     @Test func anUnseenLineTakesNoRoom() {
         #expect(ArticleBlock.parse("一段\n\n\u{2060}\n\n二段").map(\.paragraph) == [0, 2])
+        #expect(ArticleBlock.parse("一段\n\n>\n\n二段").map(\.paragraph) == [0, 2])
     }
 
     @Test func aRefusalCostsOneQuestionAndChangesNothing() async throws {

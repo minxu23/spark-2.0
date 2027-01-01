@@ -82,6 +82,7 @@ struct CatalogListing: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
+            .modifier(NoIndicatorByTheRail())
             .modifier(RowQuestions(connection: connection, work: work, items: shown + shownNotes))
             .refreshable {
                 retryPDF()

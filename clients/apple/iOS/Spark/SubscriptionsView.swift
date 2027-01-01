@@ -139,7 +139,6 @@ struct SubscriptionsView: View {
                 typeTabs
                 searchRow
                 commandRow(for: displayed, pendingCount: pendingCount)
-                    .background(Color.tone(.accent).opacity(0.10), in: RoundedRectangle(cornerRadius: 13))
                 if let problem = problem ?? subscriptions.problem {
                     Text(simplified: problem).font(.footnote).foregroundStyle(Color.tone(.warm))
                 } else if let result = subscriptions.result, !result.isEmpty {
@@ -356,8 +355,7 @@ struct SubscriptionsView: View {
                 .accessibilityHint(t("检查这个类型下未暂停的订阅", "Check active subscriptions in this category"))
             }
         }
-        .padding(.horizontal, 15)
-        .frame(minHeight: 58)
+        .frame(minHeight: 44)
         .accessibilityValue(Text(simplified: subscriptions.status))
     }
 

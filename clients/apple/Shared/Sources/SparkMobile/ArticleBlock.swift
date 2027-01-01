@@ -119,7 +119,9 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
                 // Each level calls this parser again, so a line made only of ">" must not decide how deep that goes.
                 let text = quote.joined(separator: "\n")
                 var inner = Parser(depth: depth + 1)
-                add(depth < 6 ? .quote(inner.parse(text)) : .paragraph(text), at: start)
+                let blocks = depth < 6 ? inner.parse(text) : []
+                // A quote with nothing to show in it takes no room either.
+                if depth >= 6 { add(.paragraph(text), at: start) } else if !blocks.isEmpty { add(.quote(blocks), at: start) }
                 quote = []
             }
             if !table.isEmpty {

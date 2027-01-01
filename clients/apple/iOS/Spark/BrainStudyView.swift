@@ -143,7 +143,7 @@ struct StudyWorkspace: View {
                 }
             }
         }
-        .navigationDestination(item: $desk.source) { ReaderView(page: $0).toolbar(.visible, for: .navigationBar) }
+        .navigationDestination(item: $desk.source) { ReaderView(page: $0).systemBar() }
         .onChange(of: desk.invalidSample) {
             if let id = desk.invalidSample {
                 if let live { live.pause(); verifiedStudy = nil }
