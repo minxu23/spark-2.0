@@ -34,8 +34,9 @@ struct MaterialShelf: MaterialLibrary {
 
     private static func material(_ id: String, _ article: Article) -> Material {
         let scope = ReviewScope.Material(article, localLibrary: true)
+        let permission: MaterialPermission = switch scope.permission { case .modelAllowed: .cloudModel; case .localOnly: .localOnly; case .readOnly: .readOnly }
         return Material(id: id, local: article.id, title: article.title, kind: article.kind, materialClass: article.meta.materialClass, paths: scope.paths,
-                        permission: switch scope.permission { case .modelAllowed: .cloudModel; case .localOnly: .localOnly; case .readOnly: .readOnly },
+                        permission: permission,
                         health: scope.withheld ? .withheld : scope.restricted ? .limited : .normal, revision: scope.evidenceSource.revision)
     }
 

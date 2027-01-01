@@ -7,6 +7,8 @@ import Testing
 struct MaterialShelfTests {
     private let root: URL
     private let place: URL
+    /// A `spark_id` counts only as a UUID.
+    private let number = "11111111-2222-3333-4444-555555555555"
 
     init() throws {
         root = try WorkflowTests().root()
@@ -24,37 +26,37 @@ struct MaterialShelfTests {
     }
 
     @Test func directoryFollowsTheFiles() async throws {
-        try put("Spark/剪藏/甲.md", "---\nspark_id: one\n---\n\n# 甲\n\n第一段。\n")
+        try put("Spark/剪藏/甲.md", "---\nspark_id: \(number)\n---\n\n# 甲\n\n第一段。\n")
         try put("Spark/剪藏/乙.md", "# 乙\n\n没有编号。\n")
         var shelf = try await shelf()
         #expect(try shelf.update().isEmpty)
         let entries = try shelf.directory.entries()
         #expect(entries.count == shelf.library.articles.count)
-        let one = try #require(entries.values.first { $0.material.id == "one" }).material
-        let article = try #require(shelf.library.articles.first { $0.sparkID == "one" })
+        let one = try #require(entries.values.first { $0.material.id == number }).material
+        let article = try #require(shelf.library.articles.first { $0.sparkID == number })
         #expect(one.revision == ReviewScope.Material(article, localLibrary: true).evidenceSource.revision)
-        #expect(try await shelf.paragraphs(of: "one", revision: one.revision) == article.sections)
-        #expect(try await shelf.paragraphs(of: "one", revision: "another") == nil)
+        #expect(try await shelf.paragraphs(of: number, revision: one.revision) == article.sections)
+        #expect(try await shelf.paragraphs(of: number, revision: "another") == nil)
         let start = try await shelf.changes(after: nil, limit: 10).next
 
         // Changed on the disk while the library is open: not handed out as what it was.
-        try put("Spark/剪藏/甲.md", "---\nspark_id: one\n资料体检: 暂缓引用\n---\n\n# 甲\n\n另一段。\n")
-        #expect(try await shelf.paragraphs(of: "one", revision: one.revision) == nil)
+        try put("Spark/剪藏/甲.md", "---\nspark_id: \(number)\n资料体检: 暂缓引用\n---\n\n# 甲\n\n另一段。\n")
+        #expect(try await shelf.paragraphs(of: number, revision: one.revision) == nil)
         shelf = try await self.shelf()
         #expect(try shelf.update().map(\.kind) == [.revised, .withdrawn])
-        let now = try #require(shelf.directory.entries().values.first { $0.material.id == "one" }).material
+        let now = try #require(shelf.directory.entries().values.first { $0.material.id == number }).material
         #expect(now.health == .withheld)
-        #expect(try await shelf.paragraphs(of: "one", revision: now.revision) == nil)
+        #expect(try await shelf.paragraphs(of: number, revision: now.revision) == nil)
         #expect(try await shelf.changes(after: start, limit: 10).changes.count == 2)
     }
 
     @Test func sameNumberTwiceIsNoIdentity() async throws {
-        try put("Spark/剪藏/甲.md", "---\nspark_id: one\n---\n\n# 甲\n\n第一段。\n")
-        try put("Spark/剪藏/乙.md", "---\nspark_id: one\n---\n\n# 乙\n\n第二段。\n")
+        try put("Spark/剪藏/甲.md", "---\nspark_id: \(number)\n---\n\n# 甲\n\n第一段。\n")
+        try put("Spark/剪藏/乙.md", "---\nspark_id: \(number)\n---\n\n# 乙\n\n第二段。\n")
         let shelf = try await shelf()
         try shelf.update()
         let materials = try shelf.directory.entries().values.map(\.material)
-        #expect(!materials.contains { $0.id == "one" })
+        #expect(!materials.contains { $0.id == number })
         #expect(Set(materials.map(\.id)).count == shelf.library.articles.count)
     }
 
@@ -92,7 +94,7 @@ struct MaterialShelfTests {
         let library = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(folder))), shelf = MaterialShelf(library, root: place)
         let clock = ContinuousClock()
         let first = try clock.measure { try shelf.update() }
-        let second = try clock.measure { #expect(try shelf.update().isEmpty) }
+        let second = try clock.measure { let again = try shelf.update(); #expect(again.isEmpty) }
         let entries = try shelf.directory.entries()
         #expect(Set(entries.keys) == Set(library.articles.map(\.id)))
         let size = try shelf.directory.changes(after: nil).next.sequence

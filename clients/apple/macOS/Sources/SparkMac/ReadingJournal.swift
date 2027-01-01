@@ -46,7 +46,7 @@ struct ReadingJournal {
     }
     var preferences:UserDefaults? {defaults}
     private let defaults: UserDefaults?
-    fileprivate let key: String
+    let key: String
     private var rows: [Row] = []
     private var pages: [String: Int] = [:]
     private var flags: [String: Bool] = [:]

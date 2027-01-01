@@ -46,7 +46,7 @@ struct MaterialTests {
             try directory.update(one.now.map(\.entry))
             let page = try directory.changes(after: start)
             #expect(page.changes.map { $0.material + " " + $0.kind.rawValue } == one.changes, "\(one.name)")
-            #expect(try Set(directory.entries().values.map(\.material)) == Set(one.now.map(\.entry.material)), "\(one.name)")
+            #expect(try directory.entries().values.map(\.material).sorted { $0.id < $1.id } == one.now.map(\.entry.material).sorted { $0.id < $1.id }, "\(one.name)")
             #expect(try directory.update(one.now.map(\.entry)).isEmpty, "\(one.name)")
         }
     }
