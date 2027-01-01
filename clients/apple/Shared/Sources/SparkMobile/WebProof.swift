@@ -1,3 +1,4 @@
+import SparkCapture
 import WebKit
 
 /// Pages like to open their own apps, which would leave Spark.
