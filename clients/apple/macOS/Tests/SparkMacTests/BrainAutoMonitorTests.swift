@@ -70,6 +70,27 @@ struct BrainAutoMonitorTests {
         #expect(day3.proposals[0].sourceID == "d3")
         #expect(day3.proposals[0].changedCitation == true)
 
+        // The old source is outside the recent window. A reversal without numbers
+        // must not disappear just because it cites the same paper.
+        let negative = article("d4", "反例", "据 https://doi.org/10.1000/exp2026 报道，端到端周期并未缩短。")
+        let challenge = try await BrainAutoMonitor.run(scopeSpace:"personal", articles:[negative],
+            hidden:[], baselines:[archive], index:index, originals:[baseDoc])
+        #expect(challenge.silencedReposts == 0 && challenge.proposals.first?.direct == ["C1.1"])
+        #expect(!challenge.incomplete)
+        let pending = try await index.pendingDocuments(scopeSpace:"personal",archiveIDs:[archive.id])
+        #expect(pending.contains("d4"))
+        #expect(try await index.pendingDocuments(scopeSpace:"other",archiveIDs:[archive.id]).isEmpty)
+        var denied = baseDoc
+        denied.documents[0].markdown = "---\n资料体检: 暂缓引用\n---\n原文"
+        let revoked = try await BrainAutoMonitor.run(scopeSpace:"personal", articles:[negative],
+            hidden:[], baselines:[archive], index:index, originals:[denied])
+        #expect(try await !index.documentIDs().contains("d1"))
+        #expect(revoked.incomplete && revoked.scannedNew == 1)
+        #expect(revoked.proposals.allSatisfy { !$0.changedCitation })
+        let missing = try await BrainAutoMonitor.run(scopeSpace:"personal", articles:[negative],
+            hidden:["d1"], baselines:[archive], index:index, missing:["d1"])
+        #expect(missing.incomplete && missing.skippedCached == 1 && missing.proposals == revoked.proposals)
+        #expect(missing.proposals.allSatisfy { !$0.changedCitation })
         // Day 5: Revoke/fold d3 -> proposal immediately disappears!
         let day5 = try await BrainAutoMonitor.run(
             scopeSpace: "personal", articles: [baseDoc, repost, erratum], hidden: ["d3"], baselines: [archive], index: index

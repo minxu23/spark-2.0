@@ -104,6 +104,7 @@ extension SparkBrain {
             public let proposal:String
             public let previous, current: UUID
             public let accepted:Bool
+            public var reason:String? = nil
             public let at:Date
         }
         public private(set) var entries = [Entry]()
@@ -112,19 +113,27 @@ extension SparkBrain {
         public var active: UUID { entries.last?.current ?? root }
         public init(scope:Scope, root:UUID) { self.scope = scope; self.root = root }
         public mutating func decide(_ proposal:Proposal, in scope:Scope, permitted:[String:String],
-                                    accepting child:ResearchArchive?, at:Date = .now) throws {
+                                    accepting child:ResearchArchive?, reason:String? = nil, at:Date = .now) throws {
             guard scope == self.scope, active == proposal.report,
                   permitted[proposal.document] == proposal.revision,
                   !entries.contains(where:{ $0.proposal == proposal.id }),
                   at >= (entries.last?.at ?? .distantPast) else { throw ResearchFailure("建议已失效，请重新检查资料。") }
             if let child {
                 guard child.inputs?.parent == active, child.versions?.current?.status == .published,
+                      child.versions?.signingComplete == true, child.versions?.current?.pending.isEmpty == true,
+                      child.versions?.directPending?.isEmpty == true,
+                      child.versions?.issues.allSatisfy({ $0.closed }) == true,
                       let graph = child.evidence, !graph.sources.isEmpty,
                       graph.sources.contains(where:{ $0.document == proposal.document && $0.revision == proposal.revision }),
-                      graph.sources.allSatisfy({ !$0.restricted && permitted[$0.document] == $0.revision })
+                      graph.sources.allSatisfy({ !$0.restricted && !$0.external && permitted[$0.document] == $0.revision }),
+                      graph.anchors.contains(where: { a in
+                          a.source > 0 && a.source <= graph.sources.count &&
+                              graph.sources[a.source - 1].document == proposal.document
+                      })
                 else { throw ResearchFailure("请先完成相关章节与导读复核，并检查来源权限。") }
             }
-            entries.append(Entry(proposal:proposal.id,previous:active,current:child?.id ?? active,accepted:child != nil,at:at))
+            entries.append(Entry(proposal:proposal.id,previous:active,current:child?.id ?? active,accepted:child != nil,
+                                 reason:reason?.trimmingCharacters(in:.whitespacesAndNewlines),at:at))
         }
 
         public mutating func restore(_ id:UUID, in scope:Scope, accessible:Set<UUID>, at:Date = .now) throws {

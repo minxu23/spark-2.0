@@ -504,12 +504,9 @@ enum LocalTasks {
         if let schemaObject { payload["format"] = schemaObject }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         ModelUsage.recordLocal(model)
-        var (bytes,response) = try await session.data(for:request)
+        let (bytes,response) = try await session.data(for:request)
         if schemaObject != nil, (response as? HTTPURLResponse)?.statusCode == 400 {
-            // Fallback for older Ollama/Strata builds supporting only `"format": "json"`.
-            payload["format"] = "json"
-            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-            (bytes,response) = try await session.data(for:request)
+            throw ResearchPipeline.SchemaRejected()
         }
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try ForeignJSON.object(bytes) as? [String:Any],

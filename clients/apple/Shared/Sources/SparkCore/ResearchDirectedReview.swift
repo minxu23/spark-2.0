@@ -77,7 +77,7 @@ extension ResearchPipeline {
     }
 
     /// Convergent mode accepts clause-keyed objects or 2D arrays, prunes unused
-    /// citations deterministically, and avoids rejecting transitional prose.
+    /// citations deterministically, and requires explicit proof for every clause.
     static func normalizedConvergentSupport(row: CheckRow, item: Unit, sources: Sources) -> (support: [[Int]], basis: [String]?, used: [Int], pruned: [Int])? {
         let allowed = Set(item.evidence)
         let clauseList = clauses(item)
@@ -85,47 +85,19 @@ extension ResearchPipeline {
         var groups: [[Int]]
         var basis = row.basis
         if let keyed = row.clauseSupport, !keyed.isEmpty {
-            let valid = keyed.filter { (1...clauseList.count).contains($0.clause) }
-            guard !valid.isEmpty else { return nil }
-            let byClause = Dictionary(valid.map { ($0.clause, $0) }, uniquingKeysWith: { first, _ in first })
-            var built = [[Int]]()
-            var builtBasis = [String]()
-            let hasAnyBasis = valid.contains { $0.basis != nil }
-            for idx in 1...clauseList.count {
-                let text = clauseList[idx - 1]
-                if let entry = byClause[idx] {
-                    let clean = Set(entry.evidence).intersection(allowed).filter { sources.originals[$0] != nil }.sorted()
-                    if clean.isEmpty && text.contains(where: \.isNumber) { return nil }
-                    built.append(clean)
-                    if hasAnyBasis { builtBasis.append(entry.basis ?? "原文") }
-                } else {
-                    if text.contains(where: \.isNumber) { return nil }
-                    built.append([])
-                    if hasAnyBasis { builtBasis.append("原文") }
-                }
+            let valid = keyed.sorted { $0.clause < $1.clause }
+            guard valid.map(\.clause) == Array(1...clauseList.count) else { return nil }
+            groups = valid.map { $0.evidence }
+            if valid.contains(where: { $0.basis != nil }) {
+                guard valid.allSatisfy({ $0.basis != nil }) else { return nil }
+                basis = valid.compactMap(\.basis)
             }
-            let allUsed = Set(built.flatMap { $0 }).sorted()
-            guard !allUsed.isEmpty else { return nil }
-            // Inherit nearest supporting citation only for non-numeric transitional clauses.
-            var last = allUsed[0]
-            for i in built.indices {
-                if built[i].isEmpty { built[i] = [last] }
-                else { last = built[i][0] }
-            }
-            groups = built
-            if hasAnyBasis && builtBasis.count == clauseList.count { basis = builtBasis }
         } else if let raw = row.support, raw.count == clauseList.count {
-            var cleaned = [[Int]]()
-            for g in raw {
-                let unique = Set(g).intersection(allowed).filter { sources.originals[$0] != nil }.sorted()
-                guard !unique.isEmpty else { return nil }
-                cleaned.append(unique)
-            }
-            guard !cleaned.isEmpty else { return nil }
-            groups = cleaned
-        } else {
-            return nil
-        }
+            groups = raw
+        } else { return nil }
+        guard groups.allSatisfy({ group in
+            !group.isEmpty && group.allSatisfy { allowed.contains($0) && sources.originals[$0] != nil }
+        }) else { return nil }
         let used = Set(groups.flatMap { $0 }).sorted()
         guard !used.isEmpty, Set(used).isSubset(of: allowed) else { return nil }
         let pruned = item.evidence.filter { !used.contains($0) }
@@ -274,7 +246,14 @@ extension ResearchPipeline {
                     do {
                         if policy == .convergent {
                             if row.status == "pass", let narrowed = Self.convergentProof(row: row, item: item, sources: sources) {
-                                valid.append(narrowed.row)
+                                if let order = orders[item.id] {
+                                    guard order.accepts(narrowed.row.resolved),
+                                          order.challenge == nil || narrowed.row.overruled == true else {
+                                        throw ResearchFailure("退修条件或裁决未核完。")
+                                    }
+                                }
+                                // Keep the original typed proof for the ledger's single normalization.
+                                valid.append(row)
                                 continue
                             }
                             if row.status == "pass" {

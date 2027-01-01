@@ -107,9 +107,9 @@ extension ResearchPipeline {
         var blocks = ["# "+prefix+front.title]
         if status == .draft { blocks.append("> 研究草稿 · 未通过全部审查，不作为决策结论。") }
         if !pending.isEmpty { blocks.append("> 本期未核定　"+pending.joined(separator:"、")) }
-        blocks.append("## 摘要")
+        if !front.summary.isEmpty { blocks.append("## 摘要") }
         for (i,s) in front.summary.enumerated() { blocks.append(line(s,"S\(i+1)")) }
-        blocks.append("## 洞见")
+        if !front.insights.isEmpty { blocks.append("## 洞见") }
         for (i,s) in front.insights.enumerated() { blocks += ["### "+(s.title ?? ""),line(s,"I\(i+1)")] }
         blocks.append("## 全文")
         for (i,section) in sections.enumerated() {

@@ -41,6 +41,11 @@ struct ResearchInspection: Sendable {
       excluded += 1
       return
     }
+    switch Self.access(article) {
+    case .withheld: problems[id, default: []].insert(.withheld)
+    case .limited: problems[id, default: []].insert(.limited)
+    case .normal: break
+    }
     for doc in article.documents {
       if let pdf = doc.pdf {
         if let path = LibraryAsset.resolve(pdf, from: doc.path), assets.contains(path) {

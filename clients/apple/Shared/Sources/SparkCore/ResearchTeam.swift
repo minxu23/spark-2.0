@@ -26,6 +26,7 @@ extension ResearchPipeline {
         var answers: [String:String]
         var trace: [String]
         var switched: Role?
+        var task: UUID?
         var draft: ResearchVersions.Version?
         var deliveries: [ResearchTrace.Delivery]?
     }
@@ -69,7 +70,7 @@ extension ResearchPipeline {
     }
 
     public func runTeam(_ team:Team, directory:URL? = nil, identity:String = "",
-                        updating previous: ResearchArchive? = nil, sourceIDs: [String] = [], parallelReading: Bool = false, parallelBatches: Bool = false, send:@escaping SendRequest, progress:@escaping Progress = { _ in }) async throws -> Report {
+                        updating previous: ResearchArchive? = nil, sourceIDs: [String] = [], parallelReading: Bool = false, parallelBatches: Bool = false, batchWidth: Int = 2, send:@escaping SendRequest, progress:@escaping Progress = { _ in }) async throws -> Report {
         guard !running else { throw ResearchFailure("研究正在进行中。") }
         running = true
         // Reuse the explicitly configured editor, never introduce an unapproved provider.
@@ -85,13 +86,14 @@ extension ResearchPipeline {
         }
         overlapReaders = parallelReading && tracking && team.reserve == nil && team.models[.research] != team.models[.critic]
         overlapBatches = parallelBatches && tracking && team.reserve == nil && !readingCheckpoint
+        overlapWidth = min(4,max(1,batchWidth))
         prior = tracking ? previous : nil
         sourceIdentities = sourceIDs
         var fields = [tracking ? "spark-topic-35.1" : "spark-research-22",identity,question,String(chapterLimit),team.reserve ?? ""]
         if policy != .baseline { fields.append("review-v51-"+policy.rawValue) }
         if policy == .directed { fields.append("directed-v66") }
         if policy == .convergent { fields.append("convergent-v1") }
-        if policy == .atomic { fields.append("atomic-v1") }
+        if policy == .atomic { fields.append("atomic-v2") }
         isHomogeneousTeam = Set(team.models.values).count <= 1
         if let followUp {
             try validateScope(sourceIDs)
@@ -121,11 +123,19 @@ extension ResearchPipeline {
                 calls = state.attempts
             } else { snapshot = .init(scope:scope,attempts:calls,answers:[:],trace:[]) }
         }
+        if tracking {
+            // Old checkpoints have no UUID. A scoped digest gives them a repeatable key.
+            if snapshot.task == nil && snapshot.answers.isEmpty && !readingCheckpoint { snapshot.task = UUID() }
+            stream.taskKey = snapshot.task?.uuidString ?? scope
+            stream.topicKey = previous?.versions?.topicKey ?? previous?.id.uuidString ?? stream.taskKey
+            stream.restored = snapshot.draft
+        }
         if !snapshot.answers.isEmpty { progress("恢复上次研究，已保留 \(snapshot.answers.count) 项有效结果") }
-        let result = try await runEdited(ask:{ [self] request in
+        var result = try await runEdited(ask:{ [self] request in
             let role: Role = editorChecksSelfReview && request.stage == .crossCheck ? .editor : request.stage.role
             guard let primary = team.models[role] else { throw ResearchFailure("尚未配置研究角色。") }
             let target = snapshot.switched == role ? (team.reserve ?? primary) : primary
+            let start = ContinuousClock.now
             do { return try await send(target,request) }
             catch let failure as Unavailable where failure.retryable {
                 try Task.checkCancellation()
@@ -138,12 +148,21 @@ extension ResearchPipeline {
                     snapshot.trace.append(line)
                     progress(line)
                 }
+                var failed = ResearchTrace.Delivery(stage:request.stage.rawValue, target:"HTTP " + String(failure.status),
+                                                     context:request.context, passages:tracePassages)
+                failed.attemptMS = ResearchStream.elapsedMS(since:start)
+                failed.answered = false
+                failed.outcome = .interrupted
+                trace.deliveries.append(failed)
+                snapshot.deliveries = trace.deliveries
                 try charge()
                 return try await send(reserve,request)
             }
         },progress:progress)
         try Task.checkCancellation()
         if tracking {
+            result.versions?.taskKey = stream.taskKey
+            result.versions?.topicKey = stream.topicKey
             stream.finish(result)
             trace.milestones = stream.milestones
         }
@@ -154,7 +173,7 @@ extension ResearchPipeline {
             report.notebook = notes+history
             return report
         }
-        return Report(markdown:result.markdown+history,citedSources:result.citedSources,unresolved:result.unresolved,claims:result.claims)
+        return Report(markdown:result.markdown+history,citedSources:result.citedSources,unresolved:result.unresolved,claims:result.claims,versions:result.versions)
     }
     public func discardCheckpoint() throws {
         guard !running, let file = checkpoint, FileManager.default.fileExists(atPath:file.path) else { return }

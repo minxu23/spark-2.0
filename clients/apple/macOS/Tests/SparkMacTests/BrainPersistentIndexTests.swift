@@ -79,6 +79,58 @@ struct BrainPersistentIndexTests {
         #expect((try await index.hybridSearch("内部数据库延迟")).isEmpty)
     }
 
+    @Test func windowRefreshRetainsOtherDocsButHonorsDenialsAndUpdatesMetadata() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let index = BrainPersistentIndex(folder: dir)
+        let a = article("a", "旧标题", "checkpointing for durable execution and scheduling.")
+        let b = article("b", "全库保留", "窗口之外的计算资源。")
+        _ = try await index.sync(articles: [b,a])
+        let new = article("a", "新标题", a.sections[0], url: "https://doi.org/10.1023/841")
+        let delta = try await index.sync(articles: [new], mode: .delta)
+        #expect(delta.totalDocuments == 2 && delta.updated == 1 && delta.purged == 0)
+        let literal = try await index.hybridSearch("持久化执行", recall: .literal)
+        let expanded = try await index.hybridSearch("持久化执行", recall: .expanded)
+        #expect(literal.isEmpty)
+        #expect(expanded.first?.title == "新标题" && expanded.first?.provenance.doi == "doi:10.1023/841")
+        let vector = try await index.hybridSearch("durable execution", recall: .vector)
+        #expect(vector.first?.docID == "a" && vector.first?.lanes == ["vector"])
+        var restricted = new
+        restricted.documents[0].markdown = "---\n材料完整性: 仅摘要\n---\n正文"
+        var inspection = ResearchInspection()
+        inspection.observe(restricted)
+        restricted.documents[0].markdown = ""
+        let snapshot = try await ResearchIndex.build([restricted], inspection: inspection)
+        #expect(snapshot.persistentCandidates.isEmpty)
+        _ = try await index.sync(articles: [], hidden: ["a"], mode: .delta)
+        #expect(try await index.documentIDs() == ["b"])
+        _ = try await index.sync(articles: [])
+        #expect(try await index.documentIDs().isEmpty)
+    }
+
+    @Test func independentBilingualControlsAndReorderedRefresh() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let index = BrainPersistentIndex(folder: dir)
+        let pairs = [("持久化执行","durable execution"),("技能评估","skill evaluations"),
+                     ("灾难性遗忘","catastrophic forgetting"),("定理证明","theorem proving"),
+                     ("隐性知识","tacit knowledge"),("内存带宽","memory bandwidth"),
+                     ("数据中心","data center"),("自动验证","automated verification")]
+        let docs = pairs.enumerated().map { article("sample-\($0.offset)", $0.element.1, "Evidence for \($0.element.1).") }
+        var scores = [Int](repeating: 0, count: 4)
+        for input in [docs,Array(docs.reversed())] {
+            _ = try await index.sync(articles: input)
+            for (n,pair) in pairs.enumerated() {
+                for (i,lane) in [BrainPersistentIndex.Recall.literal,.expanded,.vector,.hybrid].enumerated() {
+                    let hits = try await index.hybridSearch(pair.0, limit: 3, recall: lane)
+                    if hits.first?.docID == docs[n].id { scores[i] += 1 }
+                    if lane == .hybrid || lane == .expanded { #expect(hits.first?.docID == docs[n].id) }
+                }
+            }
+        }
+        print("BRAIN_BILINGUAL n=16 order=literal,expanded,vector,hybrid rank1=\(scores)")
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INDEX_BENCH"] == "1"))
     func sixThousandDocumentHybridSearchBenchmark() async throws {
         let dir = try tempDir()

@@ -39,7 +39,7 @@ struct DeepReportScope: Equatable {
     }
     var canBatch: Bool {
         parallelBatches && tracking && standby == nil &&
-            [route(.read),route(.write)].allSatisfy { $0.provider == .router || $0.provider == .claude }
+            [route(.read),route(.write),route(.review)].allSatisfy { $0.provider == .router || $0.provider == .claude }
     }
     var canOverlap: Bool {
         parallelReading && tracking && standby == nil && primaries[0].description != primaries[2].description &&
@@ -134,9 +134,9 @@ struct DeepReportScope: Equatable {
         let overlap = scope.canOverlap
         let report: ResearchPipeline.Report
         if scope.lightweightCards && scope.tracking {
-            report = try await ResearchPipeline.buildTopicCards(question: scope.question, corpus: pipeline.corpus, maxCards: 8, ask: { request in
+            report = try await pipeline.runTopicCards(maxCards: 8, ask: { request in
                 try self.scope.validate(workspace, jobs: jobs)
-                let answer = try await self.send(channels[1], request)
+                let answer = try await self.send(channels[request.stage == .read ? 0 : 1], request)
                 try self.scope.validate(workspace, jobs: jobs)
                 return answer
             }, progress: progress)
@@ -174,7 +174,7 @@ struct DeepReportScope: Equatable {
                 corpus:pipeline.corpus,
                 sources:scope.materials.map(\.evidenceSource) + scope.references.map {
                     ResearchEvidence.Source(id:$0.id, carrier:nil, paragraphs:$0.source.paragraphs, external:true)
-                }, claims:report.claims)
+                }, claims:report.claims, versions:report.versions)
             var archive = ResearchArchive(question:scope.question,markdown:result,claims:report.claims,baseline:base,notebook:notes,inputs:inputs,versions:report.versions,evidence:evidence)
             if let previous { archive.inheritReviews(from:[previous]) }
             archive.trace = pipeline.trace
@@ -292,6 +292,9 @@ struct DeepReportSheet: View {
         let query = question.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !query.isEmpty else { return }
         let hidden = Set(jobs.organization.entries.compactMap { $0.value.folded ? $0.key : nil })
+        let denied = Set(workspace.articles.filter {
+            ReviewPermission.forArticle($0, localLibrary: true) != .modelAllowed || ResearchInspection.access($0) != .normal
+        }.map(\.id))
         let pool = workspace.articles.filter {
             $0.kind != "报告" && !hidden.contains($0.id) && ReviewPermission.forArticle($0, localLibrary: true) == .modelAllowed
         }
@@ -333,9 +336,12 @@ struct DeepReportSheet: View {
                     var hybridBoost = [Article]()
                     if let library, let dbFolder = try? ResearchFiles.folder(library.location) {
                         let persistent = BrainPersistentIndex(folder: dbFolder)
-                        if (try? await persistent.sync(articles: candidates, hidden: hidden)) != nil,
+                        let usable = index.persistentCandidates.filter { !denied.contains($0.id) }
+                        let excluded = Set(candidates.map(\.id)).subtracting(usable.map(\.id))
+                        if (try? await persistent.sync(articles: usable, hidden: hidden.union(excluded).union(denied),
+                                                      mode: coverage == nil ? .delta : .snapshot)) != nil,
                            let hits = try? await persistent.hybridSearch(query, limit: 12) {
-                            let byID = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                            let byID = Dictionary(usable.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                             hybridBoost = hits.compactMap { byID[$0.docID] }
                         }
                     }
@@ -582,7 +588,7 @@ struct DeepReportSheet: View {
                     }
                 }
                 if tracking {
-                    Toggle("并行选段与分章写作（实验）", isOn:$parallelBatches)
+                    Toggle("并行选段、分章写作与审阅（实验）", isOn:$parallelBatches)
                         .disabled(standbyRole != nil)
                     if parallelBatches {
                         Text("独立批次最多同时发出两次请求。仅适用于未设置备用的 OpenRouter 或 Claude 云端配置。有异议分派的章节依次处理。").font(.caption)
@@ -711,7 +717,7 @@ struct DeepReportSheet: View {
         Text("本机 \(scope.materials.count) 篇，最多 \(scope.chapterLimit) 章、\(limit) 次调用。逐项审阅，主编可退回补查与改写，未通过只保留草稿。")
         if scope.tracking {
             Text("章节写完即可阅读。复核后可交付正式报告、能独立成立的阶段报告，或保留待核草稿。")
-            if scope.parallelBatches { Text(scope.canBatch ? "可并行选段和分章，最多两路，逐次计入预算。" : "当前配置采用顺序选段和分章。") }
+            if scope.parallelBatches { Text(scope.canBatch ? "可并行选段、分章和审阅，最多两路，逐次计入预算。" : "当前配置采用顺序选段、分章和审阅。") }
             if scope.parallelReading { Text(scope.canOverlap ? "两路精读同时进行，按实际调用计数。" : "当前模型配置采用顺序精读。") }
             if scope.parent != nil && scope.branchReview == nil {
                 Text("更新时可复用原报告中仍有效的章节。模型将收到相关旧稿与本次授权的资料，原版保留。")
