@@ -33,11 +33,11 @@ import SwiftUI
 
     func actions(for article: Article, in workspace: Workspace) -> [EpisodeSupplement] {
         guard workspace.isLocal, workspace.jobs != nil else { return [] }
-        if article.kind != "播客" {
+        if article.processingKind != "播客" {
             guard let doc = try? ContentProcessing.Document(article) else { return [] }
             var actions = [EpisodeSupplement]()
-            if doc.summaryInput(kind:article.kind) != nil { actions.append(.summary) }
-            if doc.translationInput(kind:article.kind) != nil { actions.append(.translate) }
+            if doc.summaryInput(kind:article.processingKind) != nil { actions.append(.summary) }
+            if doc.translationInput(kind:article.processingKind) != nil { actions.append(.translate) }
             return actions
         }
         return EpisodeSupplement.available(article)
@@ -45,7 +45,7 @@ import SwiftUI
 
     @ViewBuilder func buttons(for article: Article, in workspace: Workspace) -> some View {
         ForEach(actions(for: article, in: workspace), id: \.rawValue) { [self] action in
-            Button(article.kind != "播客" && action == .summary ? "重写摘要" : action.title, systemImage: action == .summary ? "text.badge.star" : "character.book.closed") {
+            Button(article.processingKind != "播客" && action == .summary ? "重写摘要" : action.title, systemImage: action == .summary ? "text.badge.star" : "character.book.closed") {
                 self.request(action, articleID: article.id, in: workspace)
             }
             .disabled(workspace.jobs?.hasServiceWork == true || self.running != nil || self.confirmation != nil)
@@ -58,7 +58,7 @@ import SwiftUI
               let article = library.articles.first(where: { $0.id == articleID }),
               actions(for: article, in: workspace).contains(action) else { return }
         result = nil
-        let isArticle = article.kind != "播客"
+        let isArticle = article.processingKind != "播客"
         let target = jobs.target(isArticle && action == .summary ? .quality : action.role)
         if !isArticle, target.provider != .local, (try? EpisodeSupplement.Manuscript(article))?.verified != true {
             result = "节目文稿尚未核验，请在「我的 → 内容处理」改用本机模型。"
@@ -99,7 +99,7 @@ import SwiftUI
         jobs.importSummary = ""
         progressLabel = "\(action.title)中 · \(article.title)"
         running = jobs
-        if article.kind == "播客" {
+        if article.processingKind == "播客" {
             jobs.supplement(action, article: article, workspace: workspace, approvedCloud: approvedCloud)
         } else {
             jobs.processArticle(action,article:article,workspace:workspace,approval:approvedCloud)
