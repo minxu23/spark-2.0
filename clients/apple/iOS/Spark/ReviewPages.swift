@@ -15,6 +15,7 @@ private struct BesidePages: ViewModifier {
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
     @Environment(\.isPhone) private var isPhone
+    @Environment(\.openReview) private var open
 
     func body(content: Content) -> some View {
         // On an open Duo the bar at the side has one search already, which searches what this page lists.
@@ -27,7 +28,7 @@ private struct BesidePages: ViewModifier {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .pageMiddle {
-                if pages.isEmpty { SmallTitle.words(title) } else { Siblings(pages: pages, current: current) { place.review = $0 } }
+                if pages.isEmpty { SmallTitle.words(title) } else { Siblings(pages: pages, current: current) { choice in if let open { open(choice) } else { place.review = choice } } }
             }
             .pageTools { if let action, !isSearchAside { Button(search, image: .search, action: action).tint(Color.tone(.ink)) } }
             .subPage()
@@ -56,69 +57,113 @@ extension Connection {
     }
 }
 
-/// The research and, at the bottom, the reports and the notes. Without a service that can do research the blue leads to where
-/// one is connected, and the card of the research says what it takes.
+extension EnvironmentValues {
+    /// Opens another page of 「复盘」 where `Place.review` would take away the page this one was opened from.
+    @Entry var openReview: ((ReviewChoice) -> Void)?
+}
+
+/// 「阅读回顾与批注」: the ways to the notes, the reports and the projects, with the newest of each. Lines on paper, like 「复盘」 itself.
 struct ReviewOverview: View {
     let connection: Connection
+    /// A page of 「复盘」, as its first page shows it.
+    let page: (ReviewChoice) -> AnyView
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
     @Environment(\.horizontalSizeClass) private var width
-    @Environment(\.isPhone) private var isPhone
+    @Environment(\.sparkMargin) private var margin
     @State private var connects = false
+    @State private var adding = false
+    /// Pushed from here, so that back comes here again. `Place.review` would put it in the place of this page.
+    @State private var next: ReviewChoice?
+
+    private func study(_ spot: ResearchSpot? = nil) {
+        (place.studies, place.studied) = ([], spot)
+        next = .research
+    }
 
     var body: some View {
-        let research = session.research, lack = NoResearchData.now(session)
+        let research = session.research
         List {
-            if let research {
-                ResearchTop.row(research, asks: session.episodes != nil, articles: connection.count(of: ShelfFilter())) { find }
-            } else if let lack {
-                // A service without research still answers to questions about the library.
-                NoResearchRow(lack: lack, asks: lack == .notSupported && session.episodes != nil, connect: { connects = true }, buttons: find)
+            VStack(alignment: .leading, spacing: 0) {
+                door("读书笔记", icon: "note.text", value: connection.count(of: ShelfFilter(list: .notes)).map { "\($0.words)篇" } ?? "") { next = .notes }
+                StudyRule()
+                door("复盘报告", icon: "doc.text", value: reportsValue) { next = .reports }
+                StudyRule()
+                studies(research)
+                reports
             }
-            ReviewDoors(connection: connection) { place.review = $0 }.listRowInsets(EdgeInsets(top: isPhone ? 16 : 8, leading: 21, bottom: 0, trailing: 21))
-                .listRowSeparator(.hidden).listRowBackground(PageRowGround())
-            if let research {
-                ResearchFront(research: research)
-            } else if let lack {
-                RecentCard(title: "最近的研究") {
-                    RecentNone(words: lack.words)
-                    // What the phone follows by itself is on that page.
-                    AllRow(title: "全部研究项目", count: nil) { place.study() }
-                }
-            }
-            reportsCard
+            .studyRow(margin)
         }
-        .pageList()
-        .refreshable { await research?.load(); await research?.loadFront() }
-        .bluePage("复盘", buttons: { if !isPhone { find } }) { if !place.showsColumn { ToolbarItem(placement: .topBarTrailing) { find.tint(Color.tone(.ink)) } } }
+        .pageList().centred()
+        .refreshable { await research?.load(); await research?.loadFront(); await connection.reports.reload() }
+        .smallTitle("阅读回顾与批注")
+        .pageTools { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) }.tint(Color.tone(.ink)) }
+        .subPage()
+        .navigationDestination(item: $next) { page($0).environment(\.openReview) { next = $0 } }
         .sheet(isPresented: $connects) { AddServiceView().environment(session) }
+        .sheet(isPresented: $adding) { if let research { NewProjectForm(research: research) { study(.project($0)) } } }
+        .task(id: research?.frontStamp) { await research?.loadFront() }
         // Counted again whenever something was marked, read or tagged.
         .task(id: connection.stamp) {
             await connection.facets.load()
             // Its own page reads on where it stands, so it is not begun again beside it.
-            if place.review != .reports { await connection.reports.reload() }
+            if next != .reports { await connection.reports.reload() }
         }
     }
 
-    private var find: some View { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) } }
+    /// A report that is being written comes first, then those of the last days that were not opened yet.
+    private var reportsValue: String {
+        if session.episodes?.jobs.contains(where: { $0.isReview && $0.isOpen }) == true { return "生成中" }
+        let fresh = connection.freshReports
+        return fresh > 0 ? "\(fresh.words)篇新" : connection.count(of: ShelfFilter(category: "报告")).map { "\($0.words)篇" } ?? ""
+    }
+
+    private func door(_ title: String, icon: String, value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { StudyShortcut(title: title, icon: icon, value: value) }.buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func studies(_ research: Research?) -> some View {
+        StudyHeading(text: "最近的研究").padding(.top, 20)
+        if let research {
+            if let problem = research.frontProblem { Note(text: problem, action: ("重试", { Task { await research.load(); await research.loadFront() } })) }
+            if let lead = research.lead, lead.isDue || lead.fresh > 0 {
+                StudyLine(label: lead.project.name + "，" + ResearchWords.state(of: lead, due: research.dueCount), title: lead.statement,
+                          detail: ResearchWords.counts(of: lead) ?? "") { study(.judgement(project: lead.project.id, id: lead.thesis)) }
+            }
+            ForEach(research.recent) { one in
+                Button { study(.project(one.id)) } label: {
+                    ProjectLines(recent: one).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityElement(children: .combine)
+                StudyRule()
+            }
+            if research.recent.isEmpty, research.projects != nil { FormWords("还没有研究项目") }
+            HStack(spacing: 20) {
+                if research.projects?.isEmpty == false { Button("全部研究项目") { study() } }
+                Button("新建研究项目") { adding = true }
+                Spacer(minLength: 0)
+            }
+            .buttonStyle(RoomyButton())
+        } else if let lack = NoResearchData.now(session) {
+            FormWords(lack.words)
+            if lack == .notConnected { Button("连接服务") { connects = true }.buttonStyle(RoomyButton()) }
+        }
+    }
 
     /// The two newest reports and the way to all, below the research.
-    private var reportsCard: some View {
-        let reports = Array(connection.reports.items.prefix(2)), writes = session.episodes != nil && session.current?.isLocal == true
-        return RecentCard(title: "最近的报告", add: writes ? ("生成报告", { place.review = .reports }) : nil) {
-            ForEach(reports, id: \.key) { item in
-                RecentRow { place.review = .report(item.key) } words: {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(simplified: item.title).lettered(.tag).fontWeight(.semibold).foregroundStyle(Color.tone(.ink)).lineLimit(1)
-                        Spacer(minLength: 0)
-                        Text(Date(timeIntervalSince1970: Double(item.updated)).listWords).lettered(.tally).foregroundStyle(Color.tone(.muted)).monospacedDigit().lineLimit(1).fixedSize()
-                    }
-                }
+    @ViewBuilder private var reports: some View {
+        let newest = Array(connection.reports.items.prefix(2))
+        StudyHeading(text: "最近的报告").padding(.top, 20)
+        ForEach(newest, id: \.key) { item in
+            Button { next = .report(item.key) } label: {
+                ItemRow(item: item, style: .shelf, selected: false).padding(.vertical, 13).contentShape(.rect)
             }
-            if reports.isEmpty { RecentNone(words: "还没有报告") } else {
-                AllRow(title: "全部复盘报告", count: connection.count(of: ShelfFilter(category: "报告"))) { place.review = .reports }
-            }
+            .buttonStyle(.plain)
+            StudyRule()
         }
+        if newest.isEmpty, connection.reports.loaded { FormWords("还没有报告") }
+        if let problem = connection.reports.problem { Note(text: problem, action: ("重试", { Task { await connection.reports.reload() } })) }
+        Button(newest.isEmpty ? "生成报告" : "全部复盘报告") { next = .reports }.buttonStyle(RoomyButton())
     }
 }
 
@@ -169,6 +214,7 @@ struct ReportsPage: View {
     let connection: Connection
     let episodes: Episodes
     @Environment(Place.self) private var place
+    @Environment(\.sparkMargin) private var margin
     @Environment(MobileSession.self) private var session
     @Environment(\.horizontalSizeClass) private var width
     @State private var kind: Review.Kind?
@@ -188,9 +234,9 @@ struct ReportsPage: View {
     var body: some View {
         let reports = connection.reports, sessions = service?.sessions, talks = sessions?.value ?? []
         List {
-            if let halt = episodes.halt, !writing.isEmpty { Note(text: halt, action: ("继续", episodes.goOn)).plainRow() }
+            if let halt = episodes.halt, !writing.isEmpty { Note(text: halt, action: ("继续", episodes.goOn)).plainRow(margin: margin) }
             if !writing.isEmpty {
-                TitledSection { ForEach(writing) { ReviewJobRow(job: $0, episodes: episodes).plainRow() } } header: { SectionTitle(writing.contains(where: \.isOpen) ? "正在写" : "没有写成") }
+                TitledSection { ForEach(writing) { ReviewJobRow(job: $0, episodes: episodes).plainRow(margin: margin) } } header: { SectionTitle(writing.contains(where: \.isOpen) ? "正在写" : "没有写成", margin: margin) }
             }
             if !roundups.isEmpty {
                 let listed = Array(roundups.prefix(allRoundups ? roundups.count : 3))
@@ -199,30 +245,30 @@ struct ReportsPage: View {
                         Button { opened = connection.page(connection.merged(one.talk.item)) } label: {
                             PlainRow(one.talk.title, one.show + "，" + Date(timeIntervalSince1970: Double(one.talk.moment)).dayWords)
                         }
-                        .buttonStyle(.plain).linedRow(isLast: one.talk.id == listed.last?.talk.id && listed.count == roundups.count)
+                        .buttonStyle(.plain).linedRow(isLast: one.talk.id == listed.last?.talk.id && listed.count == roundups.count, margin: margin)
                     }
-                    if listed.count < roundups.count { Button("显示全部\(roundups.count)篇") { allRoundups = true }.buttonStyle(RoomyButton()).plainRow() }
-                } header: { SectionTitle("主题综述", detail: "\(roundups.count)篇") }
+                    if listed.count < roundups.count { Button("显示全部\(roundups.count)篇") { allRoundups = true }.buttonStyle(RoomyButton()).plainRow(margin: margin) }
+                } header: { SectionTitle("主题综述", detail: "\(roundups.count)篇", margin: margin) }
             }
             TitledSection {
-                if let problem = reports.problem ?? sessions?.problem { Note(text: problem, action: ("重试", { Task { await load() } })).plainRow() }
+                if let problem = reports.problem ?? sessions?.problem { Note(text: problem, action: ("重试", { Task { await load() } })).plainRow(margin: margin) }
                 ForEach(talks) { item in
                     if let id = item.target.id {
                         Button { talk = id } label: { PlainRow(item.title, "讨论，" + Date(timeIntervalSince1970: Double(item.confirmedAt)).dayWords) }
-                            .buttonStyle(.plain).linedRow(isLast: id == talks.last?.target.id && reports.items.isEmpty)
+                            .buttonStyle(.plain).linedRow(isLast: id == talks.last?.target.id && reports.items.isEmpty, margin: margin)
                     }
                 }
                 ForEach(reports.items, id: \.key) { item in
                     Button { opened = connection.page(item) } label: { ItemRow(item: item, style: .shelf, selected: false) }
-                        .buttonStyle(.plain).linedRow(isLast: item.key == reports.items.last?.key && !reports.hasMore)
+                        .buttonStyle(.plain).linedRow(isLast: item.key == reports.items.last?.key && !reports.hasMore, margin: margin)
                         .modifier(ItemActions(connection: connection, item: item, work: work, choosesMany: false))
                 }
                 if reports.hasMore, reports.problem == nil {
-                    HStack { Spacer(); ProgressView(); Spacer() }.plainRow().id(reports.items.count).onAppear { Task { await reports.loadMore() } }
+                    HStack { Spacer(); ProgressView(); Spacer() }.plainRow(margin: margin).id(reports.items.count).onAppear { Task { await reports.loadMore() } }
                 }
-                if reports.loaded, reports.items.isEmpty, talks.isEmpty, reports.problem == nil { Note(text: "写好的复盘会列在这里。").plainRow() }
+                if reports.loaded, reports.items.isEmpty, talks.isEmpty, reports.problem == nil { Note(text: "写好的复盘会列在这里。").plainRow(margin: margin) }
             } header: {
-                SectionTitle("历史报告", detail: (connection.count(of: ShelfFilter(category: "报告")) ?? (reports.loaded && !reports.hasMore ? reports.items.count : nil)).map { "\($0.words)篇" } ?? "")
+                SectionTitle("历史报告", detail: (connection.count(of: ShelfFilter(category: "报告")) ?? (reports.loaded && !reports.hasMore ? reports.items.count : nil)).map { "\($0.words)篇" } ?? "", margin: margin)
             }
         }
         .pageList().centred().solidTop()

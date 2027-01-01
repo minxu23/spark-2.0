@@ -1,15 +1,6 @@
 import SwiftUI
 
 extension View {
-    /// The blue card with light from above, whose words are white.
-    func blueCard() -> some View {
-        foregroundStyle(.white.opacity(0.8))
-            .padding(.horizontal, 20).padding(.vertical, 18)
-            .frame(maxWidth: .infinity, minHeight: 212, alignment: .topLeading)
-            .background { ZStack { Color.noteCard; TopLight() }.clipShape(RoundedRectangle(cornerRadius: BlueTopMeasure.radius, style: .continuous)) }
-            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-    }
-
     /// A card with a thin edge, for an article in the list and for what was written after it.
     func noteBox() -> some View {
         frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 15).padding(.vertical, 14)

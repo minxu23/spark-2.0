@@ -139,8 +139,11 @@ struct SectionTitle: View {
     /// The first title under a blue top stands a little further from it than the others from their rows.
     @Environment(\.isAside) private var isAside
     var isFirst = false
+    var margin: CGFloat = 21
 
-    init(_ title: String, detail: String = "", isFirst: Bool = false, action: (title: String, run: () -> Void)? = nil) { (self.title, self.detail, self.isFirst, self.action) = (title, detail, isFirst, action) }
+    init(_ title: String, detail: String = "", isFirst: Bool = false, margin: CGFloat = 21, action: (title: String, run: () -> Void)? = nil) {
+        (self.title, self.detail, self.isFirst, self.margin, self.action) = (title, detail, isFirst, margin, action)
+    }
 
     var body: some View {
         if let action {
@@ -155,7 +158,7 @@ struct SectionTitle: View {
         } else { plain }
     }
 
-    private var insets: EdgeInsets { EdgeInsets(top: isFirst ? 30 : 24, leading: 21, bottom: 0, trailing: 21) }
+    private var insets: EdgeInsets { EdgeInsets(top: isFirst ? 30 : 24, leading: margin, bottom: 0, trailing: margin) }
     private func title(_ text: Text) -> some View { text.lettered(.section).foregroundStyle(Color.tone(isAside ? .muted : .ink)) }
 
     @ViewBuilder private var plain: some View {

@@ -46,21 +46,36 @@ private struct ResearchPage: View {
 }
 
 /// 「研究项目」 under 「复盘」, or one project or judgement of it, with all that is opened from there.
+///
+/// Its pages are pushed on the stack of 「复盘」. A stack of its own inside a pushed page does not open at all.
 struct ResearchStack: View {
     @Environment(Place.self) private var place
 
     var body: some View {
-        @Bindable var place = place
-        NavigationStack(path: $place.studies) {
-            Group {
-                if let spot = place.studied { ResearchPage(spot: spot) { place.studies.append($0) } } else {
-                    ResearchProjects { place.studies.append($0) }.besidePages(.research)
-                }
+        Group {
+            if let spot = place.studied { ResearchPage(spot: spot) { place.studies.append($0) } } else {
+                ResearchProjects { place.studies.append($0) }.besidePages(.research)
             }
-            .pageBar()
-            .navigationDestination(for: ResearchSpot.self) { ResearchPage(spot: $0) { place.studies.append($0) }.pageBar() }
         }
+        .pageBar()
+        .modifier(NextResearchPage(depth: 0))
         .id(place.studied)
+    }
+}
+
+/// Pushes the page of `place.studies` that follows the first `depth` of them.
+private struct NextResearchPage: ViewModifier {
+    let depth: Int
+    @Environment(Place.self) private var place
+
+    func body(content: Content) -> some View {
+        content.navigationDestination(item: Binding(
+            get: { place.studies.count > depth ? place.studies[depth] : nil },
+            set: { if $0 == nil, place.studies.count > depth { place.studies.removeSubrange(depth...) } }
+        )) { spot in
+            // One page leads to the next, so its type has to end somewhere.
+            AnyView(ResearchPage(spot: spot) { place.studies.append($0) }.pageBar().modifier(NextResearchPage(depth: depth + 1)))
+        }
     }
 }
 

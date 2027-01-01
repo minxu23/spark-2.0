@@ -205,6 +205,17 @@ struct PodcastEditionTests {
         #expect(lines == ["译文 First.","译文 Second."])
     }
 
+    @Test func anEpisodeReplyHasRoomForReasoningAndTimeToArrive() throws {
+        for provider in [ModelService.router, .claude] {
+            let request = try ModelConnection(provider:provider,model:"sample",podcast:true)
+                .episodeRequest("整理", token:"synthetic")
+            let body = try #require(request.httpBody)
+            let payload = try #require(try JSONSerialization.jsonObject(with:body) as? [String:Any])
+            #expect(payload["max_tokens"] as? Int == 16000)
+            #expect(request.timeoutInterval == 240)
+        }
+    }
+
     @Test func modelReplyIsCheckedBeforeItIsRead() throws {
         let cut = Data(#"{"choices":[{"finish_reason":"length","message":{"content":""}}]}"#.utf8)
         #expect(throws:ModelConnection.Truncated.self) { try ModelConnection.jsonReply(cut,provider:.router) }
