@@ -3076,8 +3076,22 @@ let x = 1
             file.writeText(feed.put("checked", now).put("attempted", now).toString())
         }
         start()
-        waitFor("已检查的来源暂无待选资料")
+        waitFor("已检查的来源暂无新内容")
         captureThemePair(mode, "quiet")
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w390dp-h844dp-xhdpi")
+    fun brainTrackingSaysWhatArrived() {
+        follow()
+        val now = System.currentTimeMillis() / 1000
+        val feeds = File(app.filesDir, "Library/Feeds").listFiles()!!.filter { it.extension == "json" }
+        feeds.forEach { file ->
+            val feed = org.json.JSONObject(file.readText())
+            feed.remove("failure")
+            file.writeText(feed.put("checked", now).put("attempted", now).put("arrived", now).toString())
+        }
+        start()
+        waitFor("个来源有新内容")
     }
 
     @Test @Config(qualifiers = "zh-rCN-w360dp-h720dp-xhdpi")

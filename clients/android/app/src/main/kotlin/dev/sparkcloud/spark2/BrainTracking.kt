@@ -125,14 +125,17 @@ private fun Long.localTime() = Instant.ofEpochSecond(this).atZone(ZoneId.systemD
         if (sources != null && (active.isNotEmpty() || sources.problem != null || sources.damaged > 0)) {
             val count = active.count { it.checkedSince(window, now.toEpochSecond()) }
             val missing = !sources.loaded || count < active.size || sources.problem != null || sources.damaged > 0
+            // What a source brings goes to the shelf at once. Only what could not be stored still waits.
             val pending = active.sumOf { subs.candidates(it).size }
+            val fresh = window?.let { since -> active.count { (it.arrived ?: 0) >= since } } ?: 0
             val title = when {
                 sources.progress != null -> "正在检查来源"
                 missing -> "检查未完成"
                 window == null -> "手动检查"
                 pending > 0 -> "有 $pending 篇待选资料"
+                fresh > 0 -> "$fresh 个来源有新内容"
                 task || state?.reviews?.isNotEmpty() == true || lead != null || watched.isNotEmpty() || state?.loading == true || state?.problem != null -> "已检查"
-                else -> "已检查的来源暂无待选资料"
+                else -> "已检查的来源暂无新内容"
             }
             Text(title, style = brainHeadline(place))
             Meta("已核对 $count / ${active.size} 个来源")
