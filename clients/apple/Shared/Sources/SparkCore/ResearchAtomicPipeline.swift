@@ -371,15 +371,19 @@ extension ResearchPipeline {
                     return field + ".text 须有观测原文且不写引文编号。"
                 }
                 if entry.cardIDs.isEmpty || !Set(entry.cardIDs).isSubset(of:allowed) {
-                    return field + ".cardIDs 只允许本批已提供的 F 编号。"
+                    return field + ".cardIDs 只允许本批已提供的 F 或 X 编号。"
                 }
+                // Pooled sources would hide a reversed direction or lend numbers.
+                let borrowed = entry.cardIDs.filter { $0.hasPrefix("X") }.count
+                if borrowed > 0 && borrowed < entry.cardIDs.count { return field + " 不能混引 F 和 X，分开写成两条观测。" }
+                if borrowed > 0 && kind == "事实" { return field + " 引用 X 号的段落须另有观点或假设分析。" }
             }
             if para.analysis?.contains("[E") == true { return "analysis 不得内嵌引文编号。" }
             return nil
         }
 
-        func citable(_ card: AtomicCounterCard, chapter: Int) {
-            cardMap[card.id] = AtomicFactCard(id:card.id,passage:card.passage,sentences:card.sentences,chapter:chapter,
+        func citable(_ card: AtomicCounterCard) {
+            cardMap[card.id] = AtomicFactCard(id:card.id,passage:card.passage,sentences:card.sentences,chapter:0,
                 actor:"反证原句",metricOrScope:card.summary,evidenceKind:"未分类")
         }
 
@@ -388,7 +392,7 @@ extension ResearchPipeline {
             let task = tasks[number-1]
             let packets = try Self.writingPackets(cards,counters:counterCards,bank:bank)
             for group in packets {
-                for card in group.counters { citable(card,chapter:number) }
+                for card in group.counters { citable(card) }
                 let factIDs = Set(group.facts.map(\.id))
                 let allowed = factIDs.union(group.counters.map(\.id))
                 let facts = group.facts.map { $0.rendered(using:bank) }.joined(separator:"\n")
@@ -540,9 +544,11 @@ extension ResearchPipeline {
             let rows = zip(Self.clauses(item), links).map { text, ids in
                 text + " ← " + ids.map { "E\($0.passage)#S\($0.sentence)" }.joined(separator: ",")
             }
+            var titled = Set<Int>()
             let quotes = (item.anchors ?? []).map {
-                let title = sources.originals[$0.passage].map { "（《\($0.title)》）" } ?? " "
-                return "E\($0.passage)#S\($0.sentence)" + title + (bank.byAnchor[$0]?.text ?? "")
+                // One title per passage keeps long claims within their packet.
+                let title = titled.insert($0.passage).inserted ? sources.originals[$0.passage].map { "（《\($0.title)》）" } : nil
+                return "E\($0.passage)#S\($0.sentence)" + (title ?? " ") + (bank.byAnchor[$0]?.text ?? "")
             }
             return (["\(item.id)【\(item.kind)】\(item.text)"] + rows + quotes).joined(separator: "\n")
         }
@@ -676,7 +682,7 @@ extension ResearchPipeline {
                 }
             }
             // Every batch of a split repair was shown these cards.
-            for card in counterCards { citable(card,chapter:0) }
+            for card in counterCards { citable(card) }
             let offered = inputs.reduce(into:claimCards.mapValues { Set($0.map(\.id)) }) { all, input in
                 all[input.id,default:[]].formUnion(input.counters)
             }
