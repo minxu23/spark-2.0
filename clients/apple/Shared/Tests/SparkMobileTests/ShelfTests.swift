@@ -482,18 +482,24 @@ import Testing
         try await add(library, "苹果", at: 200)
         try await add(library, "北京", at: 100)
         let connection = try await opened(library).connection, list = connection.shelf
+        try #require(await until { connection.revision > 0 })
         await list.reload()
-        async let search: Void = list.reload(query: "苹果")
-        await Task.yield()
-        #expect(list.query.isEmpty && list.wanted.query == "苹果")
-        await connection.refreshLists()
-        await search
+        // Queue the refresh on this same actor. Enter reload directly so its
+        // request is registered before the refresh can run at the first await.
+        let duringSearch = Task { @MainActor in
+            #expect(list.loading && list.query.isEmpty && list.wanted.query == "苹果")
+            await connection.refreshLists()
+        }
+        await list.reload(query: "苹果")
+        await duringSearch.value
         #expect(list.query == "苹果" && list.items.map(\.title) == ["苹果"])
         await list.reload(query: "")
-        async let sort: Void = list.reload(order: .name)
-        await Task.yield()
-        await connection.refreshLists()
-        await sort
+        let duringSort = Task { @MainActor in
+            #expect(list.loading && list.order == .newest && list.wanted.order == .name)
+            await connection.refreshLists()
+        }
+        await list.reload(order: .name)
+        await duringSort.value
         #expect(list.order == .name && list.items.map(\.title) == ["北京", "苹果"])
     }
 
