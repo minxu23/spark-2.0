@@ -905,7 +905,10 @@ private struct ReadingScreen: View {
         .onChange(of: spoken) { stay() }
         // On its way to its place a page may pass the end. Who only jumped there has not read what is above.
         .onChange(of: placed && ending && !pdf && active && position.landing == landing) { if $1 { if !position.skipped { page.reachedEnd() } } else if placed, !whereabouts.isAtEnd { position.skipped = false } }
-        .task(id: page.document?.rev) { await page.loadPictures() }
+        .task(id: page.document?.rev) {
+            await page.loadPictures()
+            if page.hasWebPictures { await page.clipper?.completePictures(page.item.id) }
+        }
     }
 
     private func fold() {

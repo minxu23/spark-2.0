@@ -63,6 +63,8 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
         /// A picture with a link around it or in the middle of a line is drawn below its words. They stay as they are,
         /// because marks count paragraphs and their letters. Words that are nothing but pictures give way to them.
         private mutating func add(_ kind: Kind, at paragraph: Int) {
+            // Some editors keep an empty line with a mark that nobody sees. It still counts as a paragraph, but it takes no room.
+            if case .paragraph(let text) = kind, Self.isUnseen(text) { return }
             let texts: [String] = switch kind {
             case .paragraph(let text), .item(let text, _, _), .heading(_, let text), .footnote(_, let text): [text]
             case .table(let header, let rows): header + rows.flatMap { $0 }
@@ -93,6 +95,11 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
                 return ""
             }
             return (found, String(rest))
+        }
+
+        /// Nothing but spaces and marks without a shape, such as the word joiner.
+        private static func isUnseen(_ text: String) -> Bool {
+            text.unicodeScalars.allSatisfy { $0.properties.isWhitespace || [0xAD, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF].contains($0.value) }
         }
 
         private mutating func flush() {

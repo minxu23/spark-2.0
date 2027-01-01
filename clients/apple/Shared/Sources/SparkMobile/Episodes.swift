@@ -614,25 +614,28 @@ import SparkCore
         let texts = places.map { pieces[$0].source.count > 12_000 ? "[-]" : pieces[$0].source }, name = language.hasPrefix("en") ? "英文" : SpeechScript.langName(language)
         let (found, problem) = try await SpeechScript.translated(texts, langName: name, batch: ArticleTranslation.batch, prompt: { ArticleTranslation.prompt($0, from: name) }, ask: ask(.article(id), client))
         try Task.checkCancellation()
-        var translations = [Int: String]()
+        let isRepair = pieces.contains(where: \.isTranslated)
+        var translations = [String: String]()
         for (number, text) in found where places.indices.contains(number - 1) {
-            let place = places[number - 1]
-            if TranslationRule.plausible(source: pieces[place].source, translated: text, heading: pieces[place].marker.hasPrefix("#")), ArticleTranslation.fits(text, pieces[place]) { translations[place] = SpeechScript.zhPunctuation(text) }
+            let piece = pieces[places[number - 1]]
+            if let words = ArticleTranslation.usable(text, for: piece, settles: isRepair) { translations[piece.marker + piece.source] = words }
         }
         guard !translations.isEmpty else {
             // After an interruption the next try goes on behind these answers. Without one they would only come again.
             if problem == nil { await library.forgetAnswers(for: .article(id)) }
-            throw problem ?? ModelClient.Failure("模型给的译文不能用，没有写进文章。可以换一个模型再试。")
+            if let problem { throw problem }
+            // The article has its translation. What the model leaves open is no reason for an error.
+            if isRepair { return "其余译文都在，有\(places.count)段模型没有译出" }
+            throw ModelClient.Failure("模型给的译文不能用，没有写进文章。可以换一个模型再试。")
         }
         // What is there is worth keeping. Another try asks for the rest only, because it finds these in the text.
-        let result = try await library.rewrite(id, material.text, to: ArticleTranslation.joined(pieces, translations))
-        if case .gone = result { throw Gone() }
-        guard case .written(let title, let rev) = result else { throw ModelClient.Failure("翻译时正文改过了，译文没有写进去。请重试。") }
+        guard let result = try await library.translate(id, translations) else { throw Gone() }
         await library.forgetAnswers(for: .article(id))
+        guard result.placed > 0 else { throw ModelClient.Failure("翻译时正文改过了，译文没有写进去。请重试。") }
         await look(id)
-        await session?.local?.changed(.init(kind: .doc, id: id), title: title, rev: rev)
-        let missing = places.count - translations.count
-        if let problem { throw ModelClient.Failure("已配上\(translations.count)段译文，还缺\(missing)段：" + Self.message(problem) + "重试只补缺的部分。") }
+        await session?.local?.changed(.init(kind: .doc, id: id), title: result.title, rev: result.rev)
+        let missing = result.missing
+        if let problem, missing > 0 { throw ModelClient.Failure("已配上\(result.placed)段译文，还缺\(missing)段：" + Self.message(problem) + "重试只补缺的部分。") }
         return "已配上中文译文" + (missing == 0 ? "" : "，有\(missing)段模型没有译出")
     }
 

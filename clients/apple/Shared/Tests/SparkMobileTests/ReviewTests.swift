@@ -125,6 +125,54 @@ import Testing
         #expect(ArticleTranslation.missing(try await body(session, id)) == 0)
     }
 
+    /// One paragraph alone comes back without its number, or with a footnote that looks like one.
+    @Test func whatIsLeftIsTranslatedAlsoWithoutANumber() async throws {
+        world.answers { prompt in Self.translated(prompt.components(separatedBy: "\n").filter { !$0.contains("nobody has to finish") }.joined(separator: "\n")) }
+        let session = try session(), episodes = try #require(session.episodes)
+        let id = try await add(session, "a", "A quiet morning", Self.english)
+        func again() async -> Episodes.Job? { episodes.translate(id, title: ""); await episodes.finished(); return episodes.job(id) }
+        _ = await again()
+        #expect(ArticleTranslation.missing(try await body(session, id)) == 1)
+        world.answers { _ in "很抱歉，我无法翻译。" }
+        var job = await again()
+        #expect(job?.state == .done && job?.words == "其余译文都在，有1段模型没有译出", "\(job?.words ?? "")")
+        world.answers { _ in "最后一段说，中午之前什么都不必做完。" }
+        job = await again()
+        #expect(job?.state == .done && job?.words == "已配上中文译文", "\(job?.words ?? "")")
+        #expect(ArticleTranslation.missing(try await body(session, id)) == 0)
+        let (found, _) = try await SpeechScript.translated(["See this line\n[2] and its footnote"], langName: "英文") { _, _, _ in "[1] 看这一行\n[2] 和它的脚注" }
+        #expect(found[1] == "看这一行\n[2] 和它的脚注")
+    }
+
+    /// A name stays as it is, a heading may end with a full stop, and a note for the stage is no paragraph. Nothing of it may fail for ever.
+    @Test func namesAndHeadingsDoNotStayOpenForEver() {
+        func piece(_ text: String) -> ArticleTranslation.Piece { ArticleTranslation.pieces(text)[0] }
+        #expect(ArticleTranslation.usable("安静的早晨。", for: piece("## A quiet morning")) == "安静的早晨")
+        #expect(ArticleTranslation.usable("先停。再想。", for: piece("## Stop first. Then think.")) == "先停。再想")
+        #expect(ArticleTranslation.usable("GPT-5", for: piece("## Introducing GPT-5")) == nil)
+        #expect(ArticleTranslation.usable("GPT-5", for: piece("## Introducing GPT-5"), settles: true) == "Introducing GPT-5")
+        #expect(ArticleTranslation.usable("Words that go on", for: piece(String(repeating: "Words that go on ", count: 8) + "and on"), settles: true) == nil)
+        #expect(ArticleTranslation.missing("[applause]\n\n**Host**: [music]") == 0)
+    }
+
+    /// A picture arrives, or the Mac sends its version, while the model is at work.
+    @Test func aTextThatChangesMeanwhileKeepsTheChangeAndGetsItsTranslation() async throws {
+        let session = try session(), id = try await add(session, "a", "A quiet morning", Self.english), library = try #require(session.library)
+        let rest = try #require(try await library.rest(id))
+        _ = try await library.amend(id, over: rest.rev, text: rest.text.replacing("https://example.com/a.png", with: "attachments/a.png"))
+        // These were made from the text before the picture came.
+        let pieces = ArticleTranslation.pieces(Self.english).filter(\.wants)
+        let result = try #require(try await library.translate(id, Dictionary(uniqueKeysWithValues: pieces.map { ($0.marker + $0.source, "这是译文") })))
+        let text = try await body(session, id)
+        #expect(result.placed == pieces.count && result.missing == 0 && text.contains("attachments/a.png") && ArticleTranslation.missing(text) == 0)
+        #expect(try await library.translate(id, ["Words that are gone": "译文"])?.placed == 0)
+    }
+
+    /// Lines with nothing but a word joiner, as X keeps them. The numbers of the paragraphs stay.
+    @Test func anUnseenLineTakesNoRoom() {
+        #expect(ArticleBlock.parse("一段\n\n\u{2060}\n\n二段").map(\.paragraph) == [0, 2])
+    }
+
     @Test func aRefusalCostsOneQuestionAndChangesNothing() async throws {
         world.answers { _ in throw ModelClient.Failure("密钥不对", isRefusal: true) }
         let session = try session(), episodes = try #require(session.episodes)

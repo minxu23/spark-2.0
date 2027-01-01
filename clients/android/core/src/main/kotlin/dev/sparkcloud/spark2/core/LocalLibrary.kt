@@ -975,15 +975,21 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         words
     }
 
-    /** Puts new words in the place of others. Null when the article is gone, false when those others are not there any more. */
-    internal suspend fun rewrite(id: String, old: String, new: String): Boolean? = work {
+    /** Puts translations below the paragraphs that they belong to, named by marker and words. What changed in the article meanwhile,
+     *  such as a picture that arrived, stays. Null when the article is gone, otherwise how many were placed and how many are still missing. */
+    internal suspend fun translate(id: String, translations: Map<String, String>): Pair<Int, Int>? = work {
         val entry = entries[id]?.takeIf { !it.archived } ?: return@work null
         val body = text(entry)
-        val place = if (old.isEmpty()) -1 else body.lastIndexOf(old)
-        if (place < 0) return@work false
-        // A translation makes no article newer.
-        replace(entry, entry.title, body.replaceRange(place, place + old.length, new)) { it.copy(updated = entry.updated, summary = entry.summary, isEdited = true) }
-        true
+        val old = FollowUp.before(parts(entry).rest)
+        val start = if (old.isEmpty()) -1 else body.lastIndexOf(old)
+        if (start < 0) return@work 0 to 0
+        val pieces = ArticleTranslation.pieces(old)
+        val placed = pieces.withIndex().filter { it.value.wants }.mapNotNull { (place, piece) -> translations[piece.marker + piece.source]?.let { place to it } }.toMap()
+        if (placed.isNotEmpty()) {
+            // A translation makes no article newer.
+            replace(entry, entry.title, body.replaceRange(start, start + old.length, ArticleTranslation.joined(pieces, placed))) { it.copy(updated = entry.updated, summary = entry.summary, isEdited = true) }
+        }
+        placed.size to pieces.count { it.wants } - placed.size
     }
 
     /** The text below the summary, and the state of the article that it belongs to. */
