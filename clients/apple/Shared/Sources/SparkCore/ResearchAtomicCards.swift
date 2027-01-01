@@ -176,7 +176,7 @@ extension ResearchPipeline {
             // A source may spell a count out: "four out of 11". "One" is left
             // out because it rarely states a quantity.
             let words = ["two","three","four","five","six","seven","eight","nine","ten","eleven","twelve"]
-            for word in original.lowercased().split(whereSeparator: { !($0.isASCII && $0.isLetter) }) {
+            for word in original.lowercased().split(whereSeparator: { !($0.isASCII && ($0.isLetter || $0 == "-")) }) {
                 if let i = words.firstIndex(of: String(word)) { available.insert(String(i+2)) }
             }
             let strippedAvailable = Set(available.map { $0.hasSuffix("%") ? String($0.dropLast()) : $0 })

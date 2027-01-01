@@ -7,7 +7,7 @@ import Testing
 /// is then removed; a failed analysis is never removed.
 @MainActor struct BrainSentenceRepairTests {
     typealias P = ResearchPipeline
-    final class Fake { var revisions = 0; var prompts = [String]() }
+    final class Fake { var revisions = 0; var prompts = [String](); var reversed = false; var partial = false }
 
     /// `failing` names the part the reviewer rejects while `still` holds.
     private func run(_ fake:Fake, failing:[String], still:@escaping (_ context:String, _ revisions:Int)->Bool) async throws -> P.Report {
@@ -27,7 +27,7 @@ import Testing
                     let rest = String(req.context[start.lowerBound...])
                     let block = rest.range(of:"\nC2.1【").map { String(rest[..<$0.lowerBound]) } ?? rest
                     let names = block.contains("\nO2 ") ? ["O1","O2","A"] : ["O1","A"]
-                    let parts = names.map { name -> String in
+                    let parts = (fake.partial ? ["O1"] : names).map { name -> String in
                         let bad = failing.contains(name) && still(block,fake.revisions)
                         return #"{"part":"\#(name)","supported":\#(!bad),"reason":"\#(bad ? "原句没有这个说法" : "")"}"#
                     }
@@ -38,8 +38,10 @@ import Testing
                 fake.revisions += 1
                 fake.prompts.append(req.context)
                 let second = fake.revisions > 1 ? "二号机功耗下降。" : "二号机功耗有所下降。"
+                var rows = [#"{"text":"一号机的功耗在下降。","cardIDs":["F1"]}"#, #"{"text":"\#(second)","cardIDs":["F2"]}"#]
+                if fake.reversed { rows.reverse() }
                 let edits = ["C1.1","C2.1"].filter { req.context.contains($0+" ") }.map {
-                    #"{"id":"\#($0)","observations":[{"text":"一号机的功耗在下降。","cardIDs":["F1"]},{"text":"\#(second)","cardIDs":["F2"]}],"analysis":"下降应当复核。","analysisKind":"观点"}"#
+                    #"{"id":"\#($0)","observations":[\#(rows.joined(separator:","))],"analysis":"下降应当复核。","analysisKind":"观点"}"#
                 }
                 return "{\"edits\":["+edits.joined(separator:",")+"]}"
             case .summary:
@@ -104,4 +106,20 @@ import Testing
         #expect(first(report)?.observations?.count == 2)
         #expect(report.versions?.signingComplete == false)
     }
+
+    /// A reply may list its edits in any order or reword a passed sentence.
+    @Test func aReorderedRewriteCannotTouchAPassedSentence() async throws {
+        let fake = Fake()
+        fake.reversed = true
+        let report = try await run(fake,failing:["O2"]) { block,_ in block.contains("\nO2 二号机功耗大幅") }
+        #expect(first(report)?.observations == ["一号机功耗下降。","二号机功耗有所下降。"])
+    }
+
+    @Test func aPartListThatSkipsAPartPassesNothing() async throws {
+        let fake = Fake()
+        fake.partial = true
+        let report = try await run(fake,failing:[]) { _,_ in false }
+        #expect(report.versions?.signingComplete == false)
+    }
 }
+

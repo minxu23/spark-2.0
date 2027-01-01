@@ -49,11 +49,11 @@ import Testing
         let markdown = report.markdown
         #expect(markdown.contains("## 局限"))
         #expect(markdown.contains("第1章第1段（C1.1）") && markdown.contains("第2章第1段（C2.1）"))
-        #expect(markdown.contains("只适用于低风速 [E2]"))
+        #expect(markdown.contains("原文：「结论只适用于低风速。」 [E2]"))
         #expect(!markdown.contains("（存在未决反证"))
         // The lead writer and the signer are told, so neither drops the limit.
-        #expect(lead.contains("局限：只适用于低风速"))
-        #expect(sign.contains("局限：只适用于低风速"))
+        #expect(lead.contains("局限：结论只适用于低风速"))
+        #expect(sign.contains("局限：结论只适用于低风速"))
     }
 
     @Test(arguments:["contradicts","sameOrigin"])

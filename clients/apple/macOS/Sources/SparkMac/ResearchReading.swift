@@ -17,7 +17,8 @@ struct ResearchPages {
                 section = String(line.dropFirst(3))
                 continue
             }
-            if line.hasPrefix("## ") { section = "资料" }
+            // Limits belong with the text they qualify, not with the index.
+            if line.hasPrefix("## ") { section = ["## 局限","## 来源说明"].contains(line) ? "全文" : "资料" }
             sections[section,default:[]].append(line)
         }
         if let notebook { sections["底稿"] = [notebook] }
