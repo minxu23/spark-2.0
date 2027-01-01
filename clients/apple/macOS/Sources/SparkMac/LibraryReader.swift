@@ -48,8 +48,14 @@ struct LibraryReader: View {
         let candidates = recommendationCandidates
         let readable = Set(candidates.map(\.id))
         let items = Array(related.filter { readable.contains($0.id) }.prefix(3))
-        content(style: style, night: night, footer: items)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(spacing: 0) {
+            if let item = EpisodeCompletion(article) {
+                EpisodeCompletionBar(workspace: workspace, article: article, item: item).id(article.id)
+                Divider()
+            }
+            content(style: style, night: night, footer: items)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
             .scrollContentBackground(.hidden)
         .background(paper)
         .foregroundStyle(Theme.ink)
