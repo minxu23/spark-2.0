@@ -57,7 +57,8 @@ struct ResearchStack: View {
                     ResearchProjects { place.studies.append($0) }.besidePages(.research)
                 }
             }
-            .navigationDestination(for: ResearchSpot.self) { ResearchPage(spot: $0) { place.studies.append($0) } }
+            .pageBar()
+            .navigationDestination(for: ResearchSpot.self) { ResearchPage(spot: $0) { place.studies.append($0) }.pageBar() }
         }
         .id(place.studied)
     }
@@ -273,8 +274,8 @@ struct ResearchProjects: View {
         }
         .pageList().centred(widest: isWide ? 2 * Self.column + Self.gap + 2 * BlueTopMeasure.margin : BlueTopMeasure.widest).solidTop()
         .onGeometryChange(for: Bool.self) { $0.size.width >= 2 * Self.column + Self.gap } action: { isWide = $0 }
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+        .pageTools {
+            Group {
                 if research != nil { Button("搜索研究项目", image: .search) { (isSearching, typed) = (!isSearching, "") }.tint(Color.tone(.ink)) }
                 Menu("添加", systemImage: "plus") {
                     if research != nil { Button("新建研究项目", systemImage: "folder.badge.plus") { adding = true } }
@@ -465,10 +466,10 @@ private struct ProjectPage: View {
         }
         .pageList().centred()
         .navigationTitle(part.title).navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) { Siblings(pages: ResearchPart.allCases.map { ($0.title, $0) }, current: part) { place.parts[file.id] = $0 } }
+        .pageMiddle { Siblings(pages: ResearchPart.allCases.map { ($0.title, $0) }, current: part) { place.parts[file.id] = $0 } }
+        .pageTools {
             if let project = file.contents?.project, project.isOpen {
-                ToolbarItem(placement: .topBarTrailing) {
+                Group {
                     Menu("新增", systemImage: "plus") {
                         ForEach(ResearchRecordForm.Kind.allCases) { kind in if kind != .diary || project.hasDiary { Button(kind.title) { sheet = .add(kind) } } }
                         Button("录入数值") { sheet = .figure }

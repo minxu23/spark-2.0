@@ -34,9 +34,11 @@ struct SmallTitle: ToolbarContent {
     let title: String
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            Text(simplified: title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1).accessibilityAddTraits(.isHeader).accessibilityShowsLargeContentViewer()
-        }
+        ToolbarItem(placement: .principal) { Self.words(title) }
+    }
+
+    static func words(_ title: String) -> some View {
+        Text(simplified: title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1).accessibilityAddTraits(.isHeader).accessibilityShowsLargeContentViewer()
     }
 }
 

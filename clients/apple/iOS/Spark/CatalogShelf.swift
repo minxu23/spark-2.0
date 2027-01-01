@@ -79,11 +79,11 @@ struct CatalogShelf: View {
                 FocusQueue(connection: connection, origin: .shelf, shelfList: list)
             }
             .navigationDestination(isPresented: $place.vault) {
-                VaultPage().toolbar(.visible, for: .navigationBar)
+                VaultPage().pageBar()
             }
             .navigationDestination(isPresented: $place.topics) {
                 if connection.isLocal, let episodes = session.episodes {
-                    TopicsPage(connection: connection, episodes: episodes).toolbar(.visible, for: .navigationBar)
+                    TopicsPage(connection: connection, episodes: episodes).pageBar()
                 }
             }
             .navigationDestination(item: $place.visit) { key in
@@ -94,7 +94,7 @@ struct CatalogShelf: View {
                     ReaderView(page: page, openPDF: catalog.original == key)
                 } else {
                     ContentUnavailableView(words("资料已不可用", "Material unavailable"), systemImage: "doc")
-                        .toolbar(.visible, for: .navigationBar)
+                        .pageBar()
                 }
             }
             .navigationDestination(item: $catalog.source) { source in

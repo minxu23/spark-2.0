@@ -69,7 +69,7 @@ struct MineView: View {
             .background(Color.tone(.paper))
             .navigationDestination(for: AccountRoute.self) { route in
                 destination(route)
-                    .toolbar(.visible, for: .navigationBar)
+                    .pageBar()
                     .toolbarBackground(Color.tone(.paper), for: .navigationBar)
             }
         }
@@ -601,7 +601,7 @@ struct CardLink<Destination: View, Label: View>: View {
 
     var body: some View {
         if isInCards {
-            NavigationLink(destination: destination) {
+            NavigationLink(destination: { destination().pageBar() }) {
                 HStack(spacing: 11) {
                     label().frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.muted)).accessibilityHidden(true)
@@ -610,7 +610,7 @@ struct CardLink<Destination: View, Label: View>: View {
             }
             .buttonStyle(.plain)
         } else {
-            NavigationLink(destination: destination, label: label)
+            NavigationLink(destination: { destination().pageBar() }, label: label)
         }
     }
 }

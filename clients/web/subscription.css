@@ -1,7 +1,7 @@
 :root {
   color-scheme: light;
   --paper: #f0eee9; --sidebar: #e6e4de; --ink: #292a28; --muted: #64635e;
-  --rule: #d9d7d2; --soft: #fbfaf6; --selection: #eeede9; --selected-border: #92918a; --accent: #1a4394; --control: #2860c6; --mark: #f4dfad;
+  --rule: #d9d7d2; --soft: #fbfaf6; --selection: #eeede9; --selected-border: #92918a; --accent: #1a4394; --control: #2860c6; --mark: #f4dfad; --noted: #ebcb85;
   --danger: #933c21; --warning: #fff5e9; --on-control: #fff; --tint: #8f4a2f; --tint-back: #ecdcd3;
   font: 15px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
@@ -19,8 +19,8 @@
   :root[data-look="dark"] {
     color-scheme: dark;
     --paper: #202227; --sidebar: #191b20; --ink: #ebebee; --muted: #b6bac2;
-    --rule: #40444b; --soft: #2b2e34; --selection: #3a3d43; --selected-border: #8a909b; --mark: #4d3f22;
-    --danger: #ff9f86; --warning: #41342a; --warning-line: #d9a94e;
+    --rule: #40444b; --soft: #2b2e34; --selection: #3a3d43; --selected-border: #8a909b; --mark: #4d3f22; --noted: #6b5729;
+    --danger: #ff9f86; --warning: #41342a;
     --on-control: #202227; --tint: #f3b48c; --tint-back: #4a372d;
     --accent: #8daef0; --control: #86b6ff;
   }
@@ -30,8 +30,8 @@
   :root:not([data-look]) {
     color-scheme: dark;
     --paper: #202227; --sidebar: #191b20; --ink: #ebebee; --muted: #b6bac2;
-    --rule: #40444b; --soft: #2b2e34; --selection: #3a3d43; --selected-border: #8a909b; --mark: #4d3f22;
-    --danger: #ff9f86; --warning: #41342a; --warning-line: #d9a94e;
+    --rule: #40444b; --soft: #2b2e34; --selection: #3a3d43; --selected-border: #8a909b; --mark: #4d3f22; --noted: #6b5729;
+    --danger: #ff9f86; --warning: #41342a;
     --on-control: #202227; --tint: #f3b48c; --tint-back: #4a372d;
     --accent: #8daef0; --control: #86b6ff;
   }
@@ -311,7 +311,7 @@ dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-
 #reader-note { width: 100%; resize: vertical; }
 .reader-text .exact-mark { background: var(--mark); cursor: pointer; border-radius: 2px; }
 .reader-text blockquote .exact-mark { color: var(--ink); }
-.reader-text .exact-mark.noted { text-decoration: underline 2px var(--warning-line, #b98a2f); text-underline-offset: .2em; }
+.reader-text .exact-mark.noted { background: var(--noted); }
 .exact-bar {
   position: fixed; z-index: 5; display: flex; gap: .3rem; padding: .3rem;
   background: var(--soft); border: 1px solid var(--selected-border); border-radius: 10px; box-shadow: 0 6px 22px rgb(0 0 0 / .16);

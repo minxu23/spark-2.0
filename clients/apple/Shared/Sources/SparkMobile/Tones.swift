@@ -15,6 +15,8 @@ public enum Tone: String, CaseIterable, Sendable {
     case off
     /// Lies under what the reader marked, and under what a search found.
     case mark, hit
+    /// Lies under marked words that have a note.
+    case noted
     /// Against something, or without a network.
     case warm
     /// The buttons beside a row.
@@ -37,6 +39,7 @@ public enum Tone: String, CaseIterable, Sendable {
         case .signal: ([0x155BD7, 0x006E48, 0x155BD7, 0x006E48], [0x779CE0, 0x4FAE88, 0x779CE0, 0x4FAE88])
         case .off: ([0xC6C3BB, 0xC6C3BB, 0xB9C5D8, 0xB9C8C4], [0x50545C, 0x50545C, 0x485875, 0x465C56])
         case .mark: ([0xF4DFAD, 0xF4DFAD, 0xF4DFAD, 0xF4DFAD], [0x63512D, 0x63512D, 0x63512D, 0x63512D])
+        case .noted: ([0xEBCB85, 0xEBCB85, 0xEBCB85, 0xEBCB85], [0x7A6233, 0x7A6233, 0x7A6233, 0x7A6233])
         case .hit: ([0xD5DFF0, 0xD0E4D9, 0xCFDDF6, 0xCDE6DC], [0x2F3F5E, 0x2A4A3D, 0x2F4675, 0x285043])
         case .warm: ([0x914B29, 0x914B29, 0x914B29, 0x914B29], [0xF3B48C, 0xF3B48C, 0xF3B48C, 0xF3B48C])
         case .swipe: ([0x1A4394, 0x006E48, 0x184A9D, 0x155B4E], [0x33507F, 0x2C6650, 0x33507F, 0x2C6650])

@@ -175,7 +175,7 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                         val failed = visible.filter { !it.paused && it.failure != null }
                         if (failed.isNotEmpty() && state.progress == null) PlainButton("重试没有打开的${failed.size}个") { check(failed.map { it.id }.toSet()) }
                         if (!state.loaded) Working("正在读取…")
-                        else if (state.feeds.isEmpty()) Note("还没有订阅。可以加网站、博客、播客、YouTube 频道或播放列表，新内容会列在待选中。", "添加订阅") { adding = true }
+                        else if (state.feeds.isEmpty()) Note("还没有订阅。可以加网站、博客、播客、YouTube 频道或播放列表，新内容会直接进书架。", "添加订阅") { adding = true }
                         else Field(words, { words = it }, "搜索名称或分组", hint = "搜索名称或分组", keyboard = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search))
                         if (kind.isNotEmpty() || state.feeds.map { it.kind }.distinct().size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
                             Choice("全部", kind.isEmpty()) { kind = "" }
@@ -286,7 +286,7 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
         }
         if (removing) CapturePanel("退订「${feed.title}」？", { removing = false }) {
             Text((if (session.mac?.isShared(feed) == true) "Mac 和其他同步订阅的设备也会退订。" else "") +
-                "停止更新，待选内容将移除。已经收到的文章会留在资料库里。", style = Spark.body)
+                "停止更新。已经收到的文章会留在资料库里。", style = Spark.body)
             PlainButton("确认退订", Spark.colors.warm) {
                 removing = false
                 session.work { subscriptions.remove(feed.id) }
@@ -405,8 +405,8 @@ internal fun AddFeedScreen(subscriptions: Subscriptions, state: Subscriptions.St
             Field(title, { title = it }, "名称", hint = "名称", locked = saving)
             FeedPlace(state, kind, { kind = it }, group) { group = it }
         } else Field(group, { group = it }, "分组", hint = "分组（可选）", locked = saving)
-        Stepper("最近${start}项放入待选", start, 0..20) { start = it }
-        Meta("更早的不收。" + if (state.isAutomatic) "以后打开 Spark 时自动检查，确认后才收录。" else "以后手动检查，确认后才收录。")
+        Stepper("最近${start}项放进书架", start, 0..20) { start = it }
+        Meta("更早的不收。" + if (state.isAutomatic) "以后打开 Spark 时自动检查，新内容直接进书架。" else "以后手动检查，新内容直接进书架。")
         if (found.recent.isNotEmpty()) Panel {
             Meta("最近的内容")
             found.recent.forEach { Text(it) }
@@ -439,7 +439,7 @@ private fun ImportScreen(session: MobileSession, subscriptions: Subscriptions, l
         Fact("可以导入", "${listing.count}个")
         if (listing.known > 0) Fact("已经订阅", "${listing.known}个")
         if (listing.left > 0) Fact("没有订阅地址，不导入", "${listing.left}个")
-        Stepper("每个来源先列出${start}项待选", start, 0..5) { start = it }
+        Stepper("每个来源先收${start}项", start, 0..5) { start = it }
         Meta("导入后会逐个检查，来源多时要几分钟，可以随时停止。")
     }
 }

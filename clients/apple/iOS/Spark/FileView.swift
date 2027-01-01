@@ -76,9 +76,7 @@ struct ReadingPDFEntry: View {
                 Note(text: page.problem ?? label("资料不可用", "Document unavailable"))
             } else if let chosen, names.contains(chosen) {
                 FileContent(page: page, name: chosen, text: { dismiss() })
-                    .toolbar { ToolbarItem(placement: .topBarTrailing) {
-                        Button(label("切换附件", "Choose PDF")) { self.chosen = nil }
-                    } }
+                    .pageTools { Button(label("切换附件", "Choose PDF")) { self.chosen = nil } }
             } else if let paper = page.paper, names.contains(paper) {
                 FileContent(page: page, name: paper, text: { dismiss() })
             } else if names.count == 1, let first = names.first {

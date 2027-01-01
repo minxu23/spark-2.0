@@ -25,7 +25,6 @@ struct AccountPage<Content: View>: View {
         .sparkDetailColumn()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
     }
 }
 
@@ -149,7 +148,7 @@ struct AccountAboutView: View {
                                value: expiry.formatted(date: .long, time: .shortened))
                 }
                 NavigationLink {
-                    AccountLicensesView()
+                    AccountLicensesView().pageBar()
                 } label: {
                     AccountRow(label: t("开源许可", "Open-source licenses"), icon: "doc.text", chevron: true)
                 }

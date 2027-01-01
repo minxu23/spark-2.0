@@ -30,11 +30,9 @@ struct VaultPage: View {
         }
         .pageList().centred().solidTop()
         .smallTitle("保险箱")
-        .toolbar {
-            if vault.isOpen { ToolbarItem(placement: .topBarTrailing) { Button("锁上保险箱", systemImage: "lock.open", action: vault.lock).tint(Color.tone(.ink)) } }
-        }
+        .pageTools { if vault.isOpen { Button("锁上保险箱", systemImage: "lock.open", action: vault.lock).tint(Color.tone(.ink)) } }
         .subPage()
-        .navigationDestination(item: $place.vaultItem) { VaultReader(item: $0).id($0.id) }
+        .navigationDestination(item: $place.vaultItem) { VaultReader(item: $0).id($0.id).pageBar() }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             guard case .success(let folder) = result else { return }
             note = nil
@@ -220,12 +218,10 @@ private struct VaultReader: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(paper, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(appearance.style.sheet == .theme ? nil : scheme, for: .navigationBar)
-        .toolbar {
-            if isTranslated { ToolbarItem(placement: .principal) { LanguageCapsule(choice: $language) } }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { isStyling = true } label: { Text(verbatim: "Aa").font(.system(size: 18, weight: .semibold)) }.accessibilityLabel("阅读与外观")
-                Button("锁上保险箱", systemImage: "lock.open", action: vault.lock)
-            }
+        .pageMiddle { if isTranslated { LanguageCapsule(choice: $language) } }
+        .pageTools {
+            Button { isStyling = true } label: { Text(verbatim: "Aa").font(.system(size: 18, weight: .semibold)) }.accessibilityLabel("阅读与外观")
+            Button("锁上保险箱", systemImage: "lock.open", action: vault.lock)
         }
         .countsAsReading()
         .sheet(isPresented: $isStyling) {

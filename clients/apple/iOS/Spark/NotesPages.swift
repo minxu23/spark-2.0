@@ -52,7 +52,7 @@ struct NotedPage: View {
         .modifier(RowQuestions(connection: connection, work: work, items: list.items))
         .besidePages(.notes, search: "搜索读书笔记") { place.search(ShelfFilter(list: .notes), isPhone: width == .compact) }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
-        .navigationDestination(item: $article) { ArticleNotesPage(connection: connection, item: $0.item) }
+        .navigationDestination(item: $article) { ArticleNotesPage(connection: connection, item: $0.item).pageBar() }
         .task(id: connection.stamp) {
             // Not with every letter of a note.
             if list.loaded { try? await Task.sleep(for: .milliseconds(400)) }

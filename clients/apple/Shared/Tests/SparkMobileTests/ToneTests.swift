@@ -7,7 +7,7 @@ import Testing
     private static let names: [(row: String, tones: [Tone])] = [
         ("底色", [.paper]), ("按钮、选中项、搜索框", [.side]), ("卡片、底栏、悬浮按钮", [.soft, .bar]), ("卡片", [.soft]), ("底栏、悬浮按钮", [.bar]), ("弹窗", [.sheet]),
         ("正文", [.ink]), ("次要文字", [.muted]), ("分隔线", [.rule]), ("主色，能点的字", [.accent]), ("进度、开关打开", [.signal]), ("开关关闭", [.off]),
-        ("划线底色", [.mark]), ("搜索命中", [.hit]), ("反驳、离线", [.warm]), ("左右滑的操作", [.swipe]), ("分段选中", [.segment])
+        ("划线底色", [.mark]), ("有批注的划线", [.noted]), ("搜索命中", [.hit]), ("反驳、离线", [.warm]), ("左右滑的操作", [.swipe]), ("分段选中", [.segment])
     ]
 
     @Test(arguments: [false, true]) func everyColourIsTheOneOfTheDocument(dark: Bool) throws {

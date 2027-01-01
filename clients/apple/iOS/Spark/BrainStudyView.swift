@@ -123,7 +123,7 @@ struct StudyWorkspace: View {
                 StudySelectionBar(desk: desk).padding(.horizontal, margin).background(Color.tone(.paper))
             } else { status }
         }
-        .toolbar(standalone ? .visible : .hidden, for: .navigationBar)
+        .modifier(InlineHeader(tab: nil, inline: !standalone))
         .toolbar {
             if standalone {
                 ToolbarItem(placement: .topBarTrailing) {

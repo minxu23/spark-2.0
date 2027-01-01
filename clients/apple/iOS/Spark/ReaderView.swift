@@ -353,7 +353,7 @@ private struct ReadingScreen: View {
             }
             .navigationDestination(isPresented: $pdf) {
                 ReadingPDFEntry(page: page)
-                    .toolbar(.visible, for: .navigationBar)
+                    .pageBar()
                     .modifier(Followed(page: page))
                     .onAppear {
                         if form == .duo { chrome.readerPanelOpen = false }

@@ -78,7 +78,7 @@ struct FollowPodcast: View {
                         .accessibilityLabel(t("关闭", "Close")).disabled(confirming)
                 }
                 Text(verbatim: name.isEmpty ? "Apple Podcasts" : name).font(.title3.weight(.medium))
-                Text(t("已收录的单集、笔记和进度都会保留。订阅后，新节目会先进入待选。", "Keep saved episodes, notes and progress. New episodes will appear in Pending."))
+                Text(t("已收录的单集、笔记和进度都会保留。订阅后，新节目会直接进书架。", "Keep saved episodes, notes and progress. New episodes go straight to your library."))
                     .font(.subheadline).foregroundStyle(Color.tone(.muted))
                 if let problem { Note(text: problem) }
                 Button(confirming ? t("正在核对…", "Checking…") : t("确认订阅", "Follow")) {

@@ -25,7 +25,6 @@ import android.text.style.StyleSpan
 import android.text.style.MetricAffectingSpan
 import android.text.style.SuperscriptSpan
 import android.text.style.TypefaceSpan
-import android.text.style.UnderlineSpan
 import android.util.TypedValue
 import android.view.ActionMode
 import android.view.GestureDetector
@@ -276,9 +275,8 @@ private fun styled(piece: TextPiece, colors: SparkColors, density: Density, app:
     for (mark in piece.marks) {
         val start = found.text.offsetByCodePoints(0, mark.spot.start)
         val end = found.text.offsetByCodePoints(start, mark.spot.end - mark.spot.start)
-        add(start, end, Shade(colors.mark.toArgb()), Tap("打开划线「${found.text.substring(start, end).firstPoints(20)}」", isMark = true) { it.openMark(mark.highlight.id) })
-        // Words with a note look different from words that are only marked.
-        if (mark.highlight.note.isNotEmpty()) add(start, end, UnderlineSpan())
+        // Words with a note stand on a deeper ground than words that are only marked.
+        add(start, end, Shade((if (mark.highlight.note.isEmpty()) colors.mark else colors.noted).toArgb()), Tap("打开划线「${found.text.substring(start, end).firstPoints(20)}」", isMark = true) { it.openMark(mark.highlight.id) })
     }
     return text
 }

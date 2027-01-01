@@ -83,7 +83,7 @@ extension Connection {
     @ObservationIgnored private var round: Task<Void, Never>?
     /// Whether the round that is going on asks every source.
     @ObservationIgnored private var asksAll = false
-    /// The interactive app reviews all categories. A headless library importer can use immediate intake.
+    /// Off in Spark: what a subscription brings goes to the shelf at once.
     var reviewPodcasts: Bool
     private var collectingCandidates = false
 
@@ -361,9 +361,10 @@ extension Connection {
     /// Asks the sources that were not asked for an hour, when the person wants that.
     public func checkIfDue(now: Date = .now) async {
         // Read in any case, because 「今天」 tells when they were checked. A round that is going on asks them, or was stopped on purpose.
-        guard open(), isAutomatic, round == nil, !collectingCandidates else { return }
-        let due = feeds.filter { feed in feed.attempted.map { abs(now.timeIntervalSince($0)) >= Self.hour } ?? true }.map(\.id)
-        if !due.isEmpty { await check(Set(due)) }
+        guard open(), round == nil, !collectingCandidates else { return }
+        let due = !isAutomatic ? [] : feeds.filter { feed in feed.attempted.map { abs(now.timeIntervalSince($0)) >= Self.hour } ?? true }.map(\.id)
+        // A round without sources only puts away what an older version left waiting.
+        if !due.isEmpty || hasBacklog { await check(Set(due)) }
     }
 
     /// Asks these sources, or all of them. A second wish for all of them waits for the first.
@@ -385,15 +386,57 @@ extension Connection {
     /// Waits for a round that is going on.
     func settled() async { await round?.value }
 
+    private var hasBacklog: Bool { !reviewPodcasts && feeds.contains { $0.waiting?.isEmpty == false } }
+
+    /// Older versions kept new items back until the person chose them. They go to the shelf, also those of paused sources.
+    /// Nobody asked for a transcript or a summary of them, so none is made. What cannot be stored goes on waiting.
+    private func shelveBacklog() async -> Int {
+        guard hasBacklog else { return 0 }
+        var count = 0
+        for id in feeds.map(\.id) {
+            guard let feed = feeds.first(where: { $0.id == id }), let waiting = feed.waiting, !waiting.isEmpty else { continue }
+            var done = [FeedItem](), stored = 0
+            for (place, item) in waiting.enumerated() {
+                // Left meanwhile.
+                guard !Task.isCancelled, feeds.contains(where: { $0.id == id }) else { break }
+                let at = Date.now.addingTimeInterval(Double(-place))
+                let isOwn = [feed.feed ?? "", feed.address].contains { FeedSource.isSite(of: $0, item.link) }
+                do {
+                    if try await library.take(item, of: feed, at: min(item.published ?? at, at), isOwn: isOwn, others: Set(feeds.map(\.id)).subtracting([id])) != nil { stored += 1 }
+                    done.append(item)
+                } catch {
+                    problem = MobileSession.message(error)
+                    break
+                }
+            }
+            count += stored
+            guard !done.isEmpty, var now = feeds.first(where: { $0.id == id }) else { continue }
+            if now.title != feed.title { try? await library.rename(feed: id, to: now.title) }
+            now = feeds.first { $0.id == id } ?? now
+            let rest = (now.waiting ?? []).filter { !done.contains($0) }
+            now.waiting = rest.isEmpty ? nil : rest
+            if stored > 0 { now.arrived = .now }
+            guard feeds.contains(where: { $0.id == id }), save(now), problem == nil else { break }
+        }
+        return count
+    }
+
     private func run(_ ids: Set<UUID>?) async {
         defer { (round, progress) = (nil, nil) }
         guard open() else { return }
         problem = nil
+        let shelved = await shelveBacklog()
         let asked = feeds.filter { !$0.paused && (ids?.contains($0.id) ?? true) }, source = source
-        guard !asked.isEmpty else { return }
+        guard !asked.isEmpty, !Task.isCancelled else {
+            if shelved > 0 {
+                result = Self.summary(new: shelved, left: 0, failed: [], of: 1)
+                await finish()
+            }
+            return
+        }
         progress = Progress(done: 0, total: asked.count)
         let prior = pending(ids).count
-        var new = 0, left = 0, done = 0, failed = [String](), isOffline = false
+        var new = shelved, left = 0, done = 0, failed = [String](), isOffline = false
         // One that Spark does not survive must not end it again at every start, so the attempt is kept before it is made.
         var before = [UUID: Date?]()
         await withTaskGroup(of: (UUID, Result<FeedSource.Found, any Error>).self) { group in

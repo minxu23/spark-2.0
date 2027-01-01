@@ -197,17 +197,17 @@ struct SubscriptionsView: View {
         .onChange(of: words) { group = nil }
         .onChange(of: groups) { if let group, !groups.contains(group) { self.group = nil } }
         .navigationDestination(item: $changing) { id in
-            FeedView(subscriptions: subscriptions, id: id, open: open)
+            FeedView(subscriptions: subscriptions, id: id, open: open).pageBar()
         }
         .navigationDestination(item: $choosing) { route in
             if let connection = session.local, session.current === connection {
                 SubscriptionPanePending(subscriptions: subscriptions, connection: connection, sourceIDs: route.ids, kind: route.kind)
-                    .environment(session)
+                    .environment(session).pageBar()
             }
         }
         .navigationDestination(item: $organizing) { route in
             if let connection = session.local, let episodes = session.episodes {
-                SubscriptionPaneSelection(subscriptions: subscriptions, connection: connection, episodes: episodes, sourceIDs: route.ids)
+                SubscriptionPaneSelection(subscriptions: subscriptions, connection: connection, episodes: episodes, sourceIDs: route.ids).pageBar()
             }
         }
         .refreshable {
@@ -337,7 +337,7 @@ struct SubscriptionsView: View {
                 .disabled(session.local == nil || session.current !== session.local)
                 .accessibilityIdentifier("spark.subscriptions.pending")
             } else {
-                Text(t("暂无待选", "Nothing to select"))
+                Text(t("新内容直接进书架", "New items go to your library"))
                     .font(.footnote).foregroundStyle(Color.tone(.muted))
             }
             Spacer(minLength: 0)
@@ -373,8 +373,8 @@ struct SubscriptionsView: View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle(t("打开 Spark 时自动检查", "Check when Spark opens"), isOn: Binding(get: { subscriptions.isAutomatic }, set: { subscriptions.isAutomatic = $0 }))
                 .toggleStyle(.palette).frame(minHeight: 44)
-            FormWords(t("所有未暂停的订阅共用此设置。距上次检查满一小时才会再检查，新内容加入待选。",
-                        "Applies to active subscriptions. Checks run at most once an hour and queue new items."))
+            FormWords(t("所有未暂停的订阅共用此设置。距上次检查满一小时才会再检查，新内容直接进书架。",
+                        "Applies to active subscriptions. Checks run at most once an hour and add new items to your library."))
                 .font(.footnote)
         }
         .padding(.top, 8)
@@ -526,13 +526,14 @@ private struct FeedView: View {
                         }
                         .disabled(!isSame || collected == 0)
                         .buttonStyle(.plain)
-                        Button { choosingPending = true } label: {
-                            AccountRow(label: t("待选", "Pending"), icon: "clock",
-                                       value: pendingCount == 0 ? t("暂无", "None") : t("\(pendingCount) \(unit)", "\(pendingCount)"),
-                                       chevron: pendingCount > 0)
+                        // Only what an older version left waiting and could not be stored yet.
+                        if pendingCount > 0 {
+                            Button { choosingPending = true } label: {
+                                AccountRow(label: t("待选", "Pending"), icon: "clock",
+                                           value: t("\(pendingCount) \(unit)", "\(pendingCount)"), chevron: true)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .disabled(pendingCount == 0)
-                        .buttonStyle(.plain)
                         Button { selecting = true } label: {
                             AccountRow(label: t("整理未读", "Process unread"), icon: "text.badge.checkmark",
                                        value: t("\(unread) \(unit)", "\(unread)"), chevron: unread > 0)
@@ -564,8 +565,8 @@ private struct FeedView: View {
                         .accessibilityIdentifier("spark.subscription.pause")
                     }
                     AccountNote(feed.paused
-                        ? t("暂停期间保留待选内容。", "Pending items are kept while updates are paused.")
-                        : t("刷新会把新内容加入待选，确认后收录。", "Refreshing queues new items for review before collection."))
+                        ? t("暂停期间不再检查，已经收录的内容保留。", "Sources are not checked while paused. Saved items stay.")
+                        : t("刷新后，新内容直接进书架。", "Refreshing adds new items to your library."))
                     if let failure = subscriptions.problem ?? feed.failure {
                         Text(simplified: failure).font(.footnote).foregroundStyle(Color.tone(.warm))
                     } else if let checked = feed.checked {
@@ -600,8 +601,8 @@ private struct FeedView: View {
         .foregroundStyle(Color.tone(.ink))
         .navigationTitle(t("订阅详情", "Subscription"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
+        .pageTools(.confirmationAction) {
+            Group {
                 if saving { ProgressView() } else {
                     Button(t("保存", "Save"), action: save)
                         .disabled(isSame || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -616,12 +617,12 @@ private struct FeedView: View {
         .navigationDestination(isPresented: $choosingPending) {
             if let connection = session.local, session.current === connection, let feed {
                 SubscriptionPanePending(subscriptions: subscriptions, connection: connection, sourceIDs: [id], kind: feed.kind)
-                    .environment(session)
+                    .environment(session).pageBar()
             }
         }
         .navigationDestination(isPresented: $selecting) {
             if let connection = session.local, let episodes = session.episodes {
-                SubscriptionPaneSelection(subscriptions: subscriptions, connection: connection, episodes: episodes, sourceIDs: [id])
+                SubscriptionPaneSelection(subscriptions: subscriptions, connection: connection, episodes: episodes, sourceIDs: [id]).pageBar()
             }
         }
         .sheet(isPresented: $removing, onDismiss: { if feed == nil { dismiss() } }) {
@@ -634,7 +635,7 @@ private struct FeedView: View {
             AccountPage(t("取消订阅「\(feed.title)」？", "Unsubscribe from \(feed.title)?")) {
                 AccountNote(subscriptions.isShared(id)
                     ? t("Mac 和其他同步订阅的设备也会退订。已经收录的内容和阅读标记会保留在书架。", "This also unsubscribes on your Mac and devices syncing subscriptions. Saved items and reading marks stay in your library.")
-                    : t("停止检查更新，移除这个来源的待选内容。已经收录的内容和阅读标记会保留在书架。", "Updates will stop and pending items from this source will be removed. Collected items and reading marks stay in your library."))
+                    : t("停止检查更新。已经收录的内容和阅读标记会保留在书架。", "Updates will stop. Collected items and reading marks stay in your library."))
                 Button(t("确认取消订阅", "Confirm unsubscribe"), role: .destructive) {
                     subscriptions.forgetProblem()
                     subscriptions.remove(id)
@@ -776,7 +777,7 @@ struct SubscriptionAddFeedView: View {
                     SubscriptionPaneRule()
                     FeedPlace(subscriptions: subscriptions, kind: $kind, group: $group)
                     SubscriptionPaneRule()
-                    Stepper(t("最近 \(start) \(kind == "播客" ? "期" : "篇")加入待选", "Queue \(start) recent items"),
+                    Stepper(t("最近 \(start) \(kind == "播客" ? "期" : "篇")放进书架", "Add \(start) recent items"),
                             value: $start, in: 0...Subscriptions.firstLimit).frame(minHeight: 44)
                 }
                 .padding(.horizontal, 15).padding(.vertical, 5)
@@ -798,10 +799,10 @@ struct SubscriptionAddFeedView: View {
 
     private var refreshExplanation: String {
         subscriptions.isAutomatic
-            ? t("打开 Spark 时，距上次检查满一小时会自动检查。新内容加入待选，确认后收录。",
-                "Spark checks on open once an hour has passed. New items go to the pending list for review.")
-            : t("手动刷新会把新内容加入待选，确认后收录。",
-                "Manual refresh adds new items to the pending list for review.")
+            ? t("打开 Spark 时，距上次检查满一小时会自动检查。新内容直接进书架。",
+                "Spark checks on open once an hour has passed. New items go straight to your library.")
+            : t("手动刷新后，新内容直接进书架。",
+                "Manual refresh adds new items to your library.")
     }
 
     private var confirmationActions: some View {
@@ -872,8 +873,8 @@ private struct ImportFeedsView: View {
                         }.padding(15)
                     }
                     Stepper(t("每个来源检查最近 \(start) 项", "Check \(start) recent items per source"), value: $start, in: 0...5).frame(minHeight: 44)
-                    FormWords(t("导入后逐个检查，新内容加入待选。可以随时停止检查。",
-                                "Spark checks each source after import and queues new items for review. You can stop the check at any time.")).font(.footnote)
+                    FormWords(t("导入后逐个检查，新内容直接进书架。可以随时停止检查。",
+                                "Spark checks each source after import and adds new items to your library. You can stop the check at any time.")).font(.footnote)
                     Button(t("导入", "Import")) { subscriptions.add(listing, start: start); dismiss() }
                         .buttonStyle(PrimaryButton()).disabled(listing.count == 0)
                 }

@@ -59,8 +59,8 @@ struct AgentView: View {
         .background(Color.tone(.paper).ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { entry }
         .smallTitle("问 Spark").solidTop()
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+        .pageTools {
+            Group {
                 Button("操作记录", systemImage: "clock.arrow.circlepath") { page = .done }
                 Menu("更多", systemImage: "ellipsis") {
                     Button("新对话", systemImage: "square.and.pencil", action: organizer.clear).disabled(organizer.isAsking || organizer.messages.isEmpty)

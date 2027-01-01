@@ -38,7 +38,7 @@ struct SparkShell: View {
                     ZStack(alignment: .trailing) {
                         VStack(spacing: 0) {
                             pages
-                                .modifier(ContentToolbar(horizontal: form == .duo && chrome.headers[place.tab] == .native))
+                                .modifier(ContentToolbar(horizontal: form == .duo && chrome.hasSystemBar(place.tab)))
                                 .undoes()
                             if form == .phone && !place.isPicking && !focused {
                                 SparkNavigation()

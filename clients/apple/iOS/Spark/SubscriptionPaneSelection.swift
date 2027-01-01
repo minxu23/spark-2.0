@@ -483,7 +483,7 @@ struct SubscriptionPanePending: View {
                 .interactiveDismissDisabled(collecting)
         }
         .navigationDestination(item: $receipt) { done in
-            SubscriptionPaneReceipt(items: done.items, kind: kind)
+            SubscriptionPaneReceipt(items: done.items, kind: kind).pageBar()
         }
     }
 

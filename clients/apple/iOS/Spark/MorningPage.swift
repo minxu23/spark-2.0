@@ -46,7 +46,7 @@ struct MorningPage: View {
             .navigationDestination(item: $place.today) { key in
                 Group {
                     if let page = connection.page(key) { ReaderView(page: page) }
-                    else { ContentUnavailableView("资料不可用", systemImage: "doc").toolbar(.visible, for: .navigationBar) }
+                    else { ContentUnavailableView("资料不可用", systemImage: "doc").pageBar() }
                 }
             }
         }
