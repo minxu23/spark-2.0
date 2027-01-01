@@ -30,12 +30,15 @@ internal class Inquiry(book: InquiryBook) {
     var draft by book.draft
     private data class Round(val question: String, val scope: String, val counterOnly: Boolean, val clarify: Boolean, val challenge: Boolean)
     private val earlier = ArrayDeque<Round>()
+    // What was typed into a follow-up and left with Back.
+    private var unsent = ""
     val canReturn get() = earlier.isNotEmpty()
     val handlesBack get() = editing || canReturn || step != InquiryStep.ASK
     val filter get() = if (clarify) scope else ""
     fun followUp() {
         earlier.addLast(Round(question, scope, counterOnly, clarify, challenge))
-        question = ""
+        question = unsent
+        unsent = ""
         step = InquiryStep.ASK
     }
     fun ask() {
@@ -50,6 +53,7 @@ internal class Inquiry(book: InquiryBook) {
         if (editing) {
             editing = false
         } else if (step == InquiryStep.ASK && canReturn) {
+            unsent = question
             val last = earlier.removeLast()
             question = last.question
             scope = last.scope
