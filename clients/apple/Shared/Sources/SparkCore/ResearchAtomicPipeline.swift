@@ -896,14 +896,18 @@ extension ResearchPipeline {
                 }
             }
         }
-        let limitLines = finalParts.enumerated().flatMap { chapter, part in
-            part.items.enumerated().flatMap { n, item in
-                (limits[item.id] ?? []).map { card in
-                    let opening = item.text.prefix { !"。！？".contains($0) }.prefix(40)
-                    return "第\(chapter+1)章第\(n+1)段（\(item.id)）「\(opening)」：\(card.summary) [E\(card.passage)]"
+        // One line per note, naming every judgement it applies to.
+        var noted = [String:[String]](), order = [AtomicCounterCard]()
+        for (chapter, part) in finalParts.enumerated() {
+            for (n, item) in part.items.enumerated() {
+                for card in limits[item.id] ?? [] {
+                    if noted[card.id] == nil { order.append(card) }
+                    let opening = item.text.prefix { !"。！？".contains($0) }.prefix(24)
+                    noted[card.id, default: []].append("第\(chapter+1)章第\(n+1)段（\(item.id)）「\(opening)」")
                 }
             }
         }
+        let limitLines = order.map { "\($0.summary) [E\($0.passage)]　适用于：" + (noted[$0.id] ?? []).joined(separator:"；") }
         let final = Self.assemble(finalParts, front: lead, status: signed ? .published : .partial,
                                   pending: contestedNotes, previous: draft, limits: limitLines)
         journal.signingComplete = signed
@@ -1035,7 +1039,9 @@ extension ResearchPipeline {
             for line in f.summary + f.insights {
                 let parents = body.flatMap(\.items).filter { line.claims.contains($0.id) }
                 let statement = (line.title ?? "") + "\n" + line.text
-                guard !statement.contains("[E"), SentenceBank.ungroundedNumbers(in: statement, against: parents.map(\.text)).isEmpty,
+                // A stated limit may carry its own numbers into the lead.
+                let grounds = parents.map(\.text) + parents.compactMap { limits[$0.id] }
+                guard !statement.contains("[E"), SentenceBank.ungroundedNumbers(in: statement, against: grounds).isEmpty,
                       !SentenceBank.reversesDirection(statement, against: parents.map(\.text)),
                       line.kind != "事实" || parents.allSatisfy({ $0.confidence == .verified }) else {
                     throw ResearchFailure("导读含正文无依据的数字、引文或升级判断。")
