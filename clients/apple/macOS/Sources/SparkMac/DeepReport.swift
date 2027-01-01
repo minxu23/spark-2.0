@@ -134,9 +134,9 @@ struct DeepReportScope: Equatable {
         let overlap = scope.canOverlap
         let report: ResearchPipeline.Report
         if scope.lightweightCards && scope.tracking {
-            report = try await ResearchPipeline.buildTopicCards(question: scope.question, corpus: pipeline.corpus, maxCards: 8, ask: { request in
+            report = try await pipeline.runTopicCards(maxCards: 8, ask: { request in
                 try self.scope.validate(workspace, jobs: jobs)
-                let answer = try await self.send(channels[1], request)
+                let answer = try await self.send(channels[request.stage == .read ? 0 : 1], request)
                 try self.scope.validate(workspace, jobs: jobs)
                 return answer
             }, progress: progress)
