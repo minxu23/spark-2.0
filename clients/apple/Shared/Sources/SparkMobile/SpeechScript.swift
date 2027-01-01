@@ -406,7 +406,9 @@ enum SpeechScript {
             let numbered = batch.enumerated().map { "[\($0.offset + 1)] \($0.element.1)" }.joined(separator: "\n\n")
             let prompt = prompt?(numbered) ?? fill(translate, ["lang_name": langName, "n": String(batch.count), "numbered_paragraphs": numbered])
             do {
-                let got = parseNumbered(try await ask(prompt, 12000, 700))
+                let answer = try await ask(prompt, 12000, 700)
+                // 只问一段时不会错位：没带编号也收，段里的 [2] 是脚注，不当编号
+                let got = batch.count == 1 ? [1: single(answer, for: batch[0].1)] : parseNumbered(answer)
                 // 编号不全：模型可能跳过一段后顺着编号，整批译文会错位，整批不收，拆小了重试
                 guard TranslationRule.numbersComplete(Array(got.keys), count: batch.count) else { return ([:], nil) }
                 var out: [Int: String] = [:]
@@ -448,6 +450,16 @@ enum SpeechScript {
             if round.contains(where: { ($0.1 as? ModelClient.Failure)?.isRefusal == true }) || round.allSatisfy({ $0.1 != nil && !isAboutText($0.1) }) { break }
         }
         return (result, items.contains { result[$0.0] == nil } ? lastError ?? (result.isEmpty ? refusal : nil) : nil)
+    }
+
+    private static let firstMark = rx(#"^[ \t]*\[1\][ \t]*"#, [.anchorsMatchLines])
+    private static let sorry = rx(#"^\W*(?:很|非常)?(?:抱歉|对不起)|^\W*(?:我)?(?:无法|不能)(?:翻译|提供|完成|处理)"#)
+    private static func single(_ answer: String, for source: String) -> String {
+        if let mark = first(firstMark, answer), let range = Range(mark.range, in: answer) { return trim(String(answer[range.upperBound...])) }
+        // 没有编号又比原文行数多，多出来的是模型自己的话
+        func lines(_ text: String) -> Int { text.components(separatedBy: .newlines).count { !trim($0).isEmpty } }
+        let text = trim(answer)
+        return lines(text) <= lines(source) && first(sorry, text) == nil ? text : ""
     }
 
     static func batches(_ items: [(Int, String)], maxChars: Int) -> [[(Int, String)]] {

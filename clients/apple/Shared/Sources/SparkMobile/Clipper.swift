@@ -107,6 +107,7 @@ import WebKit
     public private(set) var fetching = Set<String>()
     public private(set) var notes = [String: String]()
     @ObservationIgnored private let pictures: PagePictures
+    @ObservationIgnored private var completed = Set<String>()
     /// What is being read now.
     @ObservationIgnored private var current: String?
     @ObservationIgnored private var isAway = false
@@ -142,6 +143,15 @@ import WebKit
             }
             notes[id] = taken.note
         } catch { notes[id] = "图片没有存下，请检查剩余空间后重试。" }
+    }
+
+    /// What the person clipped here should have its pictures. One more try when it is opened, once as long as Spark runs.
+    /// An article of a subscription or from the Mac waits for the button.
+    public func completePictures(_ id: String) async {
+        guard let entry = try? await library.entry(id), entry.category == "剪藏", entry.feed == nil, entry.origin == nil, completed.insert(id).inserted else { return }
+        await fetchPictures(id)
+        // Each picture that is still missing says so itself.
+        notes[id] = nil
     }
 
     /// Tells the screen why the text of this article is missing.

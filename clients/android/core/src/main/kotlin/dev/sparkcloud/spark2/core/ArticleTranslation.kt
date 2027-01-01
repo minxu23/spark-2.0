@@ -42,6 +42,20 @@ internal object ArticleTranslation {
     /** Whether it would be known again as the translation of this piece. Otherwise the next try would pay for it again, and add another one. */
     fun fits(translation: String, piece: Piece) = isTranslation("> " + piece.marker + translation, piece)
 
+    /** The answer of a model as it goes into the article, or null. With `settles`, a name or another short line that
+     *  the model leaves in its own language stands for itself. Otherwise every later try would end at the same line. */
+    fun usable(answer: String, piece: Piece, settles: Boolean = false): String? {
+        val isHeading = piece.marker.startsWith("#")
+        // A heading with a full stop at its end is a good one without it.
+        val text = answer.trim().let { if (isHeading) it.trimEnd('。') else it }
+        val isHeadingOfSentences = isHeading && piece.source.trimEnd('.', '!', '?', ' ').contains(Regex("[.!?] "))
+        val isPlausible = TranslationRule.plausible(piece.source, if (isHeadingOfSentences) text.replace("。", "") else text, isHeading)
+        if (text.isNotEmpty() && isPlausible && fits(text, piece)) return SpeechScript.chinesePunctuation(text)
+        val isLeft = settles && text.isNotEmpty() && piece.source.length <= SHORT && '\n' !in piece.source && text.none { isHan(it.code) }
+        return piece.source.takeIf { isLeft && fits(it, piece) }
+    }
+    private const val SHORT = 80
+
     /** Whether a quote can be the translation of what stands above it: it has Chinese words, or it says the same letters, such as a name. */
     private fun isTranslation(quote: String, piece: Piece): Boolean {
         // A quote in Japanese belongs to the article.
@@ -66,7 +80,7 @@ internal object ArticleTranslation {
                 }
             }
             val isKept = fence != null || KEPT.any(bare::startsWith) || original.startsWith("    ") || original.startsWith("\t") ||
-                !WORD.containsMatchIn(bare) || !isForeign(bare) || ArticleFacts.isFact(bare) || ADDRESS.matches(bare)
+                !WORD.containsMatchIn(bare) || !isForeign(bare) || ArticleFacts.isFact(bare) || TranslationRule.isStageCue(bare) || ADDRESS.matches(bare)
             if (isKept) { pieces += Piece(original, gap); return }
             val line = bare.removePrefix("> ")
             val marker = MARKER.matchAt(line, 0)?.value.orEmpty()
