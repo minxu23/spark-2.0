@@ -160,7 +160,8 @@ extension LibraryJobs {
     /// Several manuscripts whose summary stopped, one after another, each with its own count.
     func retrySummaries(_ rows:[FeedResult],workspace:Workspace,approval:ModelConnection?=nil,
                         podcastPrompt:(@Sendable (String,String) async throws -> String)?=nil) {
-        guard !busy else {return}
+        guard !busy, !chain else {return}
+        chain=true
         let board=board
         let run=board.begin(title:"继续整理",ceiling:approval.map{CallBudget.notice(episodes:rows.count,target:$0)},items:rows.map{($0.id,$0.title)})
         Task {
@@ -179,15 +180,19 @@ extension LibraryJobs {
                 if !results.values.contains(where:{ $0.contains { $0.id==row.id && $0.needsSummary==true } }) {done+=1}
             }
             board.finish(run,outcome,note:why)
+            chain=false
+            if outcome != .done { board.holdAll("上一批暂停或停止了，点继续再开始。") }
+            pump()
             importSummary="继续整理\(rows.count)期 · 补齐\(done) · 未完成\(rows.count-done)"
         }
     }
 
     func retrySummary(_ row:FeedResult,workspace:Workspace,approval:ModelConnection?=nil,
-                      podcastPrompt:(@Sendable (String,String) async throws -> String)?=nil) {
+                      podcastPrompt:(@Sendable (String,String) async throws -> String)?=nil,sources:Set<UUID>?=nil) {
+        let sources=sources ?? Set(presentedFeeds)
         guard row.needsSummary==true, let library=workspace.local, accepts(library.location),
               let source=subscriptions.first(where:{ feed in
-                  presentedFeeds.contains(feed.id) && results[feed.id]?.contains(where:{$0.id==row.id && $0.path==row.path})==true
+                  sources.contains(feed.id) && results[feed.id]?.contains(where:{$0.id==row.id && $0.path==row.path})==true
               }) else {return}
         func pendingIndex() -> Int? {
             results[source.id]?.firstIndex {
@@ -206,11 +211,13 @@ extension LibraryJobs {
         let board=board, alone=retryRun == nil, meter=CostMeter()
         let run=retryRun ?? board.begin(title:"继续整理",ceiling:cloud.map{CallBudget.notice(episodes:1,target:$0)},canPause:false,items:[(row.id,row.title)])
         board.start(row.id,of:run,meter:meter)
+        let budget=board.budget(row.id,of:run)
         task=Task {
             defer {
                 busy=false;importProgress="";task=nil
                 if alone {board.finish(run,Task.isCancelled ? .stopped : .done)}
             }
+            await CallBudget.$current.withValue(budget) {
             await ModelUsage.$meter.withValue(meter) {
             do {
                 guard let article=library.articles.first(where:{$0.originals[row.path] != nil}),
@@ -239,9 +246,11 @@ extension LibraryJobs {
             } catch {
                 guard !Task.isCancelled, let i = pendingIndex() else {return}
                 results[source.id]?[i].error=EpisodeWriter.summaryFailure(error)
-                board.end(row.id,of:run,.failed,reason:EpisodeWriter.summaryFailure(error))
+                board.end(row.id,of:run,.failed,reason:EpisodeWriter.summaryFailure(error),
+                          kind:["网络","到了确认的次数"].contains(BatchRun.kind(of:error)) ? BatchRun.kind(of:error) : "模型没整理完")
             }
             updateSummary(source)
+            }
             }
         }
     }
