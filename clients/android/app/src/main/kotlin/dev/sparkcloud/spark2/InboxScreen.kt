@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.sparkcloud.spark2.core.SparkText
 import dev.sparkcloud.spark2.core.Clip
 import dev.sparkcloud.spark2.core.Inbox
 import dev.sparkcloud.spark2.core.MobileSession
@@ -185,8 +186,8 @@ internal fun InboxScreen(session: MobileSession, place: Place) {
                 terms == null -> "新建一篇只有你能看的资料。"
                 terms.remaining <= 0 -> "今天的任务次数已用完。"
                 !allowed -> "当前服务条件不支持手机提交。"
-                else -> "只取字幕，结果仅自己可见。剩余 ${terms.remaining} 次。" +
-                    (terms.ownModel?.let { "使用 ${listOfNotNull(terms.provider, it).joinToString(" / ")}，费用由模型服务商向你收取。" } ?: "无需付费模型。")
+                else -> "只取字幕，结果仅自己可见。剩余${terms.remaining}次。" +
+                    (terms.ownModel?.let { "${SparkText.spaced("使用", listOfNotNull(terms.provider, it).joinToString(" / "))}，费用由模型服务商向你收取。" } ?: "无需付费模型。")
             })
         })
     }

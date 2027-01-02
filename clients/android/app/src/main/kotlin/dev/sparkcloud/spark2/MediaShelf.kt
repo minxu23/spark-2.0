@@ -86,7 +86,7 @@ internal fun MediaCover(source: MediaSource, meeting: Boolean, modifier: Modifie
             val size = (if (name.length > 12) 18 else if (name.length > 7) 20 else 24) * factor
             Text(name, color = ink, fontWeight = FontWeight.Medium, fontSize = size.sp, lineHeight = (size * 1.1f).sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (meeting) Text(if (source.year.isEmpty()) "年份未知" else "${source.year} 年", color = ink,
+            if (meeting) Text(if (source.year.isEmpty()) "年份未知" else "${source.year}年", color = ink,
                 fontSize = (15 * factor).sp, lineHeight = (18 * factor).sp)
         }
     }

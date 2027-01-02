@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.sparkcloud.spark2.core.SparkText
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.Episodes
 import dev.sparkcloud.spark2.core.ShelfFacets
@@ -152,7 +153,7 @@ fun Status(connection: Connection, place: Place, count: String?, hasBrief: Boole
     val mine = { place.tab = Place.Tab.MINE }
     val now = java.time.LocalDate.now()
     val line: Triple<String, Color, (() -> Unit)?> = when {
-        !isOnline -> Triple("离线" + (feed?.lastChecked?.let { "，更新于 " + if (isToday(it)) timeText(it) else shortDay(it) } ?: ""), Spark.colors.warm, null)
+        !isOnline -> Triple("离线" + (feed?.lastChecked?.let { SparkText.spaced("，更新于", if (isToday(it)) timeText(it) else shortDay(it)) } ?: ""), Spark.colors.warm, null)
         work?.problem != null || work?.halt != null -> Triple((work.problem ?: work.halt).orEmpty(), Spark.colors.warm, jobs)
         feed?.problem != null -> Triple(feed.problem.orEmpty(), Spark.colors.warm, news)
         there?.problem != null -> Triple("连不上 ${guests.name}", Spark.colors.warm, mine)
@@ -420,7 +421,7 @@ private fun SearchScreen(connection: Connection, place: Place, find: Place.Find,
     val container = if (panel) Modifier.fillMaxSize() else Modifier.fillMaxSize().statusBarsPadding()
     Column(container, horizontalAlignment = Alignment.CenterHorizontally) {
         if (inShelf) BrainBlock {
-            val count = if (state.loaded && state.query == words) "${state.items.size} 篇" +
+            val count = if (state.loaded && state.query == words) "${state.items.size}篇" +
                 if (state.hasMore || state.isCut) "以上" else "" else "书架"
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
                 Text(if (recent) "书架" else count, Modifier.weight(1f), style = Spark.note)

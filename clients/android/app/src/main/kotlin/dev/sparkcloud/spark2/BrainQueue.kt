@@ -135,20 +135,20 @@ internal fun CollectionQueue(session: MobileSession, subscriptions: Subscription
         BrainDetail(place, page.title, "返回", back, sidebar = {
             SideTitle("已在书架")
             records.groupBy { it.source }.forEach { (source, items) ->
-                SideLine(source, "${items.size} 篇") { screen.query = source; screen.page = ReceiptPage.DOCUMENTS }
+                SideLine(source, "${items.size}篇") { screen.query = source; screen.page = ReceiptPage.DOCUMENTS }
             }
         }) {
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 26.dp),
                 state = screen.rows.getValue(page),
                 contentPadding = PaddingValues(bottom = 48.dp)) {
-                item { BrainLine("已收录 ${records.size} 项") }
+                item { BrainLine("已收录${records.size}项") }
                 subscriptions.state.value.problem?.let { item { Note(it) } }
                 if (records.isEmpty()) item { Meta("没有新增内容，请返回检查待选列表。") }
                 else when (page) {
                     ReceiptPage.TASKS -> item { PlainButton("查看入库结果") { screen.page = ReceiptPage.RESULT } }
                     ReceiptPage.RESULT -> item {
                         BrainLine("书架 · 已收录")
-                        Meta("${records.map { it.source }.distinct().size} 个来源 · ${batches.size} 组资料")
+                        Meta("${records.map { it.source }.distinct().size}个来源 · ${batches.size}组资料")
                         if (duplicate.isNotEmpty()) PlainButton("查看相同正文") { screen.page = ReceiptPage.GROUPS }
                         Meta("引用关系待核对。只有正文相同的完整报道会合并显示。")
                         PlainButton("仅看本次") { screen.page = ReceiptPage.DOCUMENTS }
@@ -157,10 +157,10 @@ internal fun CollectionQueue(session: MobileSession, subscriptions: Subscription
                     }
                     ReceiptPage.DOCUMENTS -> item {
                         SearchCapsule(query, { screen.query = it }, "搜索本次收录")
-                        Meta("本次收录 · ${matches.size} 篇")
+                        Meta("本次收录 · ${matches.size}篇")
                     }
                     ReceiptPage.GROUPS -> items(duplicate) { group ->
-                        BrainLine("相同正文 · ${group.size} 篇")
+                        BrainLine("相同正文 · ${group.size}篇")
                         Meta("只合并显示，保留每篇原文。")
                         group.forEach { record -> SideLine(record.title, record.source) { open(record) } }
                     }
@@ -183,7 +183,8 @@ internal fun CollectionQueue(session: MobileSession, subscriptions: Subscription
             val options: @Composable () -> Unit = {
                 for ((feed, candidates) in groups) key(feed.id) {
                     val count = candidates.count { it in chosen }
-                    BrainTab("${feed.title}  $count/${candidates.size}", current?.first?.id == feed.id) { source = feed.id }
+                    val gap = if (feed.title.lastOrNull()?.let { Character.isIdeographic(it.code) } == true) "" else "  "
+                    BrainTab("${feed.title}$gap$count/${candidates.size}", current?.first?.id == feed.id) { source = feed.id }
                 }
             }
             if (!wide) Row(Modifier.horizontalScroll(tabs).padding(horizontal = 21.dp), Arrangement.spacedBy(18.dp)) { options() }
@@ -195,7 +196,7 @@ internal fun CollectionQueue(session: MobileSession, subscriptions: Subscription
                         if (current != null) {
                             item {
                                 val all = current.second.all { it in chosen }
-                                BrainLine("待选内容 · ${current.second.size} 项", if (all) "取消全选" else "全选") {
+                                BrainLine("待选内容 · ${current.second.size}项", if (all) "取消全选" else "全选") {
                                     chosen = if (all) chosen - current.second.toSet() else chosen + current.second
                                 }
                             }
@@ -271,9 +272,9 @@ internal fun RecentReceipt(place: Place) {
     if (records.isEmpty()) return
     val groups = remember(records) { records.groupBy { it.textGroup ?: it.id }.values.filter { it.size > 1 } }
     BrainBlock {
-        BrainLine("本次收录 · ${records.size} 项", "在书架中查看", run = place::openReceiptShelf)
+        BrainLine("本次收录 · ${records.size}项", "在书架中查看", run = place::openReceiptShelf)
         if (groups.isNotEmpty()) {
-            Meta("发现 ${groups.size} 组相同正文，仅合并展示，证据关系待核对。")
+            Meta("发现${groups.size}组相同正文，仅合并展示，证据关系待核对。")
             var expanded by remember(records) { mutableStateOf(false) }
             PlainLink(if (expanded) "收起检查记录" else "查看检查记录") { expanded = !expanded }
             if (expanded) groups.forEach { group ->
@@ -297,9 +298,9 @@ private fun IntakePreview(place: Place, rows: LazyListState, included: List<Pair
             LazyColumn(Modifier.weight(1f).padding(horizontal = 24.dp), state = rows, contentPadding = PaddingValues(top = 16.dp, bottom = 16.dp + LocalDetailFoot.current),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 item {
-                    Meta("收录预览 · ${included.size} 个来源")
+                    Meta("收录预览 · ${included.size}个来源")
                     Spacer(Modifier.height(10.dp))
-                    Text(if (count == 0) "待选内容已变化" else "已选 $count 篇资料", style = brainHeadline(place))
+                    Text(if (count == 0) "待选内容已变化" else "已选${count}篇资料", style = brainHeadline(place))
                 }
                 included.forEach { (feed, entries) ->
                     items(entries, key = { it.source + "/" + it.stamp }) { entry ->
@@ -318,7 +319,7 @@ private fun IntakePreview(place: Place, rows: LazyListState, included: List<Pair
                     SideTitle("收录去向")
                     included.forEach { (feed, selected) ->
                         BrainLine(feed.title)
-                        Meta("书架 / ${feed.kind} · ${selected.size} 篇")
+                        Meta("书架 / ${feed.kind} · ${selected.size}篇")
                     }
                 }
             }

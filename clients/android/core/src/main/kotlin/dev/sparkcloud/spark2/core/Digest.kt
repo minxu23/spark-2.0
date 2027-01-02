@@ -18,7 +18,7 @@ class Digest private constructor(val section: ReadingSection, internal val block
             else -> null
         }
         private fun ArticleBlock.names(all: List<String>) = (kind as? ArticleBlock.Kind.Heading)?.let { it.level == 2 && it.text.trim() in all } == true
-        private fun ArticleBlock.isSignature() = (kind as? ArticleBlock.Kind.Paragraph)?.text?.trim()?.let { it.startsWith("*由 ") && it.endsWith("写成，可能有误。*") } == true
+        private fun ArticleBlock.isSignature() = (kind as? ArticleBlock.Kind.Paragraph)?.text?.trim()?.let { it.hasModelCredit() && it.endsWith("写成，可能有误。*") } == true
         private fun ArticleBlock.says(facts: ArticleFacts, original: String?) = (kind as? ArticleBlock.Kind.Paragraph)?.text?.lines()?.all { ArticleFacts.isKnown(it, facts, original) } == true
 
         /** Null where nothing would be left to read below it. */
@@ -70,3 +70,5 @@ class Digest private constructor(val section: ReadingSection, internal val block
         }
     }
 }
+
+internal fun String.hasModelCredit() = startsWith("*由 ") || startsWith("*由") && getOrNull(2)?.isDigit() == true

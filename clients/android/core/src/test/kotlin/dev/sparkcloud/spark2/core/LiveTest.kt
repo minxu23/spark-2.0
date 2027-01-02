@@ -184,7 +184,7 @@ class LiveTest {
         assertEquals("supported" to 2, now.judgements.single().let { it.text("status") to it.rev })
         assertEquals("翻了一倍", copy.quote(now.proofs("thesis", thesis.id).single()))
         assertEquals("对过", now.record("task", file.state.value.current("task").single().id)!!.text("closing"))
-        assertEquals("12.5 万吨", now.value(now.figures.single().values.single()))
+        assertEquals("12.5万吨", now.value(now.figures.single().values.single()))
         assertEquals("先看着", now.diary.single().text("reason"))
         assertTrue(copy.mayReview(now.judgements.single()))
     }

@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.sparkcloud.spark2.core.SparkText
 import dev.sparkcloud.spark2.core.ArticleBlock
 import dev.sparkcloud.spark2.core.ArticleBlock.Kind
 import dev.sparkcloud.spark2.core.ArticleText
@@ -153,7 +154,7 @@ fun DiscussionScreen(discussion: Discussion, episodes: Episodes, place: Place, c
                     val canSend = !state.isBusy && text.isNotBlank()
                     PlainButton("发送", if (canSend) Spark.colors.accent else Spark.colors.muted) { if (canSend) episodes.withModel(place) { send() } }
                 }
-                Meta(if (model == null) "还没有选模型，发送前先选一个。" else "发给 $model，可能产生费用。")
+                Meta(if (model == null) "还没有选模型，发送前先选一个。" else "${SparkText.spaced("发给", model)}，可能产生费用。")
             }
         }
     }

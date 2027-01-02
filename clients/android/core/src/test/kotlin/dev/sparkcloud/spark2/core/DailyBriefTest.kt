@@ -23,6 +23,12 @@ import org.junit.Test
 /** The brief that the phone writes once a day. All material is made up, and so is the model. The cases are those of `DailyBriefTests.swift`. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DailyBriefTest {
+    @Test fun cardSkipsBothGenerationDates() {
+        for (date in listOf("2026年1月2日 08:30", "2026年1月2日08:30")) {
+            assertEquals("正文。", PhoneBrief.card("生成时间：$date\n\n正文。", false))
+        }
+    }
+
     private val root: File = Files.createTempDirectory("spark-brief").toFile()
     private var time = NOW
     private val asked = mutableListOf<String>()

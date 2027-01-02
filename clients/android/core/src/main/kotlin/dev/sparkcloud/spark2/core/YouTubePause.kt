@@ -29,7 +29,7 @@ data class YouTubePause internal constructor(
         val day = { seconds: Long -> Calendar.getInstance().apply { timeInMillis = seconds * 1000 } }
         val then = day(until)
         val tomorrow = if (then.get(Calendar.DAY_OF_YEAR) == day(now).get(Calendar.DAY_OF_YEAR)) "" else "明天"
-        return cause + "，取字幕已暂停，" + tomorrow + String.format(Locale.ROOT, "%02d:%02d", then.get(Calendar.HOUR_OF_DAY), then.get(Calendar.MINUTE)) + " 再试"
+        return cause + "，取字幕已暂停，" + tomorrow + String.format(Locale.ROOT, "%02d:%02d", then.get(Calendar.HOUR_OF_DAY), then.get(Calendar.MINUTE)) + "再试"
     }
 
     internal companion object {

@@ -60,7 +60,7 @@ class Bilingual private constructor(
                     }
                 }
                 val paragraph = (block.kind as? ArticleBlock.Kind.Paragraph)?.text
-                if (index >= start && paragraph != null && !ArticleFacts.isFact(paragraph) && !paragraph.startsWith("*由 ")) {
+                if (index >= start && paragraph != null && !ArticleFacts.isFact(paragraph) && !paragraph.hasModelCredit()) {
                     paragraphs += 1
                     if (index in pairs) translated += 1
                 }

@@ -132,14 +132,14 @@ private fun Long.localTime() = Instant.ofEpochSecond(this).atZone(ZoneId.systemD
                 sources.progress != null -> "正在检查来源"
                 missing -> "检查未完成"
                 window == null -> "手动检查"
-                pending > 0 -> "有 $pending 篇待选资料"
-                fresh > 0 -> "$fresh 个来源有新内容"
+                pending > 0 -> "有${pending}篇待选资料"
+                fresh > 0 -> "${fresh}个来源有新内容"
                 task || state?.reviews?.isNotEmpty() == true || lead != null || watched.isNotEmpty() || state?.loading == true || state?.problem != null -> "已检查"
                 else -> "已检查的来源暂无新内容"
             }
             Text(title, style = brainHeadline(place))
-            Meta("已核对 $count / ${active.size} 个来源")
-            if (sources.damaged > 0) Note("有 ${sources.damaged} 个来源无法读取。")
+            Meta("已核对$count / ${active.size}个来源")
+            if (sources.damaged > 0) Note("有${sources.damaged}个来源无法读取。")
             sources.problem?.let { Note(it) }
             if (missing) active.firstOrNull { it.failure != null }?.let { Meta("${it.title} · ${it.failure}") }
             PlainLink(if (missing && window != null) "补查来源" else "查看检查记录") { show(TrackPage.CHECKS) }
@@ -172,7 +172,7 @@ private fun Long.localTime() = Instant.ofEpochSecond(this).atZone(ZoneId.systemD
                 Meta(when { paused -> "等待新证据 · 跟踪已暂停"; new -> "有新证据"; else -> "等待新证据" })
                 if (paused) PlainLink("恢复跟踪") { store.toggle("paused/${project.id}", false) }
             } else {
-                Meta(if (revision == one.rev) "已复核 · 第 $revision 版" else "复核后有更新 · 当前第 ${one.rev} 版")
+                Meta(if (revision == one.rev) "已复核 · 第${revision}版" else "复核后有更新 · 当前第${one.rev}版")
                 Text(one.text("statement"), style = brainHeadline(place))
                 Meta(one.text("reason"))
             }
@@ -246,9 +246,9 @@ private fun Long.localTime() = Instant.ofEpochSecond(this).atZone(ZoneId.systemD
     val now = ZonedDateTime.now()
     val window = trackStore().plan.window(now)
     val missed = active.filterNot { it.checkedSince(window, now.toEpochSecond()) }.map { it.id }.toSet()
-    Meta("${active.size - missed.size} 个来源已检查")
+    Meta("${active.size - missed.size}个来源已检查")
     state.problem?.let { Note(it) }
-    if (state.damaged > 0) Note("有 ${state.damaged} 个来源无法读取。")
+    if (state.damaged > 0) Note("有${state.damaged}个来源无法读取。")
     active.forEach { feed ->
         Text(feed.title, style = Spark.body)
         Meta(feed.attempted?.localTime()?.format(DateTimeFormatter.ofPattern("MM-dd HH:mm")) ?: "尚未检查")
@@ -274,7 +274,7 @@ private fun Long.localTime() = Instant.ofEpochSecond(this).atZone(ZoneId.systemD
     LimitedField(topic, { tracker.topic = it }, "新增关注对象", "输入关键词", 60)
     if (topic.isNotBlank() && topic.trim() !in store.topics) PlainLink("添加") { store.add(topic.trim()); tracker.topic = "" }
     BrainLine("跟踪设置", "调整") { settings() }
-    Meta(store.value("frequency", "每日") + " " + store.value("time", "07:30"))
+    Meta(store.value("frequency", "每日") + store.value("time", "07:30"))
 }
 
 @Composable private fun TrackSwitch(name: String, checked: Boolean, change: (Boolean) -> Unit) =
@@ -318,7 +318,7 @@ private enum class Timing { SCHEDULE, QUIET }
     }
     val days = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
     if (freq != "手动") {
-        val prefix = if (freq == "每周") days[plan.weekday.ordinal] + " " else ""
+        val prefix = if (freq == "每周") days[plan.weekday.ordinal] else ""
         BrainLine("检查时刻", prefix + plan.time) { editing = Timing.SCHEDULE }
         if (editing == Timing.SCHEDULE) {
             var day by remember { mutableStateOf(plan.weekday) }
@@ -349,13 +349,13 @@ private enum class Timing { SCHEDULE, QUIET }
         Meta(when {
             freq == "手动" -> "手动检查期间不发送提醒。"
             store.quiet(plan.time) -> "检查时刻在免打扰时段内，提醒顺延。"
-            freq == "每周" -> "每${days[plan.weekday.ordinal]} ${plan.time} 提醒。"
-            else -> "每日 ${plan.time} 提醒。"
+            freq == "每周" -> "每${days[plan.weekday.ordinal]}${plan.time}提醒。"
+            else -> "每日${plan.time}提醒。"
         })
         if (!TrackingAlarm.allowed(context)) Meta("系统通知已关闭，请在系统设置中允许。")
         if (freq != "手动" && !store.scheduled()) Note("提醒尚未安排。", "重试") { enable(true) }
-        val next = if (store.start > store.end) "次日 " else ""
-        BrainLine("免打扰", "${store.start} 至 $next${store.end}") { editing = Timing.QUIET }
+        val next = if (store.start > store.end) "次日" else ""
+        BrainLine("免打扰", "${store.start}至$next${store.end}") { editing = Timing.QUIET }
         if (editing == Timing.QUIET) {
             var from by remember { mutableStateOf(store.start) }
             var to by remember { mutableStateOf(store.end) }

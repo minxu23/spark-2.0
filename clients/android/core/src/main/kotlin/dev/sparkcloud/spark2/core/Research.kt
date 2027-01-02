@@ -569,7 +569,8 @@ class ResearchFile internal constructor(private val research: Research, val id: 
             if (isLocked(figure)) return "依据的材料你无权查看"
             figure.text("missing").ifEmpty { null }?.let { return ResearchWords.missing(it) }
             val unit = record("metric", figure.text("metric"))?.text("unit").orEmpty()
-            return figure.text("value") + if (unit == "%" || unit.isEmpty()) unit else " $unit"
+            val value = figure.text("value")
+            return if (unit == "%" || unit.isEmpty()) value + unit else SparkText.spaced(value, unit)
         }
 
         fun name(member: String) = people[member].orEmpty().ifEmpty { "已离开的参与人" }
@@ -808,7 +809,7 @@ class ResearchFile internal constructor(private val research: Research, val id: 
         val now = state.value
         if (!Research.isOnPhone(id) || !mayReview(thesis) || now.record("thesis", thesis.id)?.rev != thesis.rev ||
             now.project?.hasDiary != true) return "当前判断无法记录日记，请重新打开。"
-        if (reason.isBlank() || isTooLong(reason, 2000)) return "请写 1 至 2000 字的理由。"
+        if (reason.isBlank() || isTooLong(reason, 2000)) return "请写1至2000字的理由。"
         return addDiary("保留判断 · ${thesis.text("statement")}\n${reason.trim()}", now.project.actions.first())
     }
 
@@ -816,7 +817,7 @@ class ResearchFile internal constructor(private val research: Research, val id: 
         if (!mayReview(thesis)) return "当前判断或引用已经不可用。"
         if (statement != null) {
             if (!Research.isOnPhone(id) || !mayReview(thesis)) return "这条判断暂时不能修订。"
-            if (words(statement) == null || isTooLong(statement, 2000)) return "请填写 1 至 2000 字的判断。"
+            if (words(statement) == null || isTooLong(statement, 2000)) return "请填写1至2000字的判断。"
         }
         val why = words(reason) ?: return "请写下理由。"
         if (isTooLong(reason, 2000)) return "理由最多2000字。"

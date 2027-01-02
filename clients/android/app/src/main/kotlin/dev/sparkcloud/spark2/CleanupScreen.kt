@@ -90,7 +90,7 @@ fun CleanupScreen(connection: Connection, close: () -> Unit) {
                 session.work {
                     val (freed, words) = connection.clean(chosen.toList(), hasRemains)
                     busy = false
-                    tell(context, listOfNotNull("腾出 ${bytesText(freed)}。", words).joinToString(""))
+                    tell(context, listOfNotNull("腾出${bytesText(freed)}。", words).joinToString(""))
                     tries += 1
                 }
             }

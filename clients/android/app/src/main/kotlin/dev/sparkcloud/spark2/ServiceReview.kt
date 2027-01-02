@@ -67,7 +67,7 @@ internal fun ServiceSources(page: ReaderPage, place: Place) {
     var showing by remember(page) { mutableStateOf(false) }
     answer.problem?.let { Note(it, "重试") { scope.launch { page.history.load() } } }
     answer.value?.takeIf { it.rev == page.state.value.document?.rev }?.let { report ->
-        if (report.sources.isNotEmpty()) PlainButton("引用的原文 ${report.sources.size} 篇") { showing = !showing }
+        if (report.sources.isNotEmpty()) PlainButton("引用的原文${report.sources.size}篇") { showing = !showing }
         if (showing) report.sources.forEachIndexed { i, source ->
             SourceButton(page.host, source, "${i + 1}. " + (source.title ?: "原文"), place)
         }
