@@ -440,8 +440,8 @@ public actor LocalLibrary {
 
     /// A nil write alone is not proof of collection. Leave the candidate pending
     /// unless there is an accessible local record, including after an interrupted save.
-    func acceptCandidate(_ item: FeedItem, of feed: Feed, isOwn: Bool, others: Set<UUID>) throws -> (id: String, created: Bool) {
-        let created = try take(item, of: feed, at: .now, isOwn: isOwn, others: others)
+    func acceptCandidate(_ item: FeedItem, of feed: Feed, isOwn: Bool, others: Set<UUID>, at date: Date = .now) throws -> (id: String, created: Bool) {
+        let created = try take(item, of: feed, at: date, isOwn: isOwn, others: others)
         let match = EpisodeMatch(item, feed: feed, own: isOwn, others: others)
         guard let id = created ?? entries.values.first(where: match.matches)?.id,
               let row = entries[id], row.origin == nil, !row.archived,

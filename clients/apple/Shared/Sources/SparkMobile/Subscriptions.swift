@@ -200,7 +200,7 @@ extension Connection {
     private static func isSame(_ feed: Feed, _ address: String) -> Bool { feed.address == address || feed.feed == address }
 
     /// Subscribes to what was found and takes the latest articles.
-    @discardableResult public func add(_ offer: Offer, title: String, kind: String, group: String, start: Int) async -> Bool {
+    @discardableResult public func add(_ offer: Offer, title: String, kind: String, group: String, start: Int, updates: Bool = true) async -> Bool {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         var feed = Feed(title: title.isEmpty ? offer.title : String(title.prefix(200)), kind: Feed.kinds.contains(kind) ? kind : offer.kind,
                         group: group.trimmingCharacters(in: .whitespacesAndNewlines), address: offer.address, feed: offer.found.lasting.absoluteString, start: start)
@@ -208,8 +208,10 @@ extension Connection {
         feed.attempted = .now
         guard open(), !feeds.contains(where: { Self.isSame($0, feed.address) || Self.isSame($0, feed.feed!) }), save(feed) else { return false }
         let new = await take(offer.found, for: feed.id)
+        // Only after the first look, which a paused source does not get.
+        if !updates { setPaused(feed.id, true) }
         let staged = pending([feed.id]).count
-        result = staged > 0 ? "新增 \(staged) 期待选。" : Self.summary(new: new.count, left: 0, failed: [], of: 1)
+        result = !updates ? "已添加「\(feed.title)」，不自动更新。" : staged > 0 ? "新增 \(staged) 期待选。" : Self.summary(new: new.count, left: 0, failed: [], of: 1)
         if new.count > 0 { await finish() }
         return true
     }
@@ -356,6 +358,103 @@ extension Connection {
         return count
     }
 
+    /// The subscription that an offer became.
+    public func feed(of offer: Offer) -> Feed? { feeds.first { Self.isSame($0, offer.address) } }
+
+    // MARK: Everything that a source has
+
+    /// One entry of the whole list of a source, also from before the subscription.
+    public struct Entry: Identifiable, Sendable, Equatable {
+        public let id, title: String
+        public let published: Date?
+        /// It is in the library of this phone.
+        public internal(set) var isCollected: Bool
+        fileprivate let item: FeedItem
+    }
+
+    public struct Catalogue: Sendable, Equatable {
+        public let feed: UUID
+        public internal(set) var entries: [Entry]
+        /// Only the latest could be read.
+        public let isPartial: Bool
+
+        public mutating func markCollected(_ ids: Set<Entry.ID>) {
+            for place in entries.indices where ids.contains(entries[place].id) { entries[place].isCollected = true }
+        }
+    }
+
+    /// Lists all that a source has. Nothing is stored.
+    public func catalogue(of id: UUID) async throws -> Catalogue {
+        guard open(), let feed = feeds.first(where: { $0.id == id }) else { throw FeedSource.Failure(problem ?? "这个订阅已取消。") }
+        do {
+            let whole = try await source.everything(feed)
+            let known = try await library.knownEpisodes(whole.items, for: feed, at: feed.feed ?? feed.address,
+                                                        others: Set(feeds.map(\.id)).subtracting([id]))
+            var seen = Set<String>()
+            let entries = whole.items.compactMap { item in
+                seen.insert(item.stamp).inserted
+                    ? Entry(id: item.stamp, title: item.title, published: item.published, isCollected: known.contains(item.stamp), item: item) : nil
+            }
+            return Catalogue(feed: id, entries: entries, isPartial: whole.isPartial)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw FeedSource.Failure(Self.message(error))
+        }
+    }
+
+    public struct Collected: Sendable, Equatable {
+        /// The articles of the chosen entries, also of those that were there before.
+        public internal(set) var articles = [String]()
+        public internal(set) var created = 0
+        /// Could not be stored, such as one that lies in the trash.
+        public internal(set) var left = 0
+        public internal(set) var taken = Set<String>()
+    }
+
+    /// Puts chosen entries on the shelf under the day they appeared, so old ones do not pass for news.
+    /// It never asks a model; that is a wish of its own.
+    public func collect(_ entries: [Entry], of id: UUID) async -> Collected {
+        var result = Collected()
+        guard !collectingCandidates, !entries.isEmpty else { return result }
+        collectingCandidates = true
+        defer { collectingCandidates = false }
+        problem = nil
+        let now = Date.now
+        for (place, entry) in entries.enumerated() {
+            guard !Task.isCancelled, let owner = feeds.first(where: { $0.id == id }) else { break }
+            let item = entry.item
+            let isOwn = [owner.address, owner.feed ?? ""].contains { FeedSource.isSite(of: $0, item.link) }
+            // Without a date they stand before the last week, in the order of the list.
+            let at = min(item.published ?? now.addingTimeInterval(Double(-8 * 86_400 - place)), now)
+            do {
+                let receipt = try await library.acceptCandidate(item, of: owner, isOwn: isOwn,
+                                                                others: Set(feeds.map(\.id)).subtracting([id]), at: at)
+                result.articles.append(receipt.id)
+                result.taken.insert(entry.id)
+                if receipt.created { result.created += 1 }
+            } catch LocalLibrary.Problem.missing {
+                result.left += 1
+            } catch {
+                problem = MobileSession.message(error)
+                break
+            }
+        }
+        // The next check need not look at them again.
+        if var now = feeds.first(where: { $0.id == id }) {
+            let marks = entries.filter { result.taken.contains($0.id) }.flatMap(\.item.stamps).filter { !now.seen.contains($0) }
+            if !marks.isEmpty {
+                now.seen = marks + now.seen
+                save(now)
+            }
+        }
+        if result.created > 0 {
+            await finish()
+            await count()
+        }
+        return result
+    }
+
     // MARK: Checking
 
     /// Asks the sources that were not asked for an hour, when the person wants that.
@@ -440,25 +539,30 @@ extension Connection {
         // One that Spark does not survive must not end it again at every start, so the attempt is kept before it is made.
         var before = [UUID: Date?]()
         await withTaskGroup(of: (UUID, Result<FeedSource.Found, any Error>).self) { group in
-            var rest = asked.makeIterator()
+            // YouTube is asked one at a time, every other source beside it.
+            var rest = asked, running = 0, tube: UUID?
+            func isTube(_ feed: Feed) -> Bool { [feed.address, feed.feed ?? ""].contains { $0.contains("youtube.") || $0.contains("youtu.be") } }
             @MainActor func next() -> Feed? {
-                while !isOffline && !Task.isCancelled, let next = rest.next() {
+                while !isOffline && !Task.isCancelled, let place = rest.firstIndex(where: { tube == nil || !isTube($0) }) {
+                    let next = rest.remove(at: place)
                     if let live = feeds.first(where: { $0.id == next.id && !$0.paused }) { return live }
                 }
                 return nil
             }
-            func ask(_ feed: Feed) {
+            @MainActor func ask(_ feed: Feed) {
+                running += 1
+                if isTube(feed) { tube = feed.id }
                 group.addTask {
                     do { return (feed.id, .success(try await source.read(feed))) } catch { return (feed.id, .failure(error)) }
                 }
             }
-            // A channel or a redirected playlist may hit the same host. Serialize podcast checks.
-            let parallelism = asked.contains { $0.kind == "播客" || $0.address.contains("youtube.") } ? 1 : 6
-            for _ in 0..<parallelism {
-                guard let feed = next() else { break }
-                keepAttempt(feed.id, &before)
-                ask(feed)
+            @MainActor func fill() {
+                while running < 6, let feed = next() {
+                    keepAttempt(feed.id, &before)
+                    ask(feed)
+                }
             }
+            fill()
             while let (id, answer) = await group.next() {
                 switch answer {
                 case .success(let found):
@@ -483,10 +587,9 @@ extension Connection {
                 }
                 done += 1
                 progress = Progress(done: done, total: asked.count)
-                if let feed = next() {
-                    keepAttempt(feed.id, &before)
-                    ask(feed)
-                }
+                running -= 1
+                if tube == id { tube = nil }
+                fill()
             }
         }
         result = (Task.isCancelled ? "已停止。" : isOffline ? "没有网络，连上后再检查。" : "")
@@ -518,6 +621,11 @@ extension Connection {
             // A source that changes its marks or shows more of its past brings nothing new. A day is left for time zones.
             let isOld = !isFirst && item.published.map { published in feed.since.map { published < $0.addingTimeInterval(-86_400) } ?? false } ?? false
             if isOld || edge.map({ place > $0 }) == true || feed.skipsShorts && item.isShort { marks += stamps[place] } else { new.append((item, stamps[place])) }
+        }
+        // The rest of a long playlist: old when first seen, new when it turns up later.
+        for item in found.more where old.isDisjoint(with: item.stamps) && known.isDisjoint(with: item.stamps) {
+            known.formUnion(item.stamps)
+            if isFirst || feed.wholeAt == nil || feed.skipsShorts && item.isShort { marks += item.stamps } else { new.append((item, item.stamps)) }
         }
         // Items without a date stand where the source put them.
         if new.allSatisfy({ $0.item.published != nil }) { new.sort { $0.item.published! > $1.item.published! } }
@@ -588,8 +696,11 @@ extension Connection {
         }
         feed.latest = (items.compactMap(\.published).filter { $0 <= .now } + [feed.latest].compactMap { $0 }).max()
         // What the source still shows, and as much again of what it showed before.
-        let shown = Set(stamps.joined()), all = marks + feed.seen
-        feed.seen = all.filter(shown.contains) + all.filter { !shown.contains($0) }.prefix(400)
+        let shown = Set(stamps.joined()).union(found.more.flatMap(\.stamps)), all = marks + feed.seen
+        // A long playlist that was not read this time still holds its older videos, so their marks stay.
+        feed.seen = found.more.isEmpty && feed.wholeAt != nil ? Array(all.prefix(3 * FeedSource.mostListed))
+            : all.filter(shown.contains) + all.filter { !shown.contains($0) }.prefix(400)
+        if !found.more.isEmpty { feed.wholeAt = .now }
         (feed.checked, feed.attempted, feed.failure, feed.feed) = (.now, .now, nil, found.lasting.absoluteString)
         if count > 0 { feed.arrived = .now }
         save(feed)
