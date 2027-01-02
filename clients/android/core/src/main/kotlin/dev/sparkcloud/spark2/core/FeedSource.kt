@@ -219,8 +219,14 @@ internal class FeedSource(private val load: Load) {
         var stalled = false
         for (page in 1..25) {
             val continuation = next
-            val answer = ask("browse") {
-                if (continuation == null) put("browseId", "VL$id") else put("continuation", continuation)
+            val answer = try {
+                ask("browse") {
+                    if (continuation == null) put("browseId", "VL$id") else put("continuation", continuation)
+                }
+            } catch (problem: IOException) {
+                if (page == 1 || problem is WebLoader.Refused || problem is WebLoader.TooLarge) throw problem
+                stalled = true
+                break
             }
             if (page == 1) name = answer.inner("metadata")?.inner("playlistMetadataRenderer")?.word("title").orEmpty()
             val before = rows

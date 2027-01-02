@@ -43,7 +43,7 @@ class SubscriptionTest {
         }
         visits += address
         delay(wait)
-        broken[address]?.let { throw it }
+        broken[key]?.let { throw it }
         WebLoader.Answer(web[key]?.toByteArray() ?: throw WebLoader.Refused(404), detours[address] ?: address, detours[address] ?: address, marks[address].also { if (it != null && it == mark) throw WebLoader.Refused(304) })
     }
 
@@ -286,6 +286,18 @@ class SubscriptionTest {
         val partial = feeds.catalogue(feed.id)
         assertTrue(partial.isPartial)
         assertEquals(15, partial.entries.size)
+    }
+
+    @Test fun losingTheConnectionOnPageTwoKeepsTheFirstPlaylistPage() = runTest {
+        val feeds = opened().feeds
+        web[LIST] = videoFeed(15)
+        web[BROWSE] = page(1..20, more = true)
+        broken["$BROWSE#later"] = PageReader.Offline()
+        feeds.take(LIST, start = 0)
+
+        val list = feeds.catalogue(feeds.now.feeds.single().id)
+        assertTrue(list.isPartial)
+        assertEquals((1..20).map { "v$it" }, list.entries.map { it.title })
     }
 
     @Test fun theFirstWholeListAfterUpgradeDoesNotBringOldVideos() = runTest {
