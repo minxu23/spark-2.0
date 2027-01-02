@@ -321,6 +321,7 @@ extension LocalLibrary {
             for (id, twin) in meld.twins where all[id] != nil {
                 for row in twin.rows { names[row.key.name] = id }
                 if twin.rows.contains(where: { $0.away == .shared }) { shared.insert(id) }
+                if all[id]?.role == nil, let role = twin.rows.lazy.compactMap(Gatherings.written).first { all[id]!.role = role.rawValue }
                 // Older downloads may predate shelf durations. Use only the matching job
                 // while connected, without changing the saved article or its revision.
                 if all[id]?.origin == LibrarySync.episodes, (all[id]?.seconds ?? 0) <= 0,
@@ -338,6 +339,7 @@ extension LocalLibrary {
                 all[name] = Entry(id: name, title: row.title, rev: row.rev, created: row.updated, updated: row.updated, category: row.category ?? "", source: row.source ?? "",
                                   summary: row.summary ?? "", link: row.link, published: row.published, author: row.author, seconds: row.seconds)
                 (all[name]!.track, all[name]!.number) = (row.track.flatMap { $0.isEmpty ? nil : $0 }, row.number)
+                all[name]!.role = Gatherings.written(row)?.rawValue
                 for each in [row] + one.others { names[each.key.name] = name }
                 if ([row] + one.others).contains(where: { $0.away == .shared }) { shared.insert(name) }
             }
