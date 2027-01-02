@@ -24,6 +24,7 @@ struct ProjectsPage: View {
                     .id(library.generation).padding(.top, 16)
                 if let reminder = workspace.reminder { TrackingReminderForm(reminder: reminder).padding(.top, 8) }
             }
+            CloudResearchSection(links: workspace.services).padding(.top, 8)
             PageHeading("长期项目")
             PageStatus(text: store.loaded ? "\(store.active.count) 个项目" : "") {
                 PageLink("组合与复盘") { workspace.open(project: InvestmentPortfolioPage.route) }

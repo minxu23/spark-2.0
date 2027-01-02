@@ -261,5 +261,22 @@
     "question": "合成问题",
     "materials": 1,
     "limit": 1000000
+  },
+  "found": {
+    "items": [
+      {
+        "sequence": 1,
+        "material": "n",
+        "title": "合成标题",
+        "reason": "added",
+        "word": "星图",
+        "at": 1500,
+        "related": null
+      }
+    ],
+    "next": 1,
+    "hasMore": false,
+    "waiting": 0,
+    "missed": 0
   }
 }

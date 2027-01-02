@@ -254,6 +254,7 @@ def call(space, db, op, user, data, now):
         rows = db.execute("SELECT * FROM research_found WHERE task=? AND sequence>? ORDER BY sequence LIMIT 201", (row["num"], data["after"])).fetchall()
         # `related` is what the small model said: true, false, or null when it was not asked or did not answer.
         items = [dict({key: one[key] for key in ("sequence", "material", "reason", "word", "at")},
+                      title=materials.title(db, one["material"]) if one["material"] in found else "",
                       related=None if one["related"] is None else bool(one["related"])) for one in rows[:200]
                  if one["reason"] == "removed" or one["material"] in found]
         missed = db.execute("SELECT number FROM research_missed WHERE task=?", (row["num"],)).fetchone()

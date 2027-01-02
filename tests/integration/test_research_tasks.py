@@ -458,6 +458,7 @@ class Research(Shelf):
         self.run_all(clock=lambda: later)
         found = self.call(self.alice, "research_findings", id=task["id"], after=0)
         self.assertEqual([(one["material"], one["reason"], one["word"]) for one in found["items"]], [("a", "revised", ""), ("n", "added", "星图")])
+        self.assertTrue(all(one["title"] for one in found["items"]))
         self.assertEqual((self.state(task)["state"], self.state(task)["spent"], self.space.worker.seen), ("waiting", 0, []))
         self.run_all(clock=lambda: later + 86_400 * 4)
         self.assertEqual(self.state(task)["refusal"], "consent")

@@ -156,6 +156,9 @@ public actor ReadingClient {
         case project = "investment_get"
         case agenda = "investment_today"
         case material = "investment_material_read"
+        case prepare = "research_prepare"
+        case tasks = "research_list"
+        case findings = "research_findings"
         case status = "pair_status"
         case leave = "pair_leave"
     }
@@ -331,6 +334,21 @@ public actor ReadingClient {
     }
 
     public func facets() async throws -> ShelfFacets { try await call(.facets) }
+
+    // MARK: Research that the service does by itself
+
+    public func researchState() async throws -> CloudResearchState { try await call(.capabilities) }
+    public func researchTasks() async throws -> [CloudResearchTask] {
+        let list: CloudResearchList = try await call(.tasks)
+        return list.items
+    }
+    /// What it can use and what it costs at most. Nothing starts.
+    public func prepareResearch(_ materials: [String], question: String) async throws -> CloudResearchOffer {
+        try await call(.prepare, ["materials": materials, "question": question])
+    }
+    public func researchFindings(_ id: UUID, after: Int) async throws -> CloudResearchFindings {
+        try await call(.findings, ["id": id.uuidString, "after": after])
+    }
 
     public func brief(today: Int) async throws -> DailyBrief { try await call(.brief, ["today": today]) }
 
