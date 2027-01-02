@@ -155,6 +155,7 @@ import Testing
     @Test func aChoiceWithoutArticlesIsNone() {
         #expect(PhoneBrief.picked("重点：没有编号\n其他：[1] 甲", count: 2) == nil)
         #expect(PhoneBrief.picked("重点：[1][2] 甲", count: 2) == .init(main: [0, 1], notes: "重点：[1][2] 甲"))
+        #expect(PhoneBrief.picked("首页：[2] 乙\n重点：[2] 乙\n重点：[1] 甲", count: 2) == .init(main: [1, 0], notes: "首页：[2] 乙\n重点：[2] 乙\n重点：[1] 甲"))
         #expect(PhoneBrief.read("## 今天的重点\n\n1. **甲。** 乙[1]。", count: 1) == nil)
     }
 

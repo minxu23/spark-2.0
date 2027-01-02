@@ -199,6 +199,7 @@ class DailyBriefTest {
     @Test fun aChoiceWithoutArticlesIsNone() {
         assertNull(PhoneBrief.picked("重点：没有编号\n其他：[1] 甲", 2))
         assertEquals(PhoneBrief.Pick(listOf(0, 1), emptyList(), "重点：[1][2] 甲"), PhoneBrief.picked("重点：[1][2] 甲", 2))
+        assertEquals(PhoneBrief.Pick(listOf(1, 0), emptyList(), "首页：[2] 乙\n重点：[2] 乙\n重点：[1] 甲"), PhoneBrief.picked("首页：[2] 乙\n重点：[2] 乙\n重点：[1] 甲", 2))
         assertNull(PhoneBrief.read("## 今天的重点\n\n1. **甲。** 乙[1]。", 1))
     }
 
