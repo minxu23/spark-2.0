@@ -29,6 +29,29 @@ import Testing
         #expect(page.markdown.contains("captcha design"))
     }
 
+    @Test func onlyMediumsWayThereAndBackMayLeaveTheSite() throws {
+        let origin = URL(string: "https://pub.example.net/story")!
+        func passes(_ address: String, from source: URL? = nil) -> Bool { CapturePolicy.isMediumIdentity(URL(string: address)!, from: source ?? origin) }
+        let back = "redirectUrl=https%3A%2F%2Fpub.example.net%2Fstory"
+        #expect(passes("https://medium.com/m/global-identity-2?" + back))
+        #expect(!passes("https://medium.com/m/global-identity-2?redirectUrl=https%3A%2F%2Fother.example.net%2F"))
+        #expect(!passes("https://medium.com/m/global-identity-2"))
+        #expect(!passes("https://medium.com/m/signin?" + back))
+        #expect(!passes("https://medium.example.org/m/global-identity-2?" + back))
+        #expect(!passes("http://medium.com/m/global-identity-2?" + back))
+    }
+
+    @Test func aMediumStoryForMembersIsNotTakenAsTheWholeArticle() async throws {
+        let prose = String(repeating: "The part that everybody may read says little about the rest of the story. ", count: 20)
+        let article = "<article><h1>Story</h1><p>\(prose)</p><p>\(prose)</p></article>"
+        let medium = URL(string: "https://medium.com/@writer/story")!
+        await #expect(throws: CaptureFailure.self) {
+            try await WebCapture().capture(medium, requiresBody: true, fixture: "<title>Story</title><article><p>Member-only story</p></article>" + article)
+        }
+        let open = try await WebCapture().capture(medium, requiresBody: true, fixture: "<title>Story</title>" + article)
+        #expect(open.markdown.contains("everybody may read"))
+    }
+
     @Test func navigationRejectsCyclesDowngradesAndExcessHops() throws {
         let root = URL(string: "https://news.example.org/a")!
         func address(_ path: String) -> URL { URL(string: path, relativeTo: root)!.absoluteURL }
