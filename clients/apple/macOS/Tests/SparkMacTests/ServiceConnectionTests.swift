@@ -96,6 +96,52 @@ struct ServiceConnectionTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath:folder.path).filter { $0.hasSuffix(".md") }.count == 1)
     }
 
+    // A programme keeps one summary: the copy that the service replaced goes once the new one is here, and only then.
+    @MainActor @Test(arguments: ["replaced", "kept by the service", "edited", "held", "no answer"])
+    func anOlderDownloadedSummaryLeavesWhenTheServiceHasReplacedIt(_ state: String) async throws {
+        @Sendable func wire(_ id: String, archived: Bool = false) -> String {
+            #"{"id":"\#(id)","owner":"owner","title":"示例节目","rev":1,"body":"合成正文\#(id)","archived":\#(archived),"digest":{"kind":"show","category":"播客","source":"示例节目"}}"#
+        }
+        let api = try ServiceConnection(address:"https://fixture.invalid",token:String(repeating:"a",count:32)) { request in
+            if state == "no answer" { throw URLError(.timedOut) }
+            return (Data(wire("old", archived: state != "kept by the service").utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let info = ServiceConnection.Info(version:1,workspace:"fixture",service:"team",member:"owner",role:"owner",
+                                          paired:false,episode:false,remaining:0)
+        let root = try LibraryLocation(WorkflowTests().root())
+        let book = SyncReceipts(nil)
+        func sync() async throws -> ServiceSync {
+            ServiceSync(link:.init(api:api,info:info),library:try await LocalLibrary.load(LocalLibrary.scan(root)),book:book)
+        }
+        func doc(_ id: String) throws -> ServiceConnection.Document {
+            try JSONDecoder().decode(ServiceConnection.Document.self, from: Data(wire(id).utf8))
+        }
+        let first = try await sync().accept(doc("old"))
+        if state == "edited" {
+            let file = root.folder.appending(path: first.path)
+            try Data((String(contentsOf: file, encoding: .utf8) + "\n我加的一句\n").utf8).write(to: file)
+        }
+        let next = try await sync()
+        let plan = try next.previewDownload(doc("new"))
+        let saved = try next.accept(doc("new"))
+        var gone: [String] = []
+        let result = try await next.retireOlderSummaries(than: saved, of: plan, holds: { _, _, _, _ in state == "held" ? "有划线或批注" : nil },
+                                                         discard: { url in gone.append(url.lastPathComponent); try FileManager.default.removeItem(at: url) })
+        let folder = root.folder.appending(path: (saved.path as NSString).deletingLastPathComponent)
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".md") }
+        if state == "replaced" {
+            #expect(gone == [(first.path as NSString).lastPathComponent] && result.kept.isEmpty)
+            // One file, under the name of the programme alone, and a later text of it still finds it.
+            #expect(names == ["示例节目（服务副本）.md"] && (result.path as NSString).lastPathComponent == names[0])
+            let later = ServiceConnection.Document(id:"new",owner:"owner",title:"示例节目",rev:2,body:"更新的正文",archived:false,
+                                                   digest:.init(kind:"show",category:"播客",source:"示例节目"))
+            #expect(try await sync().accept(later).path == result.path)
+        } else {
+            #expect(gone.isEmpty && names.count == 2 && result.kept.count == 1 && result.path == saved.path)
+        }
+    }
+
     @MainActor @Test func existingFilesCannotClaimOrOverwriteNamedCopy() async throws {
         let address = "https://fixture.invalid"
         let api = try ServiceConnection(address:address,token:String(repeating:"a",count:32)) { _ in

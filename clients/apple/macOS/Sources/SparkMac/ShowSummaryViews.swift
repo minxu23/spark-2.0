@@ -121,7 +121,7 @@ extension LibraryJobs {
     }
 
     /// Why an old summary stays where it is. Nothing where it may go to the trash.
-    private func holds(_ page: Article, path: String, text: String, workspace: Workspace, library: LocalLibrary) -> String? {
+    func holds(_ page: Article, path: String, text: String, workspace: Workspace, library: LocalLibrary) -> String? {
         let notes = workspace.journal.flatMap { PersonalNotes.all([page], in: $0)[page.id] } ?? .init()
         let state = PersonalLook(page, in: library, notes: notes).state
         var reasons: [String] = []
