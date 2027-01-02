@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
-from packages.foundation import subscription_flow
+from packages.foundation import budget, subscription_flow
 from packages.foundation.workspace import Problem, Workspace
 from servers.service import Session
 
@@ -375,6 +375,29 @@ class SubscriptionFlowCases:
             if operation == "subscription_confirm":
                 self.confirm(plan)
         self.assertEqual(len(self.start(plan)["jobs"]), 1)
+
+    def test_a_paid_plan_says_how_many_requests_and_keeps_that_number(self):
+        self.space.own_models = True
+        model = dict(provider="compatible", base="https://one.example.com/v1", model="some/model", automatic=False,
+                     key="sk-member-secret-0001")
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]):
+            self.member("model_save", **model)
+            source = self.source("paid", "podcast")
+            self.feeds[source["url"]] = [entry(WATCH)]
+            plan = self.plan(self.check(source), selected=[f"yt:{VIDEO}"])
+            # No length is known, so two hours are assumed. No price is known for this model.
+            calls, most = budget.expected(0)
+            self.assertEqual((plan["calls"], plan["mostCalls"], plan["unknownLengths"]), (calls, most, 1))
+            self.assertNotIn("usd", plan)
+            self.confirm(plan)
+            # The same name at another address is not what was agreed to.
+            self.member("model_save", **dict(model, base="https://two.example.com/v1"))
+            self.assert_problem(409, "terms_changed", self.start, plan)
+            self.assertEqual(self.member("jobs")["items"], [])
+            self.member("model_save", **model)
+            job, = self.start(plan)["jobs"]
+        with self.space.transaction() as c:
+            self.assertEqual(tuple(c.execute("SELECT most,used FROM job_budget WHERE job=?", (job["id"],)).fetchone()), (most, 0))
 
     def test_confirmation_gates_queue_and_repeat_start_returns_same_receipt(self):
         source = self.source("video", "podcast")

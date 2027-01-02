@@ -10,7 +10,7 @@ from xml.etree.ElementTree import ParseError
 import json
 import time
 
-from . import storage, tasks
+from . import budget, storage, tasks
 from . import subscription_fetch as fetch
 from . import subscription_history as history
 from .articles import agreed, collected
@@ -190,25 +190,32 @@ def preview(space, c, owner, now, data, snapshot):
     # The version of the whole list is no reason to refuse: checks and tasks change it all the time.
     string(data, "version")
     items = {item["id"]:item for item in snapshot["items"]}
-    chosen = _changes(data, items)
-    videos = sum(history.is_episode(item, data) for item in chosen)
+    chosen_items = _changes(data, items)
+    videos = sum(history.is_episode(item, data) for item in chosen_items)
     require(not videos or space.enabled, 503, "worker_disabled")
     if videos:
         tasks.require_local_terms()
     # The plan runs with the model that this preview names, or not at all.
-    organize = data.get("organize", False) and len(chosen) > videos and tasks.episode_terms(space, c, owner)["paidModel"]
+    organize = data.get("organize", False) and len(chosen_items) > videos and tasks.episode_terms(space, c, owner)["paidModel"]
     terms = tasks.episode_terms(space, c, owner) if videos or organize else {}
     remaining = space.remaining(c, owner, now)
     require(videos <= remaining, 429, "quota_exceeded")
-    groups = Counter(item["source"] for item in chosen)
+    groups = Counter(item["source"] for item in chosen_items)
     key = uid()
     c.execute("DELETE FROM feed_plans WHERE owner=? AND created<? AND receipt IS NULL", (owner, now-3600))
+    # What the summaries may send is agreed with the plan. The provider and the address belong to the agreement.
+    choice = tasks.chosen(space, c, owner) if videos and terms.get("paidModel") else None
+    asked, agreed_calls = {}, {}
+    if choice:
+        episodes = [item for item in chosen_items if history.is_episode(item, data)]
+        asked, most = budget.quote(choice, [item.get("duration") or 0 for item in episodes])
+        agreed_calls = dict(choice=tasks.name(choice), calls={item["id"]: number for item, number in zip(episodes, most)})
     c.execute("INSERT INTO feed_plans(owner,id,created,version,changes) VALUES(?,?,?,?,?)",
-              (owner, key, now, _state(data, items), json.dumps(dict(data, model=terms.get("model"), organize=organize))))
+              (owner, key, now, _state(data, items), json.dumps(dict(data, model=terms.get("model"), organize=organize, agreed=agreed_calls))))
     model = terms.pop("model", "只存文字稿，不写小结" if space.own_models else "服务端本地整理") if terms else "仅抓取正文"
-    return dict(plan=key, count=len(chosen), groups=[dict(source=k,count=v) for k,v in groups.items()],
+    return dict(plan=key, count=len(chosen_items), groups=[dict(source=k,count=v) for k,v in groups.items()],
                 **terms, service=space.mode, model=model,
-                allowAudio=data["allowAudio"], remaining=remaining, expectedCalls=videos, organizing=len(chosen) - videos if organize else 0)
+                allowAudio=data["allowAudio"], remaining=remaining, expectedCalls=videos, **asked, organizing=len(chosen_items) - videos if organize else 0)
 
 
 def load(c, owner, data, now):
@@ -258,6 +265,10 @@ def _publish(space, c, owner, now, key, changes, chosen, articles):
                                                        allowAudio=changes["allowAudio"], model=changes.get("model")), now)
             c.execute("INSERT OR REPLACE INTO job_titles(job,title) VALUES(?,?)", (result["id"], item["title"]))
             label_feed(c, "job", result["id"], item["source"])
+            agreement = changes.get("agreed") or {}
+            if item["id"] in agreement.get("calls", {}):
+                require(tasks.name(tasks.chosen(space, c, owner)) == agreement["choice"], 409, "terms_changed")
+                budget.keep(c, result["id"], agreement["calls"][item["id"]])
             jobs.append(dict(id=result["id"],state=result["state"]))
             continue
         name, content = articles[item["id"]] or ("", "")
