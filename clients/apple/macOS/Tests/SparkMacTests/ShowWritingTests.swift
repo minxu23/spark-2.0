@@ -205,6 +205,20 @@ struct ShowWritingTests {
         #expect(try plan(desk, .summary(full: false)) == nil)
     }
 
+    @Test func theSourceAndTheLengthsStandOnThePage() async throws {
+        #expect(ShowSummary.length(591) == "9:51" && ShowSummary.length(3725) == "1:02:05" && ShowSummary.length(8) == "0:08")
+        #expect(ShowSummary.page(of: URL(string: "https://www.youtube.com/feeds/videos.xml?playlist_id=PL-x")!)
+                == "https://www.youtube.com/playlist?list=PL-x")
+        #expect(ShowSummary.page(of: URL(string: "https://feeds.example.invalid/show")!) == "https://feeds.example.invalid/show")
+        let old = "---\ntitle: \"示例节目\"\nkind: \"播客\"\n资料分类: \"节目综述\"\n---\n\n# 示例节目\n\n> 来源：https://example.invalid/list  \n> 共 2 期\n\n## 节目总结\n\n旧的。\n"
+        let desk = try await desk([(folder + "/节目总结.md", old)])
+        let first = try #require(try plan(desk, .summary(full: true)))
+        #expect(first.prompt.contains("话题不同就分开成线") && first.prompt.contains("不要成串罗列标题"))
+        let answer = overview
+        let path = try #require(await run(desk, first) { _ in answer })
+        #expect(try read(desk.location, path).contains("> 来源：https://example.invalid/list"))
+    }
+
     @Test func aPageThatSomebodyElseWroteStays() async throws {
         let old = "---\ntitle: \"示例节目\"\nkind: \"播客\"\nsource: \"示例节目\"\n资料分类: \"节目综述\"\n---\n\n# 示例节目\n\n## 节目总结\n\n### 内容总结\n旧。\n\n### 长期主线\n旧线。\n\n## 全部单集（共 1 期）\n\n- 01-01 · [第一期](20260101_第一期.md)（10 分钟） —— 第一期一句话\n"
         let desk = try await desk([(folder + "/节目总结.md", old)])

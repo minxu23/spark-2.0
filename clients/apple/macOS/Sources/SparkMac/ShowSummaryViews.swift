@@ -104,6 +104,16 @@ extension LibraryJobs {
         }
     }
 
+    /// The newest summary that says where the programme comes from, and else the subscription of the same name.
+    private func programmeAddress(of show: ShowSummary, workspace: Workspace, library: LocalLibrary) -> String? {
+        let pages = workspace.articles.filter { $0.isShowSummary && $0.showFolder == show.folder }
+            .sorted { ($0.modified ?? .distantPast, $0.id) > ($1.modified ?? .distantPast, $1.id) }
+        for path in pages.compactMap({ $0.documents.first?.path }) {
+            if let text = try? LibraryWriter.latest(library.location, path: path), let found = ShowSummary.source(in: text) { return found }
+        }
+        return subscriptions.first { $0.title == show.name }.flatMap { ShowSummary.page(of: $0.url) }
+    }
+
     private func store(_ answer: String, of plan: ShowPlan, model: String, workspace: Workspace, library: LocalLibrary) throws -> String {
         let show = plan.show, now = Date()
         switch plan.writing {
@@ -118,7 +128,8 @@ extension LibraryJobs {
             let path = try replaced?.path ?? ShowSummary.free("节目总结", in: show.folder, library: library)
             let earlier = plan.isUpdate ? plan.text.map { ShowSummary.Page($0).topics(in: show) } ?? [] : []
             let body = try show.pageBody(show.finished(answer, at: path, keeping: earlier).text, at: path, model: model, date: now,
-                                         sent: plan.sent, updated: plan.isUpdate, merged: plan.merged)
+                                         sent: plan.sent, updated: plan.isUpdate, merged: plan.merged,
+                                         source: programmeAddress(of: show, workspace: workspace, library: library))
             try LibraryWriter.write(library.location, path: path,
                                     text: show.file(show.name, material: "节目综述", body: body, replacing: replaced?.text),
                                     expected: replaced?.text)
