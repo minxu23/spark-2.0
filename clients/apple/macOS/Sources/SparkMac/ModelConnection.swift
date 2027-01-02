@@ -284,6 +284,24 @@ extension ModelConnection {
         return try provider.request(model:model,prompt:command,token:token,maxTokens:limit,base:base,timeout:240)
     }
 
+    /// One plain-text answer of the episode model, for prompts that are not asked in JSON.
+    func manuscriptText(_ prompt:String, maxTokens:Int, timeout:TimeInterval) async throws -> String {
+        try Task.checkCancellation()
+        guard provider != .local, podcast, !model.isEmpty else {
+            throw LibraryWriter.Failure("请检查节目整理模型。")
+        }
+        // Reasoning shares the budget with the reply.
+        let request = try provider.request(model:model,prompt:prompt,token:checkedSecret(),
+            maxTokens:provider == .compatible ? maxTokens : maxTokens + 4000,base:base,limit:prompt.count,timeout:timeout)
+        let (data,status) = try await ModelUsage.perform(self, request:request, send:Self.send)
+        guard status == 200 else {throw Self.failure(status)}
+        let value = try? ForeignJSON.object(data) as? [String:Any]
+        let choice = (value?["choices"] as? [[String:Any]])?.first
+        let reason = value?["stop_reason"] as? String ?? choice?["finish_reason"] as? String ?? ""
+        if ["length","max_tokens"].contains(reason) { throw Truncated() }
+        return try provider.parse(data)
+    }
+
     struct Truncated: LocalizedError {
         var errorDescription:String? { "模型回复超出长度被截断，请继续整理或换一个模型。" }
     }
