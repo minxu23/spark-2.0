@@ -7,11 +7,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -112,8 +115,11 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
 
     changing?.let { id ->
         val feed = state.feeds.firstOrNull { it.id == id }
-        if (feed != null) return FeedScreen(session, subscriptions, state, feed, place, open) { changing = null }
+        if (feed != null) return FeedScreen(session, subscriptions, state, feed, place, desk, open) { changing = null }
         if (state.loaded) changing = null
+    }
+    desk.cataloguePage?.let { page ->
+        return CatalogueScreen(session, subscriptions, place, desk, page, state.feeds.firstOrNull { it.id == page.id }?.title ?: "全部内容")
     }
     listing?.let { list -> return ImportScreen(session, subscriptions, list) { listing = null } }
 
@@ -230,7 +236,7 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
             }
         }
     }
-    if (adding) AddFeedScreen(subscriptions, state) { adding = false }
+    if (adding) AddFeedScreen(subscriptions, state, pick = { desk.cataloguePage = CataloguePosition(it) }) { adding = false }
 }
 
 private fun detail(feed: Feed, tally: LocalLibrary.Tally?): String = if (feed.paused) "已暂停" else feed.failure
@@ -238,13 +244,14 @@ private fun detail(feed: Feed, tally: LocalLibrary.Tally?): String = if (feed.pa
 
 /** One subscription: its articles, its name and what it leaves out. */
 @Composable
-private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, state: Subscriptions.State, feed: Feed, place: Place, open: (Feed) -> Unit, close: () -> Unit) {
+private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, state: Subscriptions.State, feed: Feed, place: Place, desk: FeedDesk, open: (Feed) -> Unit, close: () -> Unit) {
     var title by rememberSaveable(feed.id) { mutableStateOf(feed.title) }
     var kind by rememberSaveable(feed.id) { mutableStateOf(feed.kind) }
     var group by rememberSaveable(feed.id) { mutableStateOf(feed.group) }
     var skipsShorts by rememberSaveable(feed.id) { mutableStateOf(feed.skipsShorts) }
     var paused by rememberSaveable(feed.id) { mutableStateOf(feed.paused) }
     var removing by rememberSaveable(feed.id) { mutableStateOf(false) }
+    desk.cataloguePage?.let { page -> return CatalogueScreen(session, subscriptions, place, desk, page, feed.title) }
     BackHandler { if (removing) removing = false else close() }
     Box(Modifier.fillMaxSize()) {
         Box(if (removing) Modifier.clearAndSetSemantics {} else Modifier) {
@@ -273,6 +280,16 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
                     PlainButton("看它的文章", if (isSame) Spark.colors.accent else Spark.colors.muted) { if (isSame) open(feed) }
                     if (!feed.paused) PlainButton("现在检查", if (state.progress == null) Spark.colors.accent else Spark.colors.muted) { if (state.progress == null) session.work { subscriptions.check(setOf(feed.id)) } }
                 }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(
+                    enabled = session.current.value?.isLocal == true, role = Role.Button
+                ) { desk.cataloguePage = CataloguePosition(feed.id) }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(when (feed.kind) {
+                        "播客" -> "全部单集"
+                        "会议" -> "全部议题"
+                        else -> "全部文章"
+                    }, Modifier.weight(1f))
+                    Text("挑选收录", color = Spark.colors.accent)
+                }
                 PlainButton("整理没读过的…", if (isSame) Spark.colors.accent else Spark.colors.muted) { if (isSame) place.wish.ask(session, place) { subscriptions.unread(setOf(feed.title)) } }
                 Field(title, { title = it }, "名称", hint = "名称")
                 FeedPlace(state, kind, { kind = it }, group) { group = it }
@@ -295,6 +312,97 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
             PlainButton("取消") { removing = false }
         }
     }
+}
+
+@Composable
+private fun CatalogueScreen(session: MobileSession, subscriptions: Subscriptions, place: Place, desk: FeedDesk, page: CataloguePosition, title: String) {
+    val id = page.id
+    val close = { desk.cataloguePage = null }
+    BackHandler(onBack = close)
+    var problem by remember(id) { mutableStateOf<String?>(null) }
+    var retry by remember(id) { mutableIntStateOf(0) }
+    LaunchedEffect(id, retry) {
+        if (page.catalogue == null) {
+            problem = null
+            try { page.catalogue = subscriptions.catalogue(id) }
+            catch (refused: Subscriptions.Refused) { problem = refused.words }
+        }
+    }
+    val catalogue = page.catalogue
+    val content: @Composable ColumnScope.() -> Unit = {
+        if (catalogue == null) {
+            Page {
+                problem?.let { Note(it, "重试") { retry++ } } ?: Working("正在读取完整清单…")
+            }
+        } else {
+            val query = page.words.trim()
+            val shown = remember(catalogue, query) {
+                if (query.isEmpty()) catalogue.entries else catalogue.entries.filter { it.title.contains(query, true) }
+            }
+            val open = remember(shown) { shown.filterNot { it.isCollected }.mapTo(mutableSetOf()) { it.id } }
+            val all = open.isNotEmpty() && page.chosen.containsAll(open)
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 26.dp), state = page.rows,
+                contentPadding = PaddingValues(vertical = 12.dp)) {
+                item {
+                    Meta("共 ${catalogue.entries.size} 项，已收 ${catalogue.entries.count { it.isCollected }} 项")
+                    if (catalogue.isPartial) Note("清单不完整，只列出这次读到的部分。")
+                    SearchCapsule(page.words, { page.words = it }, "按标题查找")
+                    TextButton(onClick = { page.chosen = if (all) page.chosen - open else page.chosen + open },
+                        enabled = open.isNotEmpty(), contentPadding = PaddingValues(vertical = 8.dp)) {
+                        Text(if (all) "取消全选" else "全选未收的 ${open.size} 项", style = Spark.body,
+                            color = if (open.isEmpty()) Spark.colors.muted else Spark.colors.accent)
+                    }
+                    if (shown.isEmpty()) Meta("没有符合的内容。")
+                }
+                items(shown, key = { it.id }) { entry ->
+                    val facts = listOfNotNull(entry.published?.let(::plainDay), if (entry.isCollected) "已收" else null)
+                    SelectionRow(entry.title, facts.joinToString(" · "), entry.id in page.chosen) { on ->
+                        page.chosen = if (on) page.chosen + entry.id else page.chosen - entry.id
+                    }
+                }
+            }
+            page.message?.let { Meta(it, Modifier.padding(horizontal = 26.dp, vertical = 8.dp)) }
+            if (page.chosen.isNotEmpty()) {
+                fun collect(process: Boolean) {
+                    val connection = session.current.value ?: return
+                    if (!connection.isLocal || page.collecting) return
+                    val picks = catalogue.entries.filter { it.id in page.chosen }
+                    page.collecting = true
+                    page.message = null
+                    session.work {
+                        val done = subscriptions.collect(picks, id)
+                        page.catalogue = catalogue.markCollected(done.taken)
+                        page.chosen -= done.taken
+                        val parts = mutableListOf(when {
+                            done.created > 0 -> "收进书架 ${done.created} 项"
+                            done.taken.isEmpty() -> "没有收进书架"
+                            else -> "所选内容已经在书架里"
+                        })
+                        if (done.left > 0) parts += "${done.left} 项在废纸篓里，没有收"
+                        subscriptions.state.value.problem?.let { parts += it }
+                        if (process && done.articles.isNotEmpty() && session.current.value === connection) {
+                            page.message = "正在读取正文…"
+                            subscriptions.readPages(done.articles)
+                            if (session.current.value === connection) place.wish.ask(session, place) { done.articles }
+                        }
+                        page.message = parts.joinToString("；")
+                        page.collecting = false
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 21.dp, vertical = 8.dp),
+                    Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                    TextButton(onClick = { collect(false) }, enabled = !page.collecting, contentPadding = PaddingValues(vertical = 8.dp)) {
+                        Text("收进书架 · ${page.chosen.size}", style = Spark.body,
+                            color = if (page.collecting) Spark.colors.muted else Spark.colors.accent)
+                    }
+                    if (session.episodes != null) SaveButton("收录并整理", !page.collecting) { collect(true) }
+                }
+            }
+        }
+    }
+    if (desk.changing.value == null) {
+        SheetFrame(title, "完成", close, header = { Top(title, {}) { PlainButton("完成", run = close) } }, content = content)
+    } else BrainDetail(place, title, "返回", close, content = content)
 }
 
 /** The part of the shelf and the group of a subscription. */
@@ -347,7 +455,7 @@ internal fun PodcastActions(place: Place, source: String, reader: Boolean = fals
 }
 
 @Composable
-internal fun AddFeedScreen(subscriptions: Subscriptions, state: Subscriptions.State, source: String? = null, close: () -> Unit) {
+internal fun AddFeedScreen(subscriptions: Subscriptions, state: Subscriptions.State, source: String? = null, pick: ((String) -> Unit)? = null, close: () -> Unit) {
     val session = (LocalContext.current.applicationContext as SparkApp).session
     val scope = rememberCoroutineScope()
     var address by rememberSaveable { mutableStateOf("") }
@@ -411,8 +519,8 @@ internal fun AddFeedScreen(subscriptions: Subscriptions, state: Subscriptions.St
             Meta("最近的内容")
             found.recent.forEach { Text(it) }
         }
-        SaveButton(if (saving) "正在添加…" else "确认订阅", !saving) {
-            if (saving) return@SaveButton
+        fun add(onAdded: ((String) -> Unit)?) {
+            if (saving) return
             saving = true
             val submittedTitle = title
             val submittedKind = kind
@@ -420,13 +528,23 @@ internal fun AddFeedScreen(subscriptions: Subscriptions, state: Subscriptions.St
             val submittedStart = start
             // Goes on when the page is closed.
             session.work {
-                val isDone = subscriptions.add(found, submittedTitle, submittedKind, submittedGroup, submittedStart)
+                val isDone = subscriptions.add(found, submittedTitle, submittedKind, submittedGroup, submittedStart, updates = onAdded == null)
                 saving = false
-                if (isDone) { if (shown.value) close() } else {
+                if (isDone) {
+                    if (shown.value) {
+                        close()
+                        if (onAdded != null) subscriptions.feed(found)?.let { onAdded(it.id) }
+                    }
+                } else {
                     problem = subscriptions.state.value.problem ?: "没有添加成功，请再试一次。"
                     if (!shown.value) tell(context, "「$title」$problem")
                 }
             }
+        }
+        SaveButton(if (saving) "正在添加…" else "确认订阅", !saving) { add(null) }
+        if (pick != null) {
+            PlainButton("列出全部，只挑几项收", if (saving) Spark.colors.muted else Spark.colors.accent) { add(pick) }
+            Meta("这样添加后不自动更新，可以在订阅详情里恢复。")
         }
     }
 }

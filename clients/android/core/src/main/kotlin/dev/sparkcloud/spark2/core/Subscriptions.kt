@@ -12,6 +12,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -270,17 +272,87 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     private fun new(title: String, kind: String, group: String, address: String, start: Int) =
         Feed(UUID.randomUUID().toString().uppercase(), title.trim().ifEmpty { WebAddress.host(address).orEmpty() }.firstPoints(TITLE), kind, group.trim(), address = address, added = session.now(), start = start)
 
+    fun feed(offer: Offer): Feed? = known(offer.address)
+
     /** Subscribes to what was found and takes the latest articles. */
-    suspend fun add(offer: Offer, title: String, kind: String, group: String, start: Int): Boolean = withContext(NonCancellable) {
+    suspend fun add(offer: Offer, title: String, kind: String, group: String, start: Int, updates: Boolean = true): Boolean = withContext(NonCancellable) {
         // It has just been asked, so opening Spark must not ask it again while its articles are written.
-        val feed = new(title.ifBlank { offer.title }, if (kind in Feed.KINDS) kind else offer.kind, group, offer.address, start).copy(feed = offer.found.address, attempted = session.now())
+        val feed = new(title.ifBlank { offer.title }, if (kind in Feed.KINDS) kind else offer.kind, group, offer.address, if (updates) start else 0).copy(feed = offer.found.address, attempted = session.now())
         if (!open() || known(feed.address) != null || known(offer.found.address) != null || !save(feed)) return@withContext false
         try { follow() } catch (_: LocalLibrary.Problem) {}
         val new = receive(offer.found, feed.id)
         if (new.problem != null) _state.update { it.copy(problem = new.problem) }
-        tell(if (selection) "已添加订阅，${new.count} 项待选。" else summary(new.count, 0, emptyList(), 1))
+        if (!updates) {
+            val current = feed(feed.id) ?: return@withContext false
+            if (!save(current.copy(paused = true))) return@withContext false
+        }
+        tell(if (!updates) "已添加「${feed.title}」，不自动更新。" else if (selection) "已添加订阅，${new.count} 项待选。" else summary(new.count, 0, emptyList(), 1))
         if (!selection) finish()
         true
+    }
+
+    class Entry internal constructor(internal val item: FeedItem, val isCollected: Boolean) {
+        val id get() = item.stamp
+        val title get() = item.title
+        val published get() = item.published
+    }
+
+    data class Catalogue(val feed: String, val entries: List<Entry>, val isPartial: Boolean) {
+        fun markCollected(ids: Set<String>) = copy(entries = entries.map {
+            if (it.id in ids) Entry(it.item, true) else it
+        })
+    }
+
+    suspend fun catalogue(id: String): Catalogue {
+        if (!open()) throw Refused(state.value.problem.orEmpty())
+        val owner = feed(id) ?: throw Refused("这个订阅已取消。")
+        return try {
+            val whole = withContext(session.background) { source.everything(owner) }
+            val fresh = library.uncollected(whole.items, owner).mapTo(hashSetOf()) { it.stamp }
+            Catalogue(id, whole.items.distinctBy { it.stamp }.map { Entry(it, it.stamp !in fresh) }, whole.isPartial)
+        } catch (stop: CancellationException) { throw stop }
+        catch (problem: LocalLibrary.Problem) { throw Refused(problem.words) }
+        catch (problem: Exception) { throw Refused(FeedSource.message(problem)) }
+    }
+
+    data class CollectionResult(val articles: List<String>, val created: Int, val left: Int, val taken: Set<String>)
+
+    /** A deliberate selection never starts automatic episode processing. */
+    suspend fun collect(entries: List<Entry>, id: String): CollectionResult = confirmations.withLock {
+        forgetProblem()
+        val articles = mutableListOf<String>()
+        val taken = mutableSetOf<String>()
+        var created = 0
+        var left = 0
+        val now = session.now()
+        for ((place, entry) in entries.withIndex()) {
+            if (!currentCoroutineContext().isActive) break
+            val owner = feed(id) ?: break
+            val at = minOf(entry.published ?: (now - 8 * 86_400 - place), now)
+            val receipt = try { library.accept(entry.item, owner, at) }
+            catch (problem: LocalLibrary.Problem) {
+                _state.update { it.copy(problem = problem.words) }
+                break
+            }
+            if (receipt == null) {
+                left++
+                continue
+            }
+            articles += receipt.id
+            taken += entry.id
+            if (receipt.created) created++
+        }
+        feed(id)?.let { current ->
+            val seen = current.seen.toHashSet()
+            val marks = entries.filter { it.id in taken }.flatMap { it.item.stamps }.filter { seen.add(it) }
+            if (marks.isNotEmpty()) save(current.copy(seen = marks + current.seen))
+        }
+        if (created > 0) { finish(); count() }
+        CollectionResult(articles, created, left, taken)
+    }
+
+    suspend fun readPages(ids: List<String>) {
+        session.openLibrary()?.clipper?.readFirst(ids)
     }
 
     /** Reads a list from another app or from Spark 1.0. Nothing is kept yet. Null when the file holds no such list. */
@@ -477,14 +549,23 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         var problem: String? = null
         try {
             coroutineScope {
-                val rest = asked.iterator()
-                repeat(6) {
+                val (videos, others) = asked.partition { feed ->
+                    feed.places.any { WebAddress.host(it) in FeedSource.YOUTUBE }
+                }
+                val youtube = videos.iterator()
+                val rest = others.iterator()
+                repeat(6) { worker ->
                     launch {
-                        while (!isOffline && problem == null && rest.hasNext()) {
-                            val feed = rest.next()
+                        while (!isOffline && problem == null) {
+                            val feed = when {
+                                worker == 0 && youtube.hasNext() -> youtube.next()
+                                rest.hasNext() -> rest.next()
+                                else -> break
+                            }
                             if (feed(feed.id)?.paused != false) continue
                             try {
-                                val found = withContext(session.background) { source.read(feed) }
+                                val whole = feed.wholeAt == null || abs(session.now() - feed.wholeAt) >= 24 * HOUR
+                                val found = withContext(session.background) { source.read(feed, whole) }
                                 // What was begun is finished, or articles would come without being remembered.
                                 val taken = withContext(NonCancellable) { receive(found, feed.id) }
                                 new += taken.count
@@ -541,11 +622,22 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
             val isOld = !isFirst && item.published != null && feed.since != null && item.published < feed.since - 86_400
             if (isOld || edge in 0 until place || feed.skipsShorts && item.isShort) passed += item.stamps else new += item
         }
+        // On upgrade the first full list establishes a baseline for the older videos.
+        for (item in found.more) {
+            if (item.stamps.any { it in old || it in known }) continue
+            known += item.stamps
+            if (isFirst || feed.wholeAt == null || feed.skipsShorts && item.isShort) passed += item.stamps else new += item
+        }
         // Items without a date stand where the source put them.
         if (new.all { it.published != null }) new.sortByDescending { it.published }
         val count = if (isFirst) feed.start else MOST
         return Plan(new.take(count), new.drop(count), passed, found.items.any { it.stamps.any(old::contains) })
     }
+
+    private fun FeedSource.Found.keepsList(feed: Feed) = feed.wholeAt != null || isAll || more.isNotEmpty()
+
+    private fun FeedSource.Found.wholeAt(feed: Feed, plan: Plan, now: Long) =
+        if (isAll && (feed.checked == null || feed.wholeAt == null || plan.rest.isEmpty())) now else feed.wholeAt
 
     private suspend fun receive(found: FeedSource.Found?, id: String): Taken {
         if (!selection || found == null) return take(found, id)
@@ -563,9 +655,10 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         val first = old.checked == null
         val now = session.now()
         val dates = found.items.mapNotNull { it.published }
-        val seen = (plan.passed + (if (first) found.items else plan.wanted).flatMap { it.stamps } +
-            current.pending.flatMap { it.stamps } + old.seen.take(400)).distinct()
-        val stored = save(current.copy(pending = pending, seen = seen, feed = found.address,
+        val marks = plan.passed + (if (first) found.items else plan.wanted).flatMap { it.stamps } + current.pending.flatMap { it.stamps }
+        val seen = if (found.keepsList(old)) (marks + old.seen).distinct().take(3 * FeedSource.MOST_LISTED)
+            else (marks + old.seen.take(400)).distinct()
+        val stored = save(current.copy(pending = pending, seen = seen, feed = found.address, wholeAt = found.wholeAt(old, plan, now),
             checked = now, attempted = now, failure = null,
             since = if (first) (plan.wanted.mapNotNull { it.published }.minOrNull() ?: dates.maxOrNull())?.coerceAtMost(now) else old.since,
             latest = (dates.filter { it <= now } + listOfNotNull(old.latest)).maxOrNull(),
@@ -604,9 +697,11 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         val now = session.now()
         val seen = withContext(session.background) {
             if (isFirst) plan.rest.flatMapTo(marks) { it.stamps }
+            val all = marks + feed.seen
+            if (found.keepsList(old)) return@withContext all.take(3 * FeedSource.MOST_LISTED)
             // What the source still shows, and as much again of what it showed before.
             val shown = found.items.flatMapTo(HashSet()) { it.stamps }
-            val (still, gone) = (marks + old.seen).partition(shown::contains)
+            val (still, gone) = all.partition(shown::contains)
             still + gone.take(400)
         }
         val dates = found.items.mapNotNull { it.published }
@@ -615,6 +710,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
             // A date that is still to come must not make everything before it old.
             since = if (isFirst) (plan.wanted.mapNotNull { it.published }.minOrNull() ?: dates.maxOrNull())?.coerceAtMost(now) else last.since,
             latest = (dates.filter { it <= now } + listOfNotNull(last.latest)).maxOrNull(), seen = seen, checked = now, attempted = now, failure = null, feed = found.address,
+            wholeAt = found.wholeAt(old, plan, now),
             // What is left has to be sent again.
             mark = found.mark.takeIf { isFirst || plan.rest.isEmpty() },
             arrived = if (count > 0) now else last.arrived))

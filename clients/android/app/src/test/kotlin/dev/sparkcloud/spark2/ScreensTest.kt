@@ -988,6 +988,53 @@ let x = 1
         wait { done }
     }
 
+    @Test fun subscriptionCatalogueReloadsWithoutPicksAndMarksTheCollectedEpisode() {
+        start()
+        val subs = app.session.subscriptions!!
+        screen.runOnUiThread { app.session.work {
+            val offer = subs.look("https://audio.example.org/feed")
+            subs.add(offer, offer.title, offer.kind, "", 0)
+        } }
+        wait { subs.state.value.feeds.size == 1 && subs.state.value.result != null }
+        screen.onNodeWithText("我的").performClick()
+        screen.onNodeWithText("订阅管理").performScrollTo().performClick()
+        waitFor("试验手记")
+        screen.onNodeWithContentDescription("「试验手记」的设置").performClick()
+        screen.onNodeWithText("全部单集").performScrollTo().performClick()
+        waitFor("共 2 项，已收 0 项")
+        screen.onNodeWithText("复测记录第1期").performClick()
+        screen.onNodeWithText("收进书架 · 1").assertIsDisplayed()
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        (app as TrialApp).feedRound = 2
+        screen.onNodeWithText("挑选收录").performScrollTo().performClick()
+        waitFor("共 3 项，已收 0 项")
+        screen.onNodeWithText("收进书架 · 1").assertDoesNotExist()
+        screen.onNodeWithText("复测记录第2期").performClick()
+        screen.onNodeWithText("收进书架 · 1").performClick()
+        waitFor("共 3 项，已收 1 项")
+        screen.onNodeWithText("已收").assertIsDisplayed()
+        screen.onNodeWithText("收进书架 1 项").assertIsDisplayed()
+        screen.onNodeWithText("收进书架 · 1").assertDoesNotExist()
+    }
+
+    @Test fun pickingFromANewSubscriptionLeavesItPausedOnItsCatalogue() {
+        start()
+        screen.onNodeWithText("我的").performClick()
+        screen.onNodeWithText("订阅管理").performScrollTo().performClick()
+        screen.onNodeWithContentDescription("添加订阅").performClick()
+        screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("网址")).performTextInput("https://audio.example.org/feed")
+        screen.onNodeWithText("查找").performClick()
+        waitFor("确认新订阅")
+        screen.onNodeWithText("列出全部，只挑几项收").performScrollTo().performClick()
+        waitFor("共 2 项，已收 0 项")
+        assertTrue(app.session.subscriptions!!.state.value.feeds.single().paused)
+        screen.onNodeWithText("完成").assertIsDisplayed()
+        screen.onNodeWithContentDescription("返回").assertDoesNotExist()
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("订阅管理")
+        screen.onNodeWithText("确认新订阅").assertDoesNotExist()
+    }
+
     @Test fun subscriptionsStandInGroupsAndOpenTheirArticles() {
         follow()
         start()

@@ -3,6 +3,7 @@ package dev.sparkcloud.spark2.core
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.UnknownHostException
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -50,6 +51,8 @@ data class Feed internal constructor(
     internal val seen: List<String> = emptyList(),
     val paused: Boolean = false,
     internal val pending: List<FeedItem> = emptyList(),
+    /** Last completed playlist check, in Unix seconds. */
+    internal val wholeAt: Long? = null,
 ) {
     internal val places get() = listOfNotNull(address, feed).distinct()
 
@@ -77,6 +80,8 @@ internal class FeedSource(private val load: Load) {
         /** The videos of a channel, without dates, and reaching further back than its feed. */
         val isNewestFirst: Boolean = false,
         val mark: String? = null,
+        val more: List<FeedItem> = emptyList(),
+        val isAll: Boolean = false,
     ) {
         val kind get() = if (items.any { it.isEpisode }) "播客" else "信息"
     }
@@ -86,9 +91,9 @@ internal class FeedSource(private val load: Load) {
     // Finding
 
     /** Reads a feed from its own address or from a page that names it. */
-    suspend fun find(address: String, skipsShorts: Boolean = false, mark: String? = null): Found {
+    suspend fun find(address: String, skipsShorts: Boolean = false, mark: String? = null, whole: Boolean = true): Found {
         val url = address.toHttpUrlOrNull() ?: throw Failure("地址不对。")
-        known(url, skipsShorts)?.let { return it }
+        known(url, skipsShorts, whole)?.let { return it }
         val answer = get(address, mark)
         val base = answer.address.toHttpUrl()
         FeedReader.read(answer.data, base)?.let { return Found(it.title.ifEmpty { url.host }, answer.lasting, it.items, mark = answer.mark) }
@@ -99,21 +104,24 @@ internal class FeedSource(private val load: Load) {
     }
 
     /** Reads a subscription again. Null when the server has nothing newer. */
-    suspend fun read(feed: Feed): Found? {
+    suspend fun read(feed: Feed, whole: Boolean): Found? {
         val place = feed.feed ?: feed.address
-        val found = try { find(place, feed.skipsShorts, feed.mark) } catch (problem: Exception) {
+        val found = try { find(place, feed.skipsShorts, feed.mark, whole) } catch (problem: Exception) {
             if (feed.mark != null && (problem as? WebLoader.Refused)?.status == 304) return null
             // The place may have been one for a short time. What the person entered counts.
             val isGone = problem is Failure || problem is UnknownHostException || problem is WebLoader.Refused && problem.status in 400..499 && problem.status != 429
             if (!isGone || place == feed.address) throw problem
-            try { find(feed.address, feed.skipsShorts) } catch (_: Failure) { throw problem } catch (_: WebLoader.Refused) { throw problem }
+            try { find(feed.address, feed.skipsShorts, whole = whole) } catch (_: Failure) { throw problem } catch (_: WebLoader.Refused) { throw problem }
         } catch (_: OutOfMemoryError) { throw WebLoader.TooLarge() }
         found.items.forEach { it.stamps }
         return found
     }
 
+    private fun HttpUrl.playlistId(skipsShorts: Boolean) = queryParameter("playlist_id")
+        ?: queryParameter("channel_id")?.let { (if (skipsShorts) "UULF" else "UU") + it.drop(2) }
+
     /** Places that do not name their feeds on the page. Null for all others. */
-    private suspend fun known(url: HttpUrl, skipsShorts: Boolean): Found? {
+    private suspend fun known(url: HttpUrl, skipsShorts: Boolean, whole: Boolean): Found? {
         val parts = url.pathSegments.filter { it.isNotEmpty() }
         if (url.host == "podcasts.apple.com") {
             val id = parts.lastOrNull()?.let { SHOW.matchEntire(it) }?.groupValues?.get(1) ?: throw Failure("请使用这个播客的节目页地址。")
@@ -121,13 +129,21 @@ internal class FeedSource(private val load: Load) {
             return find((results?.firstOrNull() as? JsonObject)?.word("feedUrl") ?: throw Failure("Apple 播客没有给出这个节目的订阅地址。"))
         }
         if (url.host.endsWith(".substack.com") && parts.singleOrNull() in listOf("podcast", "archive")) return find("https://${url.host}/feed")
-        if (url.host !in listOf("youtube.com", "www.youtube.com", "m.youtube.com")) return null
+        if (url.host !in YOUTUBE) return null
         if (parts == listOf("feeds", "videos.xml")) {
             // Everything that a channel shows is also a list of its own, and so are its longer videos. The list does not tell which are short.
-            val list = url.queryParameter("playlist_id") ?: url.queryParameter("channel_id")?.let { (if (skipsShorts) "UULF" else "UU") + it.drop(2) }
+            val list = url.playlistId(skipsShorts)
             return try {
                 val read = FeedReader.read(get(url.toString()).data, url) ?: throw Failure("YouTube 没有给出这个频道的内容。")
-                Found(read.title, url.toString(), read.items)
+                // Even a short feed can omit older videos and additions at the end.
+                val all = if (whole && list != null && !list.startsWith("UU")) {
+                    try { playlist(list, whole = true) }
+                    catch (stop: CancellationException) { throw stop }
+                    catch (_: Exception) { null } // The feed still counts. Retry the list next time.
+                } else null
+                val named = read.items.mapTo(hashSetOf()) { it.video }
+                Found(read.title, url.toString(), read.items, more = all?.items.orEmpty().filterNot { it.video in named },
+                    isAll = all != null && !all.stalled)
             } catch (refused: WebLoader.Refused) {
                 if (list == null || refused.status != 404 && refused.status < 500) throw refused
                 // Some lists have no feed, as Spark 1.0 found out, and at times YouTube answers for none of them.
@@ -135,7 +151,7 @@ internal class FeedSource(private val load: Load) {
                 Found(title, url.toString(), items, isNewestFirst = list.startsWith("UU"))
             }
         }
-        url.queryParameter("list")?.takeIf(LIST::matches)?.let { return known("$VIDEOS?playlist_id=$it".toHttpUrl(), skipsShorts) }
+        url.queryParameter("list")?.takeIf(LIST::matches)?.let { return known("$VIDEOS?playlist_id=$it".toHttpUrl(), skipsShorts, whole) }
         var channel = if (parts.firstOrNull() == "channel") parts.getOrNull(1).orEmpty() else ""
         val name = parts.firstOrNull()
         if (channel.isEmpty() && name != null && (name.startsWith("@") || name in listOf("c", "user"))) {
@@ -143,7 +159,7 @@ internal class FeedSource(private val load: Load) {
             channel = ((ask("navigation/resolve_url") { put("url", page) }["endpoint"] as? JsonObject)?.get("browseEndpoint") as? JsonObject)?.word("browseId").orEmpty()
         }
         if (!CHANNEL.matches(channel)) throw Failure("没有认出这个频道，请使用频道页或播放列表的地址。")
-        return known("$VIDEOS?channel_id=$channel".toHttpUrl(), skipsShorts)
+        return known("$VIDEOS?channel_id=$channel".toHttpUrl(), skipsShorts, whole)
     }
 
     // YouTube without a feed
@@ -159,24 +175,90 @@ internal class FeedSource(private val load: Load) {
         return tree(load.load("https://www.youtube.com/youtubei/v1/$operation?prettyPrint=false", body.toString(), null).data)
     }
 
-    private suspend fun playlist(id: String): Pair<String, List<FeedItem>> {
+    private data class Playlist(val title: String, val items: List<FeedItem>, val stalled: Boolean, val isCut: Boolean)
+
+    private suspend fun playlist(id: String, whole: Boolean = false): Playlist {
         val items = linkedMapOf<String, FeedItem>()
+        var rows = 0
+        var next: String? = null
         fun JsonObject.inner(name: String) = this[name] as? JsonObject
+        fun token(value: JsonElement): String? = when (value) {
+            is JsonObject -> value.inner("continuationCommand")?.word("token") ?: value.values.firstNotNullOfOrNull(::token)
+            is JsonArray -> value.firstNotNullOfOrNull(::token)
+            else -> null
+        }
+        fun add(name: String, title: String) {
+            rows++
+            if (title !in listOf("", "[Private video]", "[Deleted video]")) items.putIfAbsent(name, FeedItem(title, "https://www.youtube.com/watch?v=$name", video = name))
+        }
         fun walk(value: JsonElement) {
-            if (value is JsonArray) return value.forEach(::walk)
+            if (value is JsonArray) {
+                // Only a continuation beside videos belongs to the list itself.
+                if (value.any { it is JsonObject && ("lockupViewModel" in it || "playlistVideoRenderer" in it) }) {
+                    for (row in value) if (row is JsonObject) {
+                        val more = row["continuationItemRenderer"] ?: row["continuationItemViewModel"] ?: continue
+                        next = token(more)
+                    }
+                }
+                return value.forEach(::walk)
+            }
             if (value !is JsonObject) return
             val video = value.inner("lockupViewModel")
             val name = video?.word("contentId")
-            if (name == null || video.word("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") return value.values.forEach(::walk)
-            val title = video.inner("metadata")?.inner("lockupMetadataViewModel")?.inner("title")?.word("content").orEmpty()
-            if (title !in listOf("", "[Private video]", "[Deleted video]")) items.putIfAbsent(name, FeedItem(title, "https://www.youtube.com/watch?v=$name", video = name))
+            val row = value.inner("playlistVideoRenderer")
+            val videoId = row?.word("videoId")
+            if (name != null && video.word("contentType") == "LOCKUP_CONTENT_TYPE_VIDEO") {
+                add(name, video.inner("metadata")?.inner("lockupMetadataViewModel")?.inner("title")?.word("content").orEmpty())
+            } else if (videoId != null) {
+                val title = row.inner("title")
+                val run = (title?.get("runs") as? JsonArray)?.firstOrNull() as? JsonObject
+                add(videoId, run?.word("text") ?: title?.word("simpleText").orEmpty())
+            } else value.values.forEach(::walk)
         }
-        val answer = ask("browse") { put("browseId", "VL$id") }
-        walk(answer)
+        var name = ""
+        var stalled = false
+        for (page in 1..25) {
+            val continuation = next
+            val answer = ask("browse") {
+                if (continuation == null) put("browseId", "VL$id") else put("continuation", continuation)
+            }
+            if (page == 1) name = answer.inner("metadata")?.inner("playlistMetadataRenderer")?.word("title").orEmpty()
+            val before = rows
+            val known = items.size
+            next = null
+            walk(answer)
+            stalled = page > 1 && rows == before
+            if (!whole || next == null || items.size == known || items.size >= MOST_LISTED) break
+        }
         if (items.isEmpty()) throw Failure("这个播放列表打不开，或者是空的。")
-        // Only the names that were given when the subscription was added count, and that list has a name of its own.
-        val name = answer.inner("metadata")?.inner("playlistMetadataRenderer")?.word("title").orEmpty()
-        return name.removePrefix("Uploads from ") to items.values.take(15)
+        return Playlist(name.removePrefix("Uploads from "), items.values.take(if (whole) MOST_LISTED else 15),
+            stalled, stalled || whole && (next != null || items.size > MOST_LISTED))
+    }
+
+    class Whole(val items: List<FeedItem>, val isPartial: Boolean = false)
+
+    suspend fun everything(feed: Feed): Whole {
+        val url = (feed.feed ?: feed.address).toHttpUrlOrNull() ?: throw Failure("地址不对。")
+        val list = if (url.host in YOUTUBE && url.encodedPath == "/feeds/videos.xml") url.playlistId(feed.skipsShorts) else null
+        // A conditional request could return 304 without the entries we need here.
+        val items = try {
+            read(feed.copy(mark = null), whole = false)!!.items
+        } catch (stop: CancellationException) { throw stop }
+        catch (problem: Exception) {
+            if (list == null) throw problem
+            emptyList()
+        }
+        if (list == null) return Whole(items)
+        val named = items.filterNot { feed.skipsShorts && it.isShort }
+        val all = try { playlist(list, whole = true) }
+        catch (stop: CancellationException) { throw stop }
+        catch (problem: Exception) {
+            if (named.isEmpty()) throw problem
+            return Whole(named, isPartial = true)
+        }
+        val dated = named.asReversed().associateBy { it.video }
+        val there = all.items.mapTo(hashSetOf()) { it.video }
+        return Whole(named.filterNot { it.video in there } + all.items.map { dated[it.video] ?: it }, all.isCut)
     }
 
     // Lists from elsewhere
@@ -186,6 +268,8 @@ internal class FeedSource(private val load: Load) {
     class Listing(val feeds: List<Listed>, /** Rows that have no feed. */ val left: Int)
 
     companion object {
+        const val MOST_LISTED = 2000
+        val YOUTUBE = listOf("youtube.com", "www.youtube.com", "m.youtube.com")
         private const val VIDEOS = "https://www.youtube.com/feeds/videos.xml"
         private val SHOW = Regex("id([0-9]+)")
         private val LIST = Regex("[A-Za-z0-9_-]{5,120}")
