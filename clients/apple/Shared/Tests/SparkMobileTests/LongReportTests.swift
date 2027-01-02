@@ -166,4 +166,48 @@ import Testing
         }
         #expect(asked <= 2 * LongReport.atOnce + 1)
     }
+
+    @MainActor @Test func theOutlineAndTheEndSeeEveryCardAsSparkOneDid() async throws {
+        let materials = (1...27).map { LongReport.Material(id: "\($0)", title: "资料\($0)", day: "", text: "正文") }
+        var asked = [String]()
+        let large: LongReport.Ask = { prompt, _, _ in
+            asked.append(prompt)
+            return prompt.contains("设计一份洞察报告的骨架") ? Self.outline : "## 一节"
+        }
+        // The median card that Spark 1.0 kept.
+        let small: LongReport.Ask = { _, _, number in String(repeating: "卡", count: 3300) + "尾\(number ?? 0)。" }
+        _ = try await LongReport.write(materials, focus: "推理", depth: .brief, smallRoom: 150_000, largeRoom: 150_000, maker: "甲",
+                                       cards: LongReport.Cards(), small: small, large: large) { _ in }
+        #expect(!asked.contains { $0.contains("批次要点，保留") })
+        for mark in ["设计一份洞察报告的骨架", "## 执行摘要", "的收尾部分"] {
+            let prompt = try #require(asked.first { $0.contains(mark) })
+            #expect(prompt.contains("尾1。") && prompt.contains("尾27。"))
+        }
+    }
+
+    @Test func aCardIsMadeTowardTheTopicAndNotTowardALongFocus() {
+        let long = "先看推理成本。" + String(repeating: "再看电力供应的各个方面。", count: 20)
+        #expect(LongReport.cardFocus("推理。" + long, about: "推理") == "推理")
+        #expect(LongReport.cardFocus(long, about: "") == "先看推理成本")
+        #expect(LongReport.cardFocus("成本。电力", about: "") == "成本。电力")
+    }
+
+    @Test func theReportSaysHowItsArticlesWereChosen() {
+        let trail = TopicFinder.Trail(topic: "电网", words: [("电网", 3), ("变压器", 1)], scanned: 40, matched: 9, judged: [
+            .init(id: "a", title: "甲", relevance: 5, reason: "整篇在讲"), .init(id: "b", title: "乙", relevance: 2, reason: "顺带提到"),
+            .init(id: "c", title: "已收回", relevance: 1, reason: "")])
+        let lines = trail.lines(used: ["a"], allowed: ["a", "b"]).joined(separator: "\n")
+        #expect(lines.contains("全文扫描40篇，命中9篇，取打分最高的3篇判定相关度，最后用了1篇"))
+        #expect(lines.contains("核心检索词：电网") && lines.contains("线索检索词：变压器"))
+        #expect(lines.contains("- 乙（相关度2：顺带提到）") && !lines.contains("- 甲") && !lines.contains("已收回"))
+        let body = LongReport.assemble(subtitle: "", map: "", sections: [], materials: [.init(id: "a", title: "甲", day: "", text: "")],
+                                       used: 1, failed: [], depth: .brief, method: trail.lines(used: ["a"], allowed: ["a", "b"]))
+        #expect(body.contains("## 方法与局限") && body.contains("### 资料怎么选的"))
+    }
+
+    @Test func fifteenOfTheBestAreTakenAtTheStart() {
+        let hits = (1...20).map { TopicFinder.Hit(id: "\($0)", relevance: $0 <= 18 ? 4 : 2) }
+        #expect(TopicFinder.taken(hits) == Set((1...15).map(String.init)))
+        #expect(TopicFinder.taken([.init(id: "a", relevance: 2)]).isEmpty)
+    }
 }

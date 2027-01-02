@@ -51,6 +51,9 @@ import SparkMobile
     /// What the search found, the most relevant first. Empty when the articles were chosen by hand.
     var found = [TopicFinder.Hit]()
     var searched = ""
+    /// How the last search went, and the focus that it wrote.
+    var trail: TopicFinder.Trail?
+    var autoFocus = ""
     var searching = false
     var remark = ""
     /// What goes with the running step, such as 12/27.

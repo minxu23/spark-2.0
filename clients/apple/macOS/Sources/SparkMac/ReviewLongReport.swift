@@ -13,7 +13,7 @@ extension Workspace {
 
     /// The summary, the text and what was noted in it.
     func longReportText(_ article: Article) -> String {
-        let body = article.sections.filter { Article.localHeading($0) == nil }.joined(separator: "\n")
+        let body = article.sections.joined(separator: "\n")
         let marks = extracts(article).map { "- " + $0.text + ($0.comment.isEmpty ? "" : "（批注：\($0.comment)）") }
         return [article.summary,
                 marks.isEmpty ? "" : "我的划线和批注：\n" + marks.joined(separator: "\n"),
@@ -51,7 +51,18 @@ extension Workspace {
                 draft.found = result.hits
                 draft.remark = result.remark
                 draft.searched = topic
-                draft.excluded = Set(result.hits.filter { $0.relevance < TopicFinder.chosen }.map(\.id))
+                draft.excluded = Set(result.hits.map(\.id)).subtracting(TopicFinder.taken(result.hits))
+                draft.trail = result.trail
+                // A focus that was typed or changed by hand stays. One that was made here goes with its topic, also
+                // when no new one can be made.
+                if draft.focus.trimmingCharacters(in: .whitespacesAndNewlines) == draft.autoFocus { (draft.focus, draft.autoFocus) = ("", "") }
+                let now = draft.focus.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !result.hits.isEmpty, now.isEmpty else { return }
+                let answer = try? await Self.asked(self, target, result.focus, most: 400, library: library.location, sent: sent, ask: ask)
+                // The field can be typed into while the model writes.
+                guard let made = answer?.trimmingCharacters(in: .whitespacesAndNewlines), !made.isEmpty, !Task.isCancelled,
+                      draft.focus.trimmingCharacters(in: .whitespacesAndNewlines) == now else { return }
+                (draft.focus, draft.autoFocus) = (made, made)
             } catch {
                 guard !Task.isCancelled else { return }
                 draft.error = Self.longReportProblem(error)
@@ -84,7 +95,7 @@ extension Workspace {
         guard let jobs else { return "" }
         let small = jobs.target(.summary), large = jobs.target(.report)
         if small.model.isEmpty || large.model.isEmpty { return "还没有设置日常摘要模型和报告模型" }
-        let estimate = LongReport.estimate(lengths, depth: depth, smallRoom: small.reportRoom, largeRoom: large.reportRoom)
+        let estimate = LongReport.estimate(lengths, depth: depth, smallRoom: small.longRoom, largeRoom: large.longRoom)
         let book = try? ModelUsage.store.read()
         func cost(_ target: ModelConnection, _ input: Int, _ output: Int) -> Decimal? {
             if target.provider == .local { return 0 }
@@ -144,6 +155,13 @@ extension Workspace {
         }
         let focus = [subject, draft.focus.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }.joined(separator: "。")
         let depth = draft.depth
+        var method: [String] = []
+        if draft.picked.isEmpty, let trail = draft.trail {
+            method = trail.lines(used: Set(ids), allowed: Set(longReportArticles.map(\.id)))
+        } else {
+            method = ["资料由手动选择，共\(ids.count)篇。"]
+        }
+        method += ["", "摘要卡用\(small.description)，成文和核对出处用\(large.description)。"]
         let earlier = (used: draft.used, title: draft.title, text: draft.text, writer: draft.writer)
         draft.used = chosen.map { ($0.id, $0.title) }
         (draft.stage, draft.wrote) = (.running, true)
@@ -161,7 +179,7 @@ extension Workspace {
                 return try await request()
             }
             do {
-                let result = try await LongReport.write(texts, focus: focus, depth: depth, smallRoom: small.reportRoom, largeRoom: large.reportRoom,
+                let result = try await LongReport.write(texts, focus: focus, about: subject, method: method, depth: depth, smallRoom: small.longRoom, largeRoom: large.longRoom,
                                                         maker: small.description + large.description,
                                                         cards: draft.cards,
                                                         small: { prompt, most, _ in try await ask(small, prompt, most) },
@@ -202,7 +220,7 @@ extension ModelConnection {
         while true {
             try Task.checkCancellation()
             var request = try provider.request(model: model, prompt: prompt, token: credentials?(provider) ?? checkedSecret(),
-                                               maxTokens: limit, base: base, limit: reportRoom, timeout: 600)
+                                               maxTokens: limit, base: base, limit: longRoom, timeout: 600)
             if quiet, let data = request.httpBody, var body = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 if provider == .router { body["reasoning"] = ["effort": "none"] } else { body["thinking"] = ["type": "disabled"] }
                 request.httpBody = try JSONSerialization.data(withJSONObject: body)

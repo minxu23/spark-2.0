@@ -72,6 +72,9 @@ struct ModelConnection: Equatable, Sendable {
     static let researchOutput = 4000
     /// The most characters of a report's question, which holds the materials. A local model has a small window.
     var reportRoom: Int { provider == .local ? 16_000 : 60_000 }
+    /// For a long report, whose outline and opening should see every card as Spark 1.0 did. The window of a
+    /// compatible service is not known.
+    var longRoom: Int { provider == .local || provider == .compatible ? reportRoom : 150_000 }
 
     /// Asks for research suggestions. The answer is data and is checked against the materials.
     func research(_ instruction:String, _ context:String, id: UUID = UUID(), most: Int = ModelConnection.researchOutput, report: Bool = false) async throws -> String {
