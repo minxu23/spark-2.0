@@ -216,9 +216,20 @@ extension ResearchPipeline {
         // in. A paraphrase of a passed one is recognised by its cards.
         // So is a piece of one: a rewrite that splits a passed entry into
         // sentences must not append them after it.
-        var candidates = new.observations.filter { entry in
-            let text = substance(entry.text)
-            return !passed.contains { substance($0.text).contains(text) }
+        // Sentence by sentence, against all passed entries together: a rewrite
+        // that joins two of them is still nothing new.
+        var candidates = new.observations.compactMap { entry -> AtomicObservationInput? in
+            let sentences = entry.text.split(omittingEmptySubsequences: true) { "。！？".contains($0) }
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            let fresh = sentences.filter { sentence in
+                !passed.contains { substance($0.text).contains(substance(sentence)) }
+            }
+            if fresh.isEmpty { return nil }
+            // A full stop inside a quotation is not a place to cut.
+            let whole = fresh.count == sentences.count || sentences.contains {
+                $0.filter { $0 == "“" }.count != $0.filter { $0 == "”" }.count
+            }
+            return whole ? entry : .init(text: fresh.map { $0 + "。" }.joined(), cardIDs: entry.cardIDs)
         }
         let unmatched = passed.filter { keep in !new.observations.contains { substance($0.text) == substance(keep.text) } }
         for keep in unmatched where candidates.count > slots {

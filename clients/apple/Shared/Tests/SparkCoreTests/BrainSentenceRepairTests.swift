@@ -158,6 +158,23 @@ import Testing
         #expect(P.wordingFaults(["一份访谈整理称，评估周期约两个月。"], sources:source).isEmpty)
     }
 
+    /// A rewrite that joins sentences of two passed entries appends nothing
+    /// that is already there.
+    @Test func aRewriteJoiningPassedEntriesAddsOnlyWhatIsNew() {
+        func paragraph(_ texts:[String], _ card:String = "F2") -> P.AtomicParagraphInput {
+            .init(kind:nil, analysisKind:"观点", observations:texts.map { .init(text:$0, cardIDs:[card]) },
+                  analysis:"推论。", dependsOn:nil)
+        }
+        let old = paragraph(["一号机功耗下降。记录限定冬季。","二号机功耗上升。","三号机停机。"], "F1")
+        let joined = P.splice(old, paragraph(["记录限定冬季。二号机功耗上升。"]), failed:["A"], counterOpen:true)
+        #expect(joined.observations.map(\.text) == old.observations.map(\.text))
+        let partly = P.splice(old, paragraph(["记录限定冬季。二号机功耗上升。四号机未测。"]), failed:["A"], counterOpen:true)
+        #expect(partly.observations.map(\.text) == old.observations.map(\.text) + ["四号机未测。"])
+        let quoted = "值班员写道：“记录限定冬季。不可外推”。"
+        let kept = P.splice(old, paragraph([quoted]), failed:["A"], counterOpen:true)
+        #expect(kept.observations.last?.text == quoted)
+    }
+
     /// A repair that returns nothing for a failed entry does not drop it, and
     /// a passed entry returned word for word claims no other rewrite.
     @Test func aRewriteCannotQuietlyDropOrSwallowAnEntry() {
