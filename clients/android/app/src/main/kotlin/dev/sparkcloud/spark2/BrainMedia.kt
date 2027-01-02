@@ -193,6 +193,10 @@ internal fun ColumnScope.BrainMedia(connection: Connection, place: Place, catego
                 }
                 SearchCapsule(query, { place.picks[prefix + "query"] = it }, if (meeting) "搜索会议或议题" else "搜索单集标题、正文或节目")
                 ShelfDirectoryTabs(place, category)
+                if (!meeting && connection.isLocal) PlainLink("收录单集") {
+                    place.want = Place.Want.EPISODE
+                    place.over = Place.Over.Add
+                }
                 Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
                     BrainTab(label, !byTalk) { place.picks.remove(prefix + "mode") }
                     BrainTab(detail, byTalk) { place.picks[prefix + "mode"] = "talk" }
