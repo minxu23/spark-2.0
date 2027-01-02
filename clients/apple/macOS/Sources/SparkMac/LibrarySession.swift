@@ -395,13 +395,13 @@ struct LibraryDialog: View {
                 Label("确认打开资料库", systemImage: "folder").font(.title2.bold())
                 VStack(alignment: .leading, spacing: 8) {
                     Text(preview.location.folder.path).textSelection(.enabled).lineLimit(4).truncationMode(.middle)
-                    Text("\(preview.files.count) 篇 Markdown　·　\(preview.attachments) 个其他文件")
+                    Text("\(preview.files.count)篇 Markdown　·　\(preview.attachments)个其他文件")
                         .font(.headline)
                     if let prefix = preview.sparkPrefix {
                         Text(prefix.isEmpty ? "已识别 Spark 内容目录" : "已识别 Spark 库，仅打开 Spark 和 output 两个目录。")
                             .foregroundStyle(prefs.accent)
                     }
-                    if preview.skipped > 0 { Text("已排除 \(preview.skipped) 项").foregroundStyle(Theme.muted) }
+                    if preview.skipped > 0 { Text("已排除\(preview.skipped)项").foregroundStyle(Theme.muted) }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
                     .background(Theme.sidebar, in: .rect(cornerRadius: 10))
                 if preview.files.isEmpty {
@@ -438,7 +438,7 @@ struct LibraryActions: View {
     var body: some View {
         if let local = session.workspace.local {
             Text(local.location.folder.path).textSelection(.enabled).lineLimit(3).truncationMode(.middle)
-            Text("本机 · \(local.articles.count) 篇资料 · 跳过 \(local.skipped) 项").foregroundStyle(Theme.muted)
+            Text("本机 · \(local.articles.count)篇资料 · 跳过\(local.skipped)项").foregroundStyle(Theme.muted)
             Text("新笔记与阅读进度保存在本机，返回示例库后仍保留。").font(.caption).foregroundStyle(.secondary)
             Button("刷新资料库") { session.refresh() }.tint(nil)
         }

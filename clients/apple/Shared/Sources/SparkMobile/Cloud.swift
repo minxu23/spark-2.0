@@ -118,7 +118,7 @@ extension Connection {
         // Until the list has come nobody knows it.
         guard guests.last != nil || guests.tally.all > 0 else { return "" }
         func words(_ number: Int) -> String { number.formatted(.number.locale(Locale(identifier: "zh-Hans"))) }
-        return guests.tally.new > 0 ? words(guests.tally.new) + " 篇新" : words(guests.tally.all) + " 篇"
+        return guests.tally.new > 0 ? words(guests.tally.new) + "篇新" : words(guests.tally.all) + "篇"
     }
 
     /// What the page 「云端」 shows. Nil without a service.

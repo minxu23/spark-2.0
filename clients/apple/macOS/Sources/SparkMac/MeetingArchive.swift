@@ -12,7 +12,7 @@ extension ShelfPage {
                     ScrollView(.horizontal) {
                         HStack {
                             ForEach(index.years, id: \.self) { year in
-                                link(year.isEmpty ? "年份未知" : year + " 年") {
+                                link(year.isEmpty ? "年份未知" : year + "年") {
                                     proxy.scrollTo("year:" + year, anchor: .top)
                                 }
                             }
@@ -32,7 +32,7 @@ extension ShelfPage {
                             Text("按年份浏览").fontWeight(.semibold)
                             ScrollView {
                                 ForEach(index.years, id: \.self) { year in
-                                    railItem(year.isEmpty ? "年份未知" : year + " 年", grouped[year]?.count ?? 0, on: false) {
+                                    railItem(year.isEmpty ? "年份未知" : year + "年", grouped[year]?.count ?? 0, on: false) {
                                         proxy.scrollTo("year:" + year, anchor: .top)
                                     }
                                 }
@@ -48,7 +48,7 @@ extension ShelfPage {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("会议系列").font(.system(size: 18, weight: .bold))
-                Text("\(index.series.count) 个").foregroundStyle(Theme.muted)
+                Text("\(index.series.count)个").foregroundStyle(Theme.muted)
                 Spacer()
                 Text("各届收录篇数").foregroundStyle(Theme.muted)
             }
@@ -138,7 +138,7 @@ extension ShelfPage {
                     Text("\(count)").monospacedDigit()
                     Capsule().fill(Theme.muted.opacity(0.32)).frame(width: min(72, CGFloat(count) * 3 + 8), height: 3)
                 }.frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
-            }.help(edition).accessibilityLabel("\(edition)，\(count) 篇资料")
+            }.help(edition).accessibilityLabel("\(edition)，\(count)篇资料")
         } else { Text("—").foregroundStyle(Theme.muted) }
     }
 }

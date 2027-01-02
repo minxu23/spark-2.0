@@ -99,7 +99,7 @@ struct DiscussionView: View {
                     .buttonStyle(RoomyButton()).fontWeight(.semibold)
                     .disabled(discussion.isBusy || discussion.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            Text(simplified: discussion.assistant.choice.map { "发给 \($0.model)，可能产生费用。" } ?? "还没有选模型，发送前先选一个。").font(.meta).foregroundStyle(Color.tone(.muted))
+            Text(simplified: discussion.assistant.choice.map { "发给\($0.model)，可能产生费用。" } ?? "还没有选模型，发送前先选一个。").font(.meta).foregroundStyle(Color.tone(.muted))
         }
         .foregroundStyle(Color.tone(.ink))
         .frame(maxWidth: 666).padding(.horizontal, 21).padding(.vertical, 10).frame(maxWidth: .infinity)

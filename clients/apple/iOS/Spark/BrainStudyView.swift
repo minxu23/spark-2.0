@@ -162,7 +162,7 @@ struct StudyWorkspace: View {
         }
         .sheet(isPresented: $choosing) { ModelSheet(assistant: episodes.assistant) {} }
         .confirmationDialog(
-            t("将选中的 \(selected.count) 篇标题和所示摘录、研究框架、切磋内容与生成稿发给 \(approved?.title ?? "")，最多 \(limit) 次调用，可能产生费用。",
+            t("将选中的\(selected.count)篇标题和所示摘录、研究框架、切磋内容与生成稿发给 \(approved?.title ?? "")，最多\(limit)次调用，可能产生费用。",
               "Send \(selected.count) titles and selected excerpts, the plan, discussion and generated text to \(approved?.title ?? "") for up to \(limit) calls. Charges may apply."),
             isPresented: $confirmation, titleVisibility: .visible
         ) {
@@ -371,7 +371,7 @@ struct StudyWorkspace: View {
                     }
                 }.buttonStyle(RoomyButton()).disabled(desk.lookupWords.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            Button(t("查证原段 · 已选 \(included.count) 篇", "Check passages · \(included.count) selected")) {
+            Button(t("查证原段 · 已选\(included.count)篇", "Check passages · \(included.count) selected")) {
                 if search.isEmpty { search = frame.draft.isEmpty ? frame.question : frame.draft }
                 desk.show(.materials)
             }
@@ -433,7 +433,7 @@ struct StudyWorkspace: View {
                     Toggle(t("检查联合引文与可替代来源", "Check jointly supporting and alternative sources"),isOn:$joint)
                 }
             }
-            Stepper(t("报告调用上限 \(limit) 次", "Call limit: \(limit)"), value: $limit, in: 8...256, step: 8)
+            Stepper(t("报告调用上限\(limit)次", "Call limit: \(limit)"), value: $limit, in: 8...256, step: 8)
             if episodes.assistant.choice == nil {
                 Button(t("选择助手与模型", "Choose a model")) { choosing = true }.buttonStyle(RoomyButton())
             }
@@ -477,7 +477,7 @@ struct StudyWorkspace: View {
         if archive == nil {
             Button(t("从书架选材", "Choose sources")) { desk.choosingSources = true }.buttonStyle(RoomyButton())
         }
-        StudyHeading(text: t("从书架选材 · 已选 \(included.count) 篇", "Library · \(included.count) selected"))
+        StudyHeading(text: t("从书架选材 · 已选\(included.count)篇", "Library · \(included.count) selected"))
         StudyField(title: t("查本机正文，多个检索词用空格分开", "Search local articles with space-separated terms"), value: $search, lines: 1)
         StudyActions {
             Button(t("查证原段", "Find passages")) { find() }.buttonStyle(StudyAction())

@@ -49,12 +49,12 @@ struct LibraryPortabilityPanel: View {
                 LabeledContent("将导出的订阅", value: "\(confirmed.count) / \(item.contents.definitions.count)")
                 rows(item.contents.definitions, requiresConfirmation: true)
             case .merge(_, let plan):
-                Text("将新增 \(plan.additions.count) 个订阅，保留 \(plan.duplicates) 个同源订阅。新增订阅的自动刷新和自动下载均关闭。")
+                Text("将新增\(plan.additions.count)个订阅，保留\(plan.duplicates)个同源订阅。新增订阅的自动刷新和自动下载均关闭。")
                 Text(plan.adoptIdentity == nil ? "当前资料库保留自己的 UUID。" : "当前资料库将采用迁移包中的 UUID。")
                 rows(plan.additions)
             }
             if item.contents.omitted > 0 {
-                Text("已跳过 \(item.contents.omitted) 个订阅。未知子域、其他不符合迁移条件的地址或格式，以及重复订阅均会跳过。")
+                Text("已跳过\(item.contents.omitted)个订阅。未知子域、其他不符合迁移条件的地址或格式，以及重复订阅均会跳过。")
                     .foregroundStyle(.secondary)
             }
             if !message.isEmpty { Text(message).textSelection(.enabled) }
@@ -165,7 +165,7 @@ struct LibraryPortabilityPanel: View {
         do {
             try state().apply(contents, plan: plan, from: source)
             preview = nil
-            message = "已新增 \(plan.additions.count) 个订阅。"
+            message = "已新增\(plan.additions.count)个订阅。"
             if plan.adoptIdentity != nil { message += "已采用迁移包中的资料库 UUID。" }
         } catch is DecodingError {
             message = "迁移包格式无效，请重新选择并预览。"

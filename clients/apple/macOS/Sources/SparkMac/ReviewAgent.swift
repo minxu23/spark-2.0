@@ -137,10 +137,10 @@ import Foundation
                 return "[\(label)] "+row.1
             }.joined(separator:"\n")
             if excerpts.isEmpty {allowed.insert(articleID)}
-            return "资料 \(articleID) \(item.title.prefix(140))\n" + reason + "\(item.summary.prefix(200))\n批注 \(notes.prefix(600))\n"+(excerpts.isEmpty ? "[\(articleID)] "+String(item.summary.prefix(200)) : body)
+            return "资料\(articleID) \(item.title.prefix(140))\n" + reason + "\(item.summary.prefix(200))\n批注 \(notes.prefix(600))\n"+(excerpts.isEmpty ? "[\(articleID)] "+String(item.summary.prefix(200)) : body)
         }.joined(separator:"\n\n")
         guard context.count <= 24000 else {throw LibraryWriter.Failure("材料太长，请减少所选资料。")}
-        progress("3 / 4　综合 \(items.count) 篇资料")
+        progress("3 / 4　综合\(items.count)篇资料")
         let guidance = materials.reasons.isEmpty ? "" : "\n对照关联资料与原选材的证据。关联线索仅用于检索，结论须引用正文，避免将同一研究重复计为独立证据。"
         let research = deepResearch
             ? "\n写一份结构化研究分析，比较各来源的证据强弱、分歧和局限，列出待核实的问题。"

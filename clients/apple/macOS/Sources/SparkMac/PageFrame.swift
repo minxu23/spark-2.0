@@ -350,7 +350,7 @@ struct PageTabs: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(name).accessibilityValue(count > 0 ? "\(count) 篇未读" : "")
+                .accessibilityLabel(name).accessibilityValue(count > 0 ? "\(count)篇未读" : "")
                 .accessibilityAddTraits(isOn ? .isSelected : [])
                 .accessibilityIdentifier("page.tab." + name)
             }

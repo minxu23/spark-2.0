@@ -148,13 +148,13 @@ final class InvestmentIntake {
             guard let entry = store.entry(id) else { continue }
             let name = "「" + entry.project.info.name + "」", materials = chosen.count(where: \.isMaterial)
             let room = InvestmentLimits.materials - entry.project.availableMaterials.count
-            if materials > room { plan.excess.append(name + "最多放 \(InvestmentLimits.materials) 份材料，还能放 \(max(0, room)) 份，现在选了 \(materials) 份。") }
-            if chosen.reduce(0, { $0 + $1.file.bytes }) + (held[id] ?? 0) > InvestmentLimits.totalTextBytes { plan.excess.append(name + "的正文合计会超过 64 MB。") }
+            if materials > room { plan.excess.append(name + "最多放\(InvestmentLimits.materials)份材料，还能放\(max(0, room))份，现在选了\(materials)份。") }
+            if chosen.reduce(0, { $0 + $1.file.bytes }) + (held[id] ?? 0) > InvestmentLimits.totalTextBytes { plan.excess.append(name + "的正文合计会超过64 MB。") }
             let tables = chosen.compactMap { item in item.table.map { (name: item.file.name, table: $0) } }
             guard !tables.isEmpty else { continue }
             let merge = InvestmentTable.merge(tables, into: entry.project, confirmed: confirmed)
             plan.figures[id] = merge
-            if entry.project.currentRecords.count + merge.changes.count > InvestmentLimits.records { plan.excess.append(name + "的记录会超过 \(InvestmentLimits.records) 条。") }
+            if entry.project.currentRecords.count + merge.changes.count > InvestmentLimits.records { plan.excess.append(name + "的记录会超过\(InvestmentLimits.records)条。") }
         }
         return plan
     }
@@ -205,7 +205,7 @@ final class InvestmentIntake {
                 } else { try await store(item, entry) }
             } catch let failure {
                 let partial = failure as? Partial, error = partial?.cause ?? failure, offline = InvestmentStore.isOffline(error)
-                items[index].outcome = .failed((partial.map { "先放入了 \($0.stored) 个数值，后面的没有放入。" } ?? "")
+                items[index].outcome = .failed((partial.map { "先放入了\($0.stored)个数值，后面的没有放入。" } ?? "")
                     + (offline ? "没有收到服务的答复。" : InvestmentMessage.text(error, store.entry(item.project)?.project)))
                 if offline { interruption = "连不上服务，后面的没有再试。恢复后可以再导入一次，已经放入的不会重复。"; break }
                 if (error as? InvestmentProblem)?.reason == "storage_full" { interruption = "服务器的存储空间不足，后面的没有再试。请联系管理员。之后可以再导入一次，已经放入的不会重复。"; break }
@@ -245,12 +245,12 @@ final class InvestmentIntake {
             stored += part.count { $0.type == "observation" }
             rest = rest.dropFirst(part.count)
         }
-        let more = [own.same > 0 ? "\(own.same) 个已有" : nil, left.isEmpty ? nil : "\(left.count) 处没有导入"].compactMap { $0 }.map { "，" + $0 }.joined()
-        return stored > 0 ? .stored("新增 \(stored) 个数值" + more) : .skipped("没有新的数值" + more)
+        let more = [own.same > 0 ? "\(own.same)个已有" : nil, left.isEmpty ? nil : "\(left.count)处没有导入"].compactMap { $0 }.map { "，" + $0 }.joined()
+        return stored > 0 ? .stored("新增\(stored)个数值" + more) : .skipped("没有新的数值" + more)
     }
 
     var summary: String {
         let stored = items.count { $0.outcome?.isStored == true }, failed = items.count { $0.outcome?.isFailed == true }
-        return "放入 \(stored) 个文件" + (failed > 0 ? "，\(failed) 个失败" : "") + "。" + interruption
+        return "放入\(stored)个文件" + (failed > 0 ? "，\(failed)个失败" : "") + "。" + interruption
     }
 }

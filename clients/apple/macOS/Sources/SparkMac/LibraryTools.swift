@@ -367,7 +367,7 @@ struct LibraryTools:View {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(importedFrom).font(.system(size: 15, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                                Text(Int64(imported.body.utf8.count).formatted(.byteCount(style: .file)) + "，约 \(imported.body.count) 字").font(.callout).foregroundStyle(Theme.muted)
+                                Text(Int64(imported.body.utf8.count).formatted(.byteCount(style: .file)) + "，约\(imported.body.count)字").font(.callout).foregroundStyle(Theme.muted)
                             }
                             Spacer()
                             Button("移除") { self.imported = nil }.buttonStyle(.link)
@@ -451,7 +451,7 @@ struct LibraryTools:View {
                 Button("下载论文 PDF") { fetchAttachment(false) }
                 Menu("已授权的 YouTube 内容") {
                     Button("读取字幕"){fetchAttachment(true)}
-                    Button("保存视频和可用字幕（最多 120 MiB）"){fetchAttachment(true,includeVideo:true)}
+                    Button("保存视频和可用字幕（最多120 MiB）"){fetchAttachment(true,includeVideo:true)}
                 }.fixedSize()
             }.disabled(drafts.capture.address.isEmpty || isFilled)
             Toggle("保存正文图片", isOn: $keepImages).disabled(drafts.capture.address.isEmpty)
@@ -504,7 +504,7 @@ struct LibraryTools:View {
             .disabled(saving).font(.system(size:14,design:.monospaced)).padding(8)
             .background(.background,in:RoundedRectangle(cornerRadius:8))
         HStack {
-            Text("\(draft.count) 字").foregroundStyle(.secondary)
+            Text("\(draft.count)字").foregroundStyle(.secondary)
             if jobs.holdsLibrary {
                 Text("正在处理其他任务，结束后才能写回。草稿保留在这里。")
                     .font(.callout).foregroundStyle(Theme.muted)

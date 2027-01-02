@@ -33,10 +33,10 @@ struct ServiceAttachments: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .capacity: "图片和附件最多 32 件，合计不能超过这个服务的上限。请去掉一些。"
+            case .capacity: "图片和附件最多32件，合计不能超过这个服务的上限。请去掉一些。"
             case .name: "附件名称无效或重复。请核对文件名。"
             case .invalidData: "服务返回了无效附件，或所选附件为空。"
-            case .checksum: "附件 SHA-256 校验失败。请重新预览。"
+            case .checksum: "附件 SHA-256校验失败。请重新预览。"
             case .unsafeFile: "请选取普通文件。文件可能已被替换，或位于受保护的位置。"
             case .photo: "有照片无法读取，不能转成 JPEG。请换一张，或关闭转换后发送原件。"
             }
@@ -237,7 +237,7 @@ struct ServiceAttachments: Sendable {
         let rows = zip(items,bundle.files).map { item,file in
             let name = item.label.unicodeScalars.map { "&#\($0.value);" }.joined()
             let target = bundle.folder + "/" + file.name
-            return "- [\(name)](<\(target)>) · \(file.size) 字节"
+            return "- [\(name)](<\(target)>) · \(file.size)字节"
         }
         return "\n\n## 服务同步附件\n\n" + rows.joined(separator:"\n") + "\n"
     }

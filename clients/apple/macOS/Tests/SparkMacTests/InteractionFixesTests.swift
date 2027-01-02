@@ -126,7 +126,7 @@ import Testing
         let link = ServiceLink(api: api, info: info), model = RemoteSubscriptionModel()
         try await model.load(link, check: ["s"])
         let source = try #require(model.inbox?.sources.first)
-        #expect(model.inbox?.isChecking(source) == true && model.notice.contains("1 个来源仍在后台检查"))
+        #expect(model.inbox?.isChecking(source) == true && model.notice.contains("1个来源仍在后台检查"))
         // A saved plan stays until the person is done with it.
         model.saved = "p"
         await model.followChecks(link)

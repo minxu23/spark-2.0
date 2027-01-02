@@ -39,8 +39,7 @@ globalThis.createShelf = host => {
   const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
   const midnight = () => new Date().setHours(0, 0, 0, 0) / 1000;
   const yesterday = () => { const day = new Date(); day.setHours(0, 0, 0, 0); return day.setDate(day.getDate() - 1) / 1000; };
-  const dateOf = (day, more = {}) => day.toLocaleDateString("zh-CN", { ...(day.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }), month: "long", day: "numeric", ...more })
-    .replace(/(\d+)月(\d+)日/, "$1 月 $2 日");
+  const dateOf = (day, more = {}) => day.toLocaleDateString("zh-CN", { ...(day.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }), month: "long", day: "numeric", ...more });
   const narrowed = () => Object.entries(chosen).some(([name, value]) => !passive.includes(name) && value);
   // The part of the choice that makes it a page of its own. The rest narrows this page.
   const base = () => Object.hasOwn(lists, chosen.list) ? { list: chosen.list } : root === "source" && chosen.source ? { source: chosen.source } :
@@ -128,7 +127,7 @@ globalThis.createShelf = host => {
         if (active !== ticket) return;
         const next = namesIn(fields).filter(other => other !== name);
         if (add) next.push(name);
-        if (next.length > mostPins) return notify(`最多固定 ${mostPins} 个来源，请先取消几个。`, true);
+        if (next.length > mostPins) return notify(`最多固定${mostPins}个来源，请先取消几个。`, true);
         try {
           await post("personal_patch", { target: { kind: "preferences" }, baseVersion: version, set: { pins: next }, remove: [], request: crypto.randomUUID() });
           if (active !== ticket) return;
@@ -221,7 +220,7 @@ globalThis.createShelf = host => {
     const paused = host.paused();
     const stopped = paused.length ? `<section><div class="side-head"><h2>未定期更新</h2></div>${paused.slice(0, shownPaused).map(source =>
       `<div class="side-item"><span>${esc(source.name)}</span> <button type="button" class="link" data-action="shelf-resume" data-value="${esc(source.id)}" aria-label="每天更新 ${esc(source.name)}">每天更新</button></div>`).join("")}
-      ${paused.length > shownPaused ? `<p>${button(`全部 ${paused.length} 个`, "view", "sources", "link")}</p>` : ""}</section>` : "";
+      ${paused.length > shownPaused ? `<p>${button(`全部${paused.length}个`, "view", "sources", "link")}</p>` : ""}</section>` : "";
     host.fillColumn(sideList("最近打开", (home?.recent ?? []).filter(host.readable)) + stopped);
     if (!origins) return originsError ? `<div class="empty"><p role="status">${esc(originsError)}</p><div class="actions">${button("重试", "shelf-sources")}</div></div>` :
       '<p class="empty muted" role="status">正在读取来源…</p>';
@@ -230,13 +229,13 @@ globalThis.createShelf = host => {
     const tab = name => `<button type="button" data-action="shelf-origin" data-value="${esc(name)}" aria-pressed="${originCategory === name}">${esc(name || "全部")}</button>`;
     const rows = origins.filter(entry => !originCategory || entry.category === originCategory);
     const off = new Set(paused.map(source => source.name));
-    const rules = can("folding") ? `<p>${button("导入 1.0 的合订规则", "shelf-rules", "", "link")}</p>` : "";
+    const rules = can("folding") ? `<p>${button("导入1.0的合订规则", "shelf-rules", "", "link")}</p>` : "";
     return `<div class="shelf-page">${undoLine()}${kinds.length > 1 ? `<div class="shelf-tabs" role="group" aria-label="分类">${["", ...kinds].map(tab).join("")}</div>` : ""}
-      <div class="page-status"><span>${rows.length} 个来源</span>${add}</div>
+      <div class="page-status"><span>${rows.length}个来源</span>${add}</div>
       <section class="reading-list" aria-labelledby="workspace-title">${rows.map(entry => `<div class="row shelf-row"><div class="title">
         <h3>${button(entry.name, "shelf-source", entry.name, "open")}</h3>
         <p class="excerpt">最新：${opener(entry.latest, entry.latest.title || "未命名")}</p>
-        <small>${[entry.category || "未分类", `${entry.count} 篇`, entry.unread ? `${entry.unread} 篇未读` : "", off.has(entry.name) ? "仅手动更新" : ""].filter(Boolean).map(esc).join("，")}</small></div></div>`).join("") ||
+        <small>${[entry.category || "未分类", `${entry.count}篇`, entry.unread ? `${entry.unread}篇未读` : "", off.has(entry.name) ? "仅手动更新" : ""].filter(Boolean).map(esc).join("，")}</small></div></div>`).join("") ||
         '<p class="empty muted">还没有订阅带来的资料。</p>'}</section>${rules}</div>`;
   }
 
@@ -256,7 +255,7 @@ globalThis.createShelf = host => {
 
   function row(item) {
     const sharing = host.sharing(item);
-    const facts = [kindOf(item), item.source, when(item.updated), item.notes > 0 ? `${item.notes} 条笔记` : "", sharing].filter(Boolean);
+    const facts = [kindOf(item), item.source, when(item.updated), item.notes > 0 ? `${item.notes}条笔记` : "", sharing].filter(Boolean);
     return `<div class="row shelf-row${item.read ? " read" : ""}">
       <div class="title"><h3>${opener(item, item.title || "未命名")}</h3>
         ${item.summary ? `<p class="excerpt">${esc(item.summary)}</p>` : ""}
@@ -270,7 +269,7 @@ globalThis.createShelf = host => {
     return `<div class="shelf-tabs" role="group" aria-label="分类">${["", ...shownCategories()].map(name => {
       const unread = name ? entryOf(name)?.unread : facets?.lists?.unread;
       return `<button type="button" data-action="shelf-category" data-value="${name}" aria-pressed="${chosen.category === name}">${nameOf(name)}${
-        unread ? `<small>${unread}<span class="unseen"> 篇未读</span></small>` : ""}</button>`;
+        unread ? `<small>${unread}<span class="unseen">篇未读</span></small>` : ""}</button>`;
     }).join("")}</div>`;
   }
   const entryOf = name => facets?.categories.find(entry => entry.name === (name === "none" ? "" : name));
@@ -300,7 +299,7 @@ globalThis.createShelf = host => {
       only.source ? facets.sources.find(entry => entry.name === only.source)?.count : only.owned ? facets.total - facets.mine : facets.total;
     const count = total ?? (page.next || page.cursors.length > 1 ? null : page.items.length);
     const unread = !only ? 0 : only.category ? entryOf(only.category)?.unread : Object.keys(only).length ? 0 : facets?.lists?.unread;
-    return [page.query && `「${page.query}」`, count === null ? "" : `${count} 篇`, unread ? `${unread} 篇未读` : ""].filter(Boolean).join("，");
+    return [page.query && `「${page.query}」`, count === null ? "" : `${count}篇`, unread ? `${unread}篇未读` : ""].filter(Boolean).join("，");
   }
 
   function status(page) {
@@ -325,14 +324,14 @@ globalThis.createShelf = host => {
     const shown = issued ? [edition] : items;
     host.fillColumn(sideList("本期内容", shown));
     const waiting = host.waiting();
-    const more = waiting ? `<p>${button(`${waiting} 条新内容等你挑选`, "attention", "", "link")}</p>` : "";
+    const more = waiting ? `<p>${button(`${waiting}条新内容等你挑选`, "attention", "", "link")}</p>` : "";
     const back = `<div class="actions">${button("读完，返回今天", "view", "today")}</div>`;
     if (issued) return `<div class="shelf-page"><section class="brief" aria-label="今日简报">
       <p class="brief-line"><strong>${esc(edition.source || "简报")}</strong><span>${edition.read ? "读过" : when(edition.updated)}</span></p>
       <h2>${opener(edition, edition.title)}</h2><p class="excerpt">${esc(edition.summary)}</p>${more}</section>${back}</div>`;
     return `<div class="shelf-page"><section class="brief" aria-label="今日简报">
-      <p class="brief-line"><strong>${total ? `今天更新了 ${total} 篇` : "今天暂无更新"}</strong>
-        <span>${total ? unread ? `${unread} 篇没读` : "都读过了" : ""}</span></p>
+      <p class="brief-line"><strong>${total ? `今天更新了${total}篇` : "今天暂无更新"}</strong>
+        <span>${total ? unread ? `${unread}篇没读` : "都读过了" : ""}</span></p>
       ${items.map(item => `<article class="brief-item"><small>${esc(item.source || item.category || "文章")}</small>${opener(item, item.title)}
         ${item.points?.length ? `<p class="muted">原文要点</p><ul>${item.points.map(point => `<li>${esc(point)}</li>`).join("")}</ul>` :
           item.summary ? `<p class="excerpt">${esc(item.summary)}</p>` : ""}</article>`).join("")}
@@ -348,8 +347,8 @@ globalThis.createShelf = host => {
     const waiting = host.waiting(), known = facets?.lists ? facets.categories.every(entry => Number.isInteger(entry.unread)) : false;
     // Reports are the person's own.
     const unread = known ? facets.categories.reduce((sum, entry) => sum + (entry.name === "报告" ? 0 : entry.unread), 0) : facets?.lists?.unread;
-    return `<div class="page-status"><span>${esc(dateOf(new Date()))}${unread === undefined ? "" : unread ? `，${unread} 篇未读` : facets.total ? "，全部已读" : "，暂无资料"}</span>
-      <div class="actions">${waiting ? button(`${waiting} 条待挑选`, "attention", "", "link") : ""}${can("brief") ? button("今日简报", "view", "brief", "link") : ""}</div></div>`;
+    return `<div class="page-status"><span>${esc(dateOf(new Date()))}${unread === undefined ? "" : unread ? `，${unread}篇未读` : facets.total ? "，全部已读" : "，暂无资料"}</span>
+      <div class="actions">${waiting ? button(`${waiting}条待挑选`, "attention", "", "link") : ""}${can("brief") ? button("今日简报", "view", "brief", "link") : ""}</div></div>`;
   }
 
   const resumeCard = item => `<section class="resume" aria-label="继续阅读"><h2>继续阅读</h2><h3>${opener(item, item.title || "未命名")}</h3>
@@ -360,7 +359,7 @@ globalThis.createShelf = host => {
   const sideList = (name, items, tool = "") => items.length ? `<section><div class="side-head"><h2>${name}</h2>${tool}</div>${items.map(small).join("")}</section>` : "";
 
   const categoryList = () => facets && host.canOpen("shelf") ? `<section><div class="side-head"><h2>分类</h2></div>${shownCategories().map(name =>
-    `<button type="button" class="side-line" data-action="shelf-go" data-value="${name}"><span>${nameOf(name)}</span><small>${entryOf(name)?.unread ? `${entryOf(name).unread} 篇未读` : ""}</small></button>`).join("")}</section>` : "";
+    `<button type="button" class="side-line" data-action="shelf-go" data-value="${name}"><span>${nameOf(name)}</span><small>${entryOf(name)?.unread ? `${entryOf(name).unread}篇未读` : ""}</small></button>`).join("")}</section>` : "";
 
   // Three ways to begin when nothing is there yet.
   const beginnings = () => {
@@ -420,7 +419,7 @@ globalThis.createShelf = host => {
       const fresh = members.filter(item => !item.read).length;
       return `<button type="button" class="tray-line" data-action="shelf-tray" data-value="${esc(id)}" aria-expanded="${open}">
         ${icon(short ? "short" : "column")}<strong>${esc(foldName(fold))}</strong><span class="tray-peek">${esc(members.slice(0, 3).map(item => item.title).join(" · "))}</span>
-        ${fresh ? `<small class="fresh">${fresh} 新</small>` : ""}<small>${members.length} ${short ? "条" : "篇"}</small></button>
+        ${fresh ? `<small class="fresh">${fresh}新</small>` : ""}<small>${members.length}${short ? "条" : "篇"}</small></button>
         ${open ? `<div class="tray-open">${members.map(item => `<div class="tray-item${item.read ? " read" : ""}">${opener(item, item.title || "未命名")}
           <small>${esc([item.source, when(item.updated)].filter(Boolean).join(" · "))}</small></div>`).join("")}
           <div class="tray-foot">${fresh && can("markRead") && host.marks() ? `<button type="button" class="link" data-action="shelf-tray-read" data-value="${esc(JSON.stringify(members.map(item => [item.kind, item.id])))}">全部标为已读</button>` : ""}
@@ -558,9 +557,9 @@ globalThis.createShelf = host => {
 
   // Spark 1.0 kept its rules in the library, at Spark/.organize-rules.json. Those that go by a title become columns.
   function importRules() {
-    host.modal("导入 1.0 的合订规则", `<form id="rules-form">
+    host.modal("导入1.0的合订规则", `<form id="rules-form">
       <label>规则文件 <input type="file" name="file" accept=".json,application/json" required></label>
-      <p class="muted">文件在 1.0 资料库的 Spark 文件夹里，名为 .organize-rules.json。在选择窗口按 ⌘⇧. 显示隐藏文件。</p></form>`,
+      <p class="muted">文件在1.0资料库的 Spark 文件夹里，名为 .organize-rules.json。在选择窗口按 ⌘⇧. 显示隐藏文件。</p></form>`,
       button("取消", "close") + '<button type="submit" class="primary" form="rules-form">导入</button>');
   }
 
@@ -589,12 +588,12 @@ globalThis.createShelf = host => {
       rules = JSON.parse(await file.text()).rules;
       if (!Array.isArray(rules)) throw new Error("no rules");
     } catch {
-      return notify("这个文件不是 1.0 的合订规则。", true);
+      return notify("这个文件不是1.0的合订规则。", true);
     }
     const { entries, skipped } = columnsFrom(rules, [...new Set([...host.subscribed(), ...(facets?.sources ?? []).map(({ name }) => name)])]);
     host.close();
     if (!entries.length) return notify("没有能导入的规则。", true);
-    addColumns(entries, `已导入 ${rules.length - skipped} 条规则${skipped ? `，${skipped} 条用不上` : ""}`);
+    addColumns(entries, `已导入${rules.length - skipped}条规则${skipped ? `，${skipped}条用不上` : ""}`);
   }
 
   document.addEventListener("submit", event => {
@@ -625,10 +624,10 @@ globalThis.createShelf = host => {
       const digest = host.capabilities()?.digests === true && ["播客", "会议"].includes(chosen.category) ?
         button(chosen.category === "会议" ? "大会总结" : "节目总结与专题", "digests", JSON.stringify([chosen.category, entry.name])) : "";
       return entry ? `<div class="series-head">${button(`‹ 全部${name}`, "shelf-series", "", "link")}
-        <p><strong>${esc(entry.name)}</strong> <span class="muted">共 ${entry.count} ${unit}</span></p>${digest}${pinButton(entry.name)}</div>` : "";
+        <p><strong>${esc(entry.name)}</strong> <span class="muted">共${entry.count}${unit}</span></p>${digest}${pinButton(entry.name)}</div>` : "";
     }
     const shown = allSeries ? found : found.slice(0, firstSeries);
-    return `<section class="series" aria-label="${name}"><h2>${name} <small class="muted">${found.length} ${measure}</small></h2>
+    return `<section class="series" aria-label="${name}"><h2>${name} <small class="muted">${found.length}${measure}</small></h2>
       <ul>${shown.map(entry => {
         // The year of a conference stands apart from its name, as on a book.
         const year = chosen.category === "会议" ? /(?:19|20)\d{2}(?!\d)/.exec(entry.name)?.[0] ?? "" : "";
@@ -636,8 +635,8 @@ globalThis.createShelf = host => {
         const cover = [...entry.name].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)) % covers, 0);
         return `<li><button type="button" data-action="shelf-series" data-value="${esc(entry.name)}" title="${esc(entry.name)}">
           <span class="cover" data-cover="${cover}" aria-hidden="true"><b>${esc(words)}</b>${year ? `<i>${year}</i>` : ""}</span>
-          <span class="series-name">${esc(entry.name)}</span><small class="muted">${entry.count} ${unit}</small></button></li>`;
-      }).join("")}</ul>${found.length > shown.length ? button(`全部 ${found.length} ${measure}`, "shelf-all-series", "", "link") : ""}</section>`;
+          <span class="series-name">${esc(entry.name)}</span><small class="muted">${entry.count}${unit}</small></button></li>`;
+      }).join("")}</ul>${found.length > shown.length ? button(`全部${found.length}${measure}`, "shelf-all-series", "", "link") : ""}</section>`;
   }
 
   const weekTool = () => canWeek() ? `<div class="series-head"><p class="muted">把本周收录的资料按分类摘录成一篇，不调用模型。</p>
@@ -749,7 +748,7 @@ globalThis.createShelf = host => {
       if (active !== ticket) return;
       // The list may have been read again since the click.
       for (const item of items) Object.assign(host.find(item.kind, item.id) ?? {}, { read: true });
-      notify(`已把 ${items.length} 篇标为已读。`);
+      notify(`已把${items.length}篇标为已读。`);
       loadFacets();
       if (brief) loadBrief();
     } catch (error) {
@@ -789,8 +788,8 @@ globalThis.createShelf = host => {
       groups.set(name, [...(groups.get(name) ?? []), item]);
     }
     const order = ["信息", "播客", "会议", "论文", "剪藏", "随手记", "未分类"];
-    return `生成时间：${new Date().toLocaleString("zh-CN", { dateStyle: "long", timeStyle: "short" })}。${more ? `本周收录或修改超过 ${items.length} 篇，只统计最近的这些` : `本周共收录或修改 ${items.length} 篇`}，每类列出最近 ${weekRows} 篇。\n\n` +
-      [...groups].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)).map(([name, entries]) => `## ${name} · ${entries.length} 篇\n\n` + entries.slice(0, weekRows).map(item =>
+    return `生成时间：${new Date().toLocaleString("zh-CN", { dateStyle: "long", timeStyle: "short" })}。${more ? `本周收录或修改超过${items.length}篇，只统计最近的这些` : `本周共收录或修改${items.length}篇`}，每类列出最近${weekRows}篇。\n\n` +
+      [...groups].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)).map(([name, entries]) => `## ${name} · ${entries.length}篇\n\n` + entries.slice(0, weekRows).map(item =>
         [`### ${plain([...item.title].slice(0, 160).join("")) || "未命名"}`, plain([...(item.summary ?? "")].slice(0, 300).join("")), plain([item.source, new Date(item.updated * 1000).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })].filter(Boolean).join(" · "))]
           .filter(Boolean).join("\n\n")).join("\n\n")).join("\n\n") + "\n";
   }
@@ -811,7 +810,7 @@ globalThis.createShelf = host => {
     const pad = number => String(number).padStart(2, "0");
     const title = `周复盘：${start.getFullYear()}年${start.getMonth() + 1}月${start.getDate()}日`;
     // Written before the name changed, it still counts.
-    const earlier = `本周复盘 ${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
+    const earlier = `本周复盘${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
     const held = $("main-list").contains(document.activeElement);
     writing = true;
     redraw();

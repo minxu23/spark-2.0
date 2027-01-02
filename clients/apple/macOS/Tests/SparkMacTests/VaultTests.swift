@@ -198,7 +198,7 @@ struct VaultTests {
         for _ in 0..<5 { await session.unlock("wrong") }
         let again = VaultSession(near: root, weakest: 1000, now: { time })
         await again.unlock(VaultFixture.password)
-        #expect(!again.unlocked && again.message.contains("30 秒"))
+        #expect(!again.unlocked && again.message.contains("30秒"))
         time += .seconds(30)
         await again.unlock(VaultFixture.password)
         #expect(again.unlocked)
@@ -242,9 +242,9 @@ struct VaultTests {
     }
 
     @Test func aHiddenPasswordIsDescribedWithoutShowingIt() {
-        #expect(VaultSession.describe("sample-Pass 1") == "已输入 13 个字符")
+        #expect(VaultSession.describe("sample-Pass 1") == "已输入13个字符")
         #expect(VaultSession.describe("pass ").hasSuffix("开头或结尾有空格"))
-        #expect(VaultSession.describe("ｐass中").contains("有 2 个不是英文键盘的字符"))
+        #expect(VaultSession.describe("ｐass中").contains("有2个不是英文键盘的字符"))
         #expect(!VaultSession.describe("secret中").contains("secret"))
     }
 }

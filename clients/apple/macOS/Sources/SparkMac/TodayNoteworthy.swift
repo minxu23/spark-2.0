@@ -24,7 +24,7 @@ struct TodayNoteworthy: View {
         let rows = watch.openJudgements(hidden: hidden).compactMap { one in articles[one.source].map { Row.judgement(one, $0) } }
             + watch.due().map(Row.due) + watch.items(hidden: hidden).compactMap { one in articles[one.local].map { Row.item(one, $0) } }
         if !rows.isEmpty {
-            PageHeading(text: "值得关注") { if rows.count > 5 { PageLink(all ? "收起" : "全部 \(rows.count) 条") { all.toggle() } } }
+            PageHeading(text: "值得关注") { if rows.count > 5 { PageLink(all ? "收起" : "全部\(rows.count)条") { all.toggle() } } }
             ForEach(rows.prefix(all ? rows.count : 5)) { row in
                 switch row {
                 case .judgement(let one, let article):

@@ -185,7 +185,7 @@ enum InvestmentSuggest {
 
     static func estimate(_ target: ModelConnection, bytes: Int, ledger: ModelUsage.Store = ModelUsage.store) -> String {
         guard target.provider != .local else { return "本机模型，不产生费用" }
-        return worst(target, bytes: bytes, ledger: ledger).map { "最多约 " + money($0) } ?? "没有这个模型的单价，无法估计费用"
+        return worst(target, bytes: bytes, ledger: ledger).map { "最多约" + money($0) } ?? "没有这个模型的单价，无法估计费用"
     }
 
     /// A token is at least one byte, so this is never too low.
@@ -386,9 +386,9 @@ struct InvestmentSuggestSheet: View {
                 if let request {
                     Text(InvestmentSuggest.estimate(request)).foregroundStyle(Theme.muted)
                     ForEach(request.excerpts, id: \.material) { item in
-                        Text(item.title + "：" + (item.text.count < item.total ? "发送前 \(item.text.count) 字，全文 \(item.total) 字" : "全文 \(item.total) 字")).font(.callout)
+                        Text(item.title + "：" + (item.text.count < item.total ? "发送前\(item.text.count)字，全文\(item.total)字" : "全文\(item.total)字")).font(.callout)
                     }
-                    Text("还会带上 \(request.theses.count) 条判断和 \(request.metrics.count) 个指标的名称\(request.owners.isEmpty ? "" : "和所属对象")。不会发送批注、决策和其他记录。").font(.callout)
+                    Text("还会带上\(request.theses.count)条判断和\(request.metrics.count)个指标的名称\(request.owners.isEmpty ? "" : "和所属对象")。不会发送批注、决策和其他记录。").font(.callout)
                     DisclosureGroup("查看将要发送的全部内容") {
                         ScrollView {
                             Text(request.instruction + "\n\n" + request.context).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
@@ -422,9 +422,9 @@ struct InvestmentSuggestSheet: View {
             defer { work = nil }
             do {
                 let result = try await store.suggest(request, current: { workspace.jobs?.target(.report) ?? request.target })
-                let dropped = result.rejected == 0 ? "" : "另有 \(result.rejected) 条的引文或数字对不上原文，已丢弃。"
+                let dropped = result.rejected == 0 ? "" : "另有\(result.rejected)条的引文或数字对不上原文，已丢弃。"
                 if result.kept == 0 { message = "没有可用的建议。" + dropped }
-                else { store.notice = .init(project: project, text: "提取了 \(result.kept) 条建议，等你处理。" + dropped); dismiss() }
+                else { store.notice = .init(project: project, text: "提取了\(result.kept)条建议，等你处理。" + dropped); dismiss() }
             } catch is CancellationError {} catch { self.error = InvestmentMessage.text(error, store.entry(project)?.project) }
         }
     }

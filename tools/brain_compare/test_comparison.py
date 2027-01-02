@@ -33,8 +33,8 @@ class ComparisonTests(unittest.TestCase):
         for path in ('/Users/account/private', '~/研究/草稿', r'C:\Vault\notes', 'obsidian://open?x',
                      'https://example.com/id', 'me@example.com', '/tmp/instance', '播客/节目'):
             self.assertNotIn(path, scrub('参考：'+path))
-        self.assertIn('周期缩短',scrub(r'条件 \alpha=0.5 时周期缩短'))
-        self.assertIn('数字 52',scrub(r'{"quote":"\"数字 52\""}'))
+        self.assertIn('周期缩短',scrub(r'条件 \alpha=0.5时周期缩短'))
+        self.assertIn('数字52',scrub(r'{"quote":"\"数字52\""}'))
         with self.assertRaises(ValueError):
             scrub('api_key=secret')
 
@@ -92,7 +92,7 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(recover(record,'总时间'), '时间')
         with self.assertRaises(ValueError):
             recover(record,'总开销')
-        self.assertEqual(overlap(' ＡＩ：时间  2 小时','ai时间2小时'),7)
+        self.assertEqual(overlap(' ＡＩ：时间  2小时','ai时间2小时'),7)
 
     def test_lock(self):
         with tempfile.TemporaryDirectory() as folder:

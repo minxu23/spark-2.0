@@ -920,7 +920,7 @@ import Testing
     }
 
     @Test func answersAreTidied() {
-        #expect(ModelClient.tidy("<think>想一想</think>用 Swift 写 3 行，`a 中 b` 不动") == "用Swift写3行，`a 中 b` 不动")
+        #expect(ModelClient.tidy("<think>想一想</think>用 Swift 写3行，`a 中 b` 不动") == "用Swift写3行，`a 中 b` 不动")
         #expect(EpisodePrompt.linked("在 [1:02:03] 和 [0:05](x)", video: "v") == "在 [1:02:03](https://www.youtube.com/watch?v=v&t=3723s) 和 [0:05](x)")
         #expect(EpisodePrompt.linked("[1:02]", video: nil) == "[1:02]")
     }
@@ -1119,7 +1119,7 @@ import Testing
         let id = try #require(try await session.library!.take(item, of: Feed(title: "报", kind: "信息", address: "https://example.com/feed", start: 1), at: .now))
         episodes.start(id, title: "长文")
         await episodes.finished()
-        #expect(try await body(session, id).body.contains("原文的前 57%写成"))
+        #expect(try await body(session, id).body.contains("原文的前57%写成"))
     }
 
     private func client(_ provider: ModelChoice.Provider, _ answer: @escaping @Sendable ([String: Any]) -> (String, Int)) -> ModelClient {

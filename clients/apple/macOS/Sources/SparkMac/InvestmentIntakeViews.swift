@@ -23,11 +23,11 @@ struct InvestmentIntakeSheet: View {
             switch intake.phase {
             case .choosing: choosing
             case .reading:
-                ProgressView("正在读取 \(intake.progress.done) / \(intake.progress.total)", value: Double(intake.progress.done), total: Double(max(1, intake.progress.total)))
+                ProgressView("正在读取\(intake.progress.done) / \(intake.progress.total)", value: Double(intake.progress.done), total: Double(max(1, intake.progress.total)))
                 Text("只在这台 Mac 上读取和归类，不联网，也不修改原文件。").foregroundStyle(Theme.muted)
             case .ready: ready(plan)
             case .storing:
-                ProgressView(intake.stopping ? "正在完成当前这一份…" : "正在放入 \(intake.progress.done) / \(intake.progress.total)", value: Double(intake.progress.done), total: Double(max(1, intake.progress.total)))
+                ProgressView(intake.stopping ? "正在完成当前这一份…" : "正在放入\(intake.progress.done) / \(intake.progress.total)", value: Double(intake.progress.done), total: Double(max(1, intake.progress.total)))
                 outcomes
             case .finished: finished
             }
@@ -36,7 +36,7 @@ struct InvestmentIntakeSheet: View {
             case .reading: Button("停止读取") { intake.stop() }
             case .ready:
                 Button("重新选择…", action: pick)
-                Button("导入 \(plan.selected.count) 个文件") { intake.start() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
+                Button("导入\(plan.selected.count)个文件") { intake.start() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
                     .disabled(plan.selected.isEmpty || !plan.excess.isEmpty)
             case .storing: Button("停止导入") { intake.stop() }.disabled(intake.stopping)
             case .finished: Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
@@ -115,7 +115,7 @@ struct InvestmentIntakeSheet: View {
             heading("可以导入　\(usable.count)")
             tools(usable)
             LazyVStack(alignment: .leading, spacing: 0) { ForEach(usable) { row($0, plan) } }
-            if plan.needsProject > 0 { Text("还有 \(plan.needsProject) 个文件没有选择项目，不会导入。").foregroundStyle(Theme.gold) }
+            if plan.needsProject > 0 { Text("还有\(plan.needsProject)个文件没有选择项目，不会导入。").foregroundStyle(Theme.gold) }
             settings(plan)
         }
         ForEach(plan.excess, id: \.self) { Text($0 + "请取消勾选一些文件。").foregroundStyle(Theme.gold) }
@@ -144,7 +144,7 @@ struct InvestmentIntakeSheet: View {
     private func tools(_ usable: [InvestmentIntake.Item]) -> some View {
         let marked = marked.intersection(usable.map(\.id)), ids = marked.isEmpty ? Set(usable.map(\.id)) : marked
         return HStack(spacing: 10) {
-            Text(marked.isEmpty ? "点文件名可以多选" : "已选中 \(marked.count) 个").font(.callout).foregroundStyle(Theme.muted)
+            Text(marked.isEmpty ? "点文件名可以多选" : "已选中\(marked.count)个").font(.callout).foregroundStyle(Theme.muted)
             Spacer()
             Button(marked.isEmpty ? "全部勾选" : "勾选") { intake.choose(ids, true) }
             Button(marked.isEmpty ? "全部不勾选" : "不勾选") { intake.choose(ids, false) }
@@ -188,13 +188,13 @@ struct InvestmentIntakeSheet: View {
     private func details(_ item: InvestmentIntake.Item) -> String {
         let folder = item.file.folders.dropFirst().joined(separator: "/"), date = intake.published(item)
         return [folder.isEmpty ? nil : folder, intake.sorts(item) && !item.categoryBasis.isEmpty ? "分类依据：" + item.categoryBasis : nil,
-                item.projectBasis.isEmpty ? nil : "项目依据：" + item.projectBasis, item.isMaterial && !date.isEmpty ? "发布 " + date : nil,
+                item.projectBasis.isEmpty ? nil : "项目依据：" + item.projectBasis, item.isMaterial && !date.isEmpty ? "发布" + date : nil,
                 InvestmentSources.isClosed(item.file.origin) ? "来源的条款不允许交给模型" : nil].compactMap { $0 }.joined(separator: "　·　")
     }
 
     @ViewBuilder private func figures(_ item: InvestmentIntake.Item, _ table: InvestmentTable) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("读到 \(table.rows.count) 个数值" + (table.problems.isEmpty ? "" : "，\(table.problems.count) 行看不懂") + (table.unused.isEmpty ? "" : "。没有使用这些列：" + table.unused.joined(separator: "、"))).font(.callout)
+            Text("读到\(table.rows.count)个数值" + (table.problems.isEmpty ? "" : "，\(table.problems.count)行看不懂") + (table.unused.isEmpty ? "" : "。没有使用这些列：" + table.unused.joined(separator: "、"))).font(.callout)
             InvestmentIntakeProblems(texts: table.problems)
         }.padding(.leading, 26)
     }
@@ -202,7 +202,7 @@ struct InvestmentIntakeSheet: View {
     @ViewBuilder private func settings(_ plan: InvestmentIntake.Plan) -> some View {
         ForEach(plan.figures.sorted { $0.key < $1.key }, id: \.key) { id, merge in
             VStack(alignment: .leading, spacing: 4) {
-                Text((intake.store.entry(id)?.project.info.name ?? "") + "：将新增 \(merge.added) 个数值" + (merge.same > 0 ? "，\(merge.same) 个已有相同数值" : "") + "。").fontWeight(.medium)
+                Text((intake.store.entry(id)?.project.info.name ?? "") + "：将新增\(merge.added)个数值" + (merge.same > 0 ? "，\(merge.same)个已有相同数值" : "") + "。").fontWeight(.medium)
                 if !merge.metrics.isEmpty { Text("新建指标：" + merge.metrics.joined(separator: "、") + "。没有写明口径的按合并、单期记录。").font(.callout).foregroundStyle(Theme.muted) }
                 // The file doesn't say whose figures these are, so the person has to see where they go.
                 if let owned = intake.store.entry(id)?.project.owned(merge), !owned.isEmpty { Text("放进已有的指标：" + owned.joined(separator: "、") + "。请确认是同一个对象。").font(.callout).foregroundStyle(Theme.gold) }
@@ -277,7 +277,7 @@ private struct InvestmentIntakeProblems: View {
         LazyVStack(alignment: .leading, spacing: 3) {
             ForEach(Array(texts.prefix(shown).enumerated()), id: \.offset) { Text($1).font(.caption).foregroundStyle(Theme.gold) }
             if texts.count > shown {
-                Button("还有 \(texts.count - shown) 处，继续显示") { shown += 200 }.buttonStyle(.link).font(.caption).foregroundStyle(Theme.accent)
+                Button("还有\(texts.count - shown)处，继续显示") { shown += 200 }.buttonStyle(.link).font(.caption).foregroundStyle(Theme.accent)
             }
         }
     }

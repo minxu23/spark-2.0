@@ -159,10 +159,10 @@ public struct InvestmentPeriod: Hashable, Comparable, Sendable {
     }
 
     public static func label(_ key: String) -> String {
-        if let split = key.firstIndex(of: "Q") { return key[..<split] + " 年第 " + key[key.index(after: split)...] + " 季度" }
-        if let split = key.firstIndex(of: "H") { return key[..<split] + (key.hasSuffix("1") ? " 上半年" : " 下半年") }
-        if let split = key.firstIndex(of: "-") { return key[..<split] + " 年 " + String(Int(key[key.index(after: split)...]) ?? 0) + " 月" }
-        return key + " 年"
+        if let split = key.firstIndex(of: "Q") { return key[..<split] + "年第" + key[key.index(after: split)...] + "季度" }
+        if let split = key.firstIndex(of: "H") { return key[..<split] + (key.hasSuffix("1") ? "上半年" : "下半年") }
+        if let split = key.firstIndex(of: "-") { return key[..<split] + "年" + String(Int(key[key.index(after: split)...]) ?? 0) + "月" }
+        return key + "年"
     }
 
     public static func < (a: Self, b: Self) -> Bool { a.index < b.index }

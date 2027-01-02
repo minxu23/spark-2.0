@@ -111,7 +111,7 @@ struct RemoteSubscription: Decodable, Sendable {
     var callNote: String? {
       guard ownModel != nil, let calls, let mostCalls else { return nil }
       let money = usd.map { "约 $\($0)" + (mostUsd.map { "，最多约 $\($0)" } ?? "") } ?? "这个模型没有价格资料"
-      return "节目小结的模型请求约 \(calls) 次，最多 \(mostCalls) 次；\(money)。文章整理另计。"
+      return "节目小结的模型请求约\(calls)次，最多\(mostCalls)次；\(money)。文章整理另计。"
     }
 
     /// The model that the member chose and pays for directly.
@@ -119,9 +119,9 @@ struct RemoteSubscription: Decodable, Sendable {
 
     /// What the member agrees to when the saved plan starts.
     var startNote: String {
-      let start = "将按保存的计划处理 \(count) 篇。"
+      let start = "将按保存的计划处理\(count)篇。"
       guard let calls = expectedCalls, calls > 0 else { return start + "不使用任务额度，不调用模型。" }
-      let quota = start + "其中 \(calls) 期节目，使用 \(calls) 次任务额度。"
+      let quota = start + "其中\(calls)期节目，使用\(calls)次任务额度。"
       return quota + (ownModel.map(ServiceConnection.EpisodeTerms.note) ?? "处理方式：\(model)。模型费用为零。")
     }
 
@@ -350,7 +350,7 @@ final class RemoteSubscriptionModel {
     try apply(box, from: link)
     if check?.isEmpty == false {
       let waiting = box.checking?.count ?? 0
-      notice = waiting > 0 ? "\(waiting) 个来源仍在后台检查，完成后会自动更新清单。" : "检查完成。"
+      notice = waiting > 0 ? "\(waiting)个来源仍在后台检查，完成后会自动更新清单。" : "检查完成。"
     }
   }
 
@@ -447,7 +447,7 @@ final class RemoteSubscriptionModel {
     }
     if count > 0 {
       choices = draft
-      notice = "已选中 \(count) 条失败项，请核对全部选择后重新预览。"
+      notice = "已选中\(count)条失败项，请核对全部选择后重新预览。"
     } else {
       notice = "暂无可重试项，请刷新清单或检查忽略记录。"
     }

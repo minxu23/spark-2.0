@@ -52,18 +52,18 @@ struct StyleView: View {
             .listRowBackground(Color.tone(.soft))
             Section {
                 if appearance.style.size > ReadingStyle.sizes.upperBound {
-                    LabeledContent("保留的旧版字号", value: "\(Int(appearance.style.size)) 点")
-                    Button("改用 \(Int(ReadingStyle.sizes.upperBound)) 点并调整字号") {
+                    LabeledContent("保留的旧版字号", value: "\(Int(appearance.style.size))点")
+                    Button("改用\(Int(ReadingStyle.sizes.upperBound))点并调整字号") {
                         appearance.style.size = ReadingStyle.sizes.upperBound
                     }
                 } else {
-                    slider("字号", $appearance.style.size, ReadingStyle.sizes, step: 1) { "\(Int($0)) 点" }
+                    slider("字号", $appearance.style.size, ReadingStyle.sizes, step: 1) { "\(Int($0))点" }
                 }
                 slider("行距", $appearance.style.line, ReadingStyle.lines, step: 0.05) { $0.formatted(.number.precision(.fractionLength(2))) }
-                LabeledContent("页边距", value: "跟随书架 · \(Int(shelfMargin)) 点")
+                LabeledContent("页边距", value: "跟随书架 · \(Int(shelfMargin))点")
                 levels("标题大小", $appearance.style.headings)
                 slider("段落间距", Binding(get: { appearance.style.paragraphGap }, set: { appearance.style.customGap = $0 }),
-                       0.25...2, step: 0.05) { ($0 * 1.2).formatted(.number.precision(.fractionLength(2))) + " 字" }
+                       0.25...2, step: 0.05) { ($0 * 1.2).formatted(.number.precision(.fractionLength(2))) + "字" }
                 Toggle("两端对齐", isOn: $appearance.style.justified).toggleStyle(.palette)
                 Toggle("标题用主题色", isOn: $appearance.style.tinted).toggleStyle(.palette)
             } header: {

@@ -181,7 +181,7 @@ struct ShelfPage:View {
                 link("清除筛选"){ ws.resetFilters() }
             }.frame(maxWidth:.infinity).padding(.vertical,50)
         } else if count>view.limit {
-            link("再显示 \(min(24,count-view.limit)) \(unit)　·　共 \(count) \(unit)") { catalog.view.limit += 24 }
+            link("再显示\(min(24,count-view.limit))\(unit)　·　共\(count)\(unit)") { catalog.view.limit += 24 }
                 .frame(maxWidth:.infinity).padding(.vertical,22)
         }
     }

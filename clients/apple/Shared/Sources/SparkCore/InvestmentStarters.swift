@@ -63,16 +63,16 @@ public enum InvestmentStarters {
             let market = cell(2).replacingOccurrences(of: " ", with: ""), currency = cell(3).isEmpty ? markets[region(market)] ?? "" : cell(3).uppercased()
             let company = Company(line: index + 1, name: cell(0), code: cell(1), market: market, currency: currency)
             guard (try? InvestmentSchema.validProject(["name": .text(company.name), "timezone": "UTC", "subjects": [company.subject]])) != nil else {
-                problems.append("第 \(index + 1) 行没有名称，或内容太长。")
+                problems.append("第\(index + 1)行没有名称，或内容太长。")
                 continue
             }
             guard company.currency.isEmpty || company.currency.wholeMatch(of: /[A-Z]{3}/) != nil else {
-                problems.append("第 \(index + 1) 行的币种不是三个字母的代码。名称里有逗号时，请给名称加上引号。")
+                problems.append("第\(index + 1)行的币种不是三个字母的代码。名称里有逗号时，请给名称加上引号。")
                 continue
             }
-            guard cells.count <= 4 || cells.dropFirst(4).allSatisfy(\.isEmpty) else { problems.append("第 \(index + 1) 行超过四列。"); continue }
+            guard cells.count <= 4 || cells.dropFirst(4).allSatisfy(\.isEmpty) else { problems.append("第\(index + 1)行超过四列。"); continue }
             guard !found.contains(where: { $0.name == company.name && $0.code == company.code && $0.market == company.market }) else { continue }
-            guard found.count < companies else { problems.append("一次最多 \(companies) 家，第 \(index + 1) 行以后没有读取。"); break }
+            guard found.count < companies else { problems.append("一次最多\(companies)家，第\(index + 1)行以后没有读取。"); break }
             found.append(company)
         }
         return (found, problems)

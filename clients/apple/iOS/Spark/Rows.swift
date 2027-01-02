@@ -66,7 +66,7 @@ struct ItemRow: View {
     }
 
     private var date: String {
-        if order == .published, let published = item.published { return "发布于 " + day(Date(timeIntervalSince1970: Double(published))) }
+        if order == .published, let published = item.published { return "发布于" + day(Date(timeIntervalSince1970: Double(published))) }
         return day(Date(timeIntervalSince1970: Double(item.updated)))
     }
 

@@ -139,7 +139,7 @@ struct ReaderView: View {
                         }
                 }
             }.frame(minHeight: 30)
-            Text(isBrief ? "今日简报　 /　 12 月 15 日" : [article.sourceWord, article.kind].filter { !$0.isEmpty }.joined(separator: "　/　")).font(.system(size: 12, weight: .semibold))
+            Text(isBrief ? "今日简报　 /　 12月15日" : [article.sourceWord, article.kind].filter { !$0.isEmpty }.joined(separator: "　/　")).font(.system(size: 12, weight: .semibold))
                 .tracking(1.2).foregroundStyle(prefs.accent)
             if isBrief {
                 Text(article.title).font(prefs.briefFont(34 * style.scale, .bold)).tracking(-1).chineseSigns(prefs.briefHeading)
@@ -149,7 +149,7 @@ struct ReaderView: View {
                 ReadingParagraph(text: BriefStory.introduction, style: style).padding(.vertical, 7)
             } else {
                 heading(article.title, size: 34)
-                Text(article.modified != nil ? article.dateLabel + " 更新　·　本机资料" : article.id == "grid" ? "2026 年 12 月 15 日　 ·　 示例材料" : "示例资料").foregroundStyle(Theme.muted).padding(.top, -3)
+                Text(article.modified != nil ? article.dateLabel + " 更新　·　本机资料" : article.id == "grid" ? "2026年12月15日　 ·　 示例材料" : "示例资料").foregroundStyle(Theme.muted).padding(.top, -3)
                 if !article.tags.isEmpty {
                     Text(article.tags.map { "#" + $0 }.joined(separator: "  ")).font(.system(size: 13))
                         .foregroundStyle(Theme.muted).lineLimit(3)

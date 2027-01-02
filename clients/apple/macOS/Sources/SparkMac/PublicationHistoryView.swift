@@ -29,7 +29,7 @@ struct PublicationHistoryView: View {
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("public.sheet.back")
             }
-            Text(start == .mine ? "本人历史包含当前 Cloud 服务的发布记录，以及已迁移的 Spark 1.0 历史快照。快照仅本人可见。"
+            Text(start == .mine ? "本人历史包含当前 Cloud 服务的发布记录，以及已迁移的 Spark 1.0历史快照。快照仅本人可见。"
                  : "公开后，这台 Cloud 的所有成员都能看到正文" + (link?.info.canPublishPictures == true ? "、选中的图片和公开昵称。" : "和公开昵称。"))
                 .font(.callout)
                 .foregroundStyle(Theme.muted)
@@ -371,13 +371,13 @@ private struct PublicationServiceHistory: View {
                     if manages, let author = item.author {
                         Text(verbatim: author == link.info.member ? "由你发布" : "发布者 " + author).textSelection(.enabled)
                     }
-                    Text("发布于 \(date(item.created))")
+                    Text("发布于\(date(item.created))")
                     if history.isWithdrawn(item) {
                         Text(item.withdrawn == 0 ? "已撤回" : "已撤回 · \(date(item.withdrawn))")
                     }
                     if item.hidden { Label("已被管理员下架", systemImage: "eye.slash") }
                     if item.isLegacy {
-                        Label("Spark 1.0 历史快照 · 仅本人可见", systemImage: "lock")
+                        Label("Spark 1.0历史快照 · 仅本人可见", systemImage: "lock")
                     }
                 }
                 .font(.callout)
@@ -386,7 +386,7 @@ private struct PublicationServiceHistory: View {
                 if let url = item.link { Link("查看原文 ↗", destination: url).help(url.absoluteString) }
                 if item.pictures > 0 { pictures(of: item) }
                 if item.isLegacy && !history.isWithdrawn(item) {
-                    Text("如需撤回，请在 Spark 1.0 原服务处理。")
+                    Text("如需撤回，请在 Spark 1.0原服务处理。")
                         .font(.callout)
                         .foregroundStyle(Theme.muted)
                 } else if scope == .mine && history.canWithdraw(item) {
@@ -432,7 +432,7 @@ private struct PublicationServiceHistory: View {
                 Button("重试") { shelf.load(item, on: link) }
             }
         case nil:
-            Button("查看 \(item.pictures) 张图片") { shelf.load(item, on: link) }
+            Button("查看\(item.pictures)张图片") { shelf.load(item, on: link) }
                 .publicSceneIdentifier("public.history.pictures." + item.id, label: "查看图片")
         }
     }
@@ -463,7 +463,7 @@ private struct PublicationServiceHistory: View {
                     }
                 }
                 if choices.count > 100 {
-                    Text("只显示前 100 篇，请用搜索缩小范围。").font(.callout).foregroundStyle(Theme.muted)
+                    Text("只显示前100篇，请用搜索缩小范围。").font(.callout).foregroundStyle(Theme.muted)
                 }
             }
         }
@@ -681,7 +681,7 @@ struct PostText: View {
             } else {
                 Text(verbatim: String(text.prefix(Self.limit / 2)) + "…").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 if !placesPictures {
-                    ForEach(pictures.indices, id: \.self) { PublicPictureView(picture: pictures[$0], label: "公开图片 \($0 + 1)") }
+                    ForEach(pictures.indices, id: \.self) { PublicPictureView(picture: pictures[$0], label: "公开图片\($0 + 1)") }
                 }
                 Button("展开全文") { choice = true; opened() }.buttonStyle(.link)
                     .publicSceneIdentifier("public.post.unfold", label: "展开全文")

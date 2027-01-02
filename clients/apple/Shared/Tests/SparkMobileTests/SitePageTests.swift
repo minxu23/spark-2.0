@@ -203,7 +203,7 @@ import WebKit
         #expect(meta == Paper.Meta(title: "Two Lines", authors: ["A B", "C D"], day: "2017-06-12", summary: "What it says."))
         #expect(Paper.meta(atom: Data(#"<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/api/errors#x</id><title>Error</title></entry></feed>"#.utf8)) == nil)
         #expect(Paper.meta(page: #"<meta name="citation_title" content="T"><meta name="citation_author" content="Last, First"><meta name="citation_date" content="2017/06/12">"#)?.authors == ["First Last"])
-        #expect(Paper.line(["A", "B", "C", "D", "E", "F"]) == "A、B、C、D、E 等 6 人")
+        #expect(Paper.line(["A", "B", "C", "D", "E", "F"]) == "A、B、C、D、E 等6人")
     }
 
     private func web(_ answers: [String: Data]) -> Subscriptions.Load {
@@ -242,7 +242,7 @@ import WebKit
         let kept = try await Paper.page(of: small, at: there) { _ in throw URLError(.badURL) }
         #expect(kept.files.count == 1 && !kept.text.contains("没有存为附件"))
         let left = try await Paper.page(of: small + Data(count: 8 * 1024 * 1024), at: there) { _ in throw URLError(.badURL) }
-        #expect(left.files.isEmpty && left.text.contains("the end of the page.") && left.text.hasSuffix("\n\n> PDF 超过 8 MB，没有存为附件。"))
+        #expect(left.files.isEmpty && left.text.contains("the end of the page.") && left.text.hasSuffix("\n\n> PDF 超过8 MB，没有存为附件。"))
     }
 
     @Test func theGuideKeepsItsHeadingsBelowTheSection() {

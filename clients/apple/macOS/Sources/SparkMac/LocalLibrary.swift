@@ -51,7 +51,7 @@ enum LibraryIssue: LocalizedError {
         case .unavailable: "文件夹不可用。请检查磁盘连接和读取权限，或重新选择文件夹。"
         case .protected: "请选择普通资料文件夹。隐藏目录、保险箱和废纸篓不参与索引。"
         case .changed: "这个位置的文件夹已被替换。请重新选择并确认。"
-        case .noReadableFiles: "没有可读取的 Markdown。请检查访问权限、文件大小或 UTF-8 编码。"
+        case .noReadableFiles: "没有可读取的 Markdown。请检查访问权限、文件大小或 UTF-8编码。"
         }
     }
 }

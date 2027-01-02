@@ -431,7 +431,7 @@ struct InvestmentFiles: Sendable {
 
     private func requireRoom(for texts: [String], project: InvestmentProject, in folder: FileHandle) throws {
         guard texts.allSatisfy({ $0.utf8.count <= InvestmentLimits.textBytes }) else {
-            throw LibraryWriter.Failure("这份材料的正文超过 2 MB，不能放入项目。可以只摘录需要的部分。")
+            throw LibraryWriter.Failure("这份材料的正文超过2 MB，不能放入项目。可以只摘录需要的部分。")
         }
         guard size(project, in: folder) + texts.reduce(0, { $0 + $1.utf8.count }) <= InvestmentLimits.totalTextBytes else {
             throw InvestmentProblem(413, "project_limit")

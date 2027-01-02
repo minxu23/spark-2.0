@@ -3,7 +3,7 @@
 globalThis.createAccess = host => {
   const { $, esc, button, option, date, notify, post, run } = host;
   const day = 86400;
-  const terms = [[3600, "1 小时"], [day, "1 天"], [3 * day, "3 天"], [7 * day, "7 天"]];
+  const terms = [[3600, "1小时"], [day, "1天"], [3 * day, "3天"], [7 * day, "7天"]];
   const roles = { owner: "所有者", member: "成员", guest: "访客" };
   const denied = error => [401, 403].includes(error.status);
   const manages = () => host.main(host.capabilities()) && host.capabilities().role === "owner";
@@ -79,15 +79,15 @@ globalThis.createAccess = host => {
     issued = { id: receipt.id, code: receipt.invitation, title, hint };
   }
 
-  const memberState = item => item.deletionState === "pending" ? `已申请注销，${date(item.deletionDueAt)} 前可由本人撤回` :
-    item.deletionState === "frozen" ? "已注销冻结" : item.expires ? `访问到 ${date(item.expires)} 为止` : "";
+  const memberState = item => item.deletionState === "pending" ? `已申请注销，${date(item.deletionDueAt)}前可由本人撤回` :
+    item.deletionState === "frozen" ? "已注销冻结" : item.expires ? `访问到${date(item.expires)}为止` : "";
 
   function memberRow(item, actions) {
     const self = item.id === host.capabilities().member;
     return `<div class="row member-row"><div class="title"><strong>${roles[item.role]}${self ? "（你）" : ""}</strong>
       <small><code>${esc(item.id)}</code>${memberState(item) ? ` · ${esc(memberState(item))}` : ""}</small>
-      ${Number.isSafeInteger(item.stored) ? `<small>${item.names?.length ? `广场昵称 ${esc(item.names.join("、"))} · ` : ""}已存 ${size(item.stored)}${
-        Number.isSafeInteger(item.storageLimit) ? `，上限 ${size(item.storageLimit)}` : ""}</small>` : ""}</div>
+      ${Number.isSafeInteger(item.stored) ? `<small>${item.names?.length ? `广场昵称 ${esc(item.names.join("、"))} · ` : ""}已存${size(item.stored)}${
+        Number.isSafeInteger(item.storageLimit) ? `，上限${size(item.storageLimit)}` : ""}</small>` : ""}</div>
       <div class="actions">${actions}</div></div>
       ${granted?.id === item.id ? renderGranted() : ""}`;
   }
@@ -96,8 +96,8 @@ globalThis.createAccess = host => {
     const { items, other } = granted;
     return `<div class="panel member-grants" role="status">
       ${items.length ? `<p>你共享给这位访客的文章：</p><ul>${items.map(item =>
-        `<li>${esc(item.title)} · 到 ${esc(date(item.expires))}</li>`).join("")}</ul>` : "<p>你没有共享文章给这位访客。</p>"}
-      ${other ? `<p class="muted">其他成员另外共享了 ${other} 篇，这里不显示标题。</p>` : ""}
+        `<li>${esc(item.title)} · 到${esc(date(item.expires))}</li>`).join("")}</ul>` : "<p>你没有共享文章给这位访客。</p>"}
+      ${other ? `<p class="muted">其他成员另外共享了${other}篇，这里不显示标题。</p>` : ""}
       ${button("收起", "access-granted-close")}</div>`;
   }
 
@@ -122,14 +122,14 @@ globalThis.createAccess = host => {
         <p class="muted">访客只能读单独共享的文章。期限到了，邀请码和访客账号一起失效。</p>
       </section>
       ${limit === null ? "" : `<section class="panel" aria-labelledby="storage-title"><h2 id="storage-title">存储上限</h2>
-        <p>每位成员最多存 ${size(limit)}，单独设过上限的除外。你自己不受限制。</p>
+        <p>每位成员最多存${size(limit)}，单独设过上限的除外。你自己不受限制。</p>
         <p class="muted">到达上限后不能再新增，仍可阅读、改短、归档和撤回。</p>
         <div class="actions">${button("更改", "access-limit")}</div></section>`}
       ${invitations.length ? `<section class="bucket" aria-labelledby="pending-title"><div class="panel"><h2 id="pending-title">还没有使用的邀请</h2></div>
         ${invitations.map(item => `<div class="row"><div class="title"><strong>${item.recovery_member ?
-          `恢复成员 ${esc(short(item.recovery_member))}` : `邀请${roles[item.role] ?? ""}`}</strong><small>到 ${esc(date(item.expires))}</small></div>
+          `恢复成员 ${esc(short(item.recovery_member))}` : `邀请${roles[item.role] ?? ""}`}</strong><small>到${esc(date(item.expires))}</small></div>
           <div class="actions">${button("撤回", "access-withdraw", item.id)}</div></div>`).join("")}</section>` : ""}
-      <section class="bucket" aria-labelledby="active-title"><div class="panel"><h2 id="active-title">当前成员 · ${active.length} 人</h2>
+      <section class="bucket" aria-labelledby="active-title"><div class="panel"><h2 id="active-title">当前成员 · ${active.length}人</h2>
         <p class="muted">这里只有身份和访问状态，看不到别人的私人资料。请让对方在「我的」复制编号，核对是谁。</p></div>
         ${active.map(item => memberRow(item, item.role === "owner" ? limit === null ? "" : button("昵称归属", "access-name", item.id) :
           (item.role === "guest" ? button("查看授权", "access-granted", item.id) :
@@ -138,7 +138,7 @@ globalThis.createAccess = host => {
       ${removed.length ? `<section class="bucket" aria-labelledby="removed-title"><div class="panel"><h2 id="removed-title">已移除的成员</h2>
         <p class="muted">私人资料仍然保留。恢复需要对方提供原来的访问令牌。</p></div>
         ${removed.map(item => memberRow(item, item.expires ? "" : button("恢复", "access-recover", item.id))).join("")}</section>` : ""}
-      ${ended.length ? `<details class="bucket saved"><summary>已结束的访客 ${ended.length} 人</summary>
+      ${ended.length ? `<details class="bucket saved"><summary>已结束的访客${ended.length}人</summary>
         ${ended.map(item => `<div class="row"><div class="title"><small><code>${esc(item.id)}</code></small></div></div>`).join("")}</details>` : ""}`;
   }
 
@@ -168,7 +168,7 @@ globalThis.createAccess = host => {
     const now = person ? person.storageOwn ? person.storageLimit : null : people.limit;
     host.modal(person ? `成员 ${short(person.id)} 的存储上限` : "每位成员的存储上限", `<form id="limit-form" data-id="${esc(person?.id ?? "")}">
       <label>上限（GB）<input name="size" type="number" min="0" max="1000000" step="any" value="${now === null ? "" : now / 1024 ** 3}"></label>
-      <p class="muted">${person ? `留空则与其他成员相同，现在是 ${size(people.limit)}。` : "留空则恢复默认值。单独设过上限的成员不变。"}低于已存的大小时，资料不会删除，只是不能再新增。</p></form>`,
+      <p class="muted">${person ? `留空则与其他成员相同，现在是${size(people.limit)}。` : "留空则恢复默认值。单独设过上限的成员不变。"}低于已存的大小时，资料不会删除，只是不能再新增。</p></form>`,
       button("取消", "close") + '<button type="submit" class="primary" form="limit-form">保存</button>');
   }
 
@@ -217,8 +217,8 @@ globalThis.createAccess = host => {
     if (scope === "private") return "现在只有你自己能读。";
     if (scope === "team") return "现在整个团队都能读，包括以后加入的成员。访客不能读。";
     const waiting = members.filter(item => item.suspended).length;
-    return `现在共享给 ${members.length} 人，到 ${date(Math.max(...members.map(item => item.expires)))} 为止。` +
-      (waiting ? `其中 ${waiting} 人申请了注销，暂时不能读。更改共享后不再包括他们。` : "");
+    return `现在共享给${members.length}人，到${date(Math.max(...members.map(item => item.expires)))}为止。` +
+      (waiting ? `其中${waiting}人申请了注销，暂时不能读。更改共享后不再包括他们。` : "");
   }
 
   function renderShare(reader) {
@@ -267,14 +267,14 @@ globalThis.createAccess = host => {
         notify("共享状态已在别处更改，请核对后重新选择。", true);
     }
     if (scope === "member" && !members.length) return notify("请先选择或填写可以读的人。", true);
-    if (members.length > 100) return notify("一次最多共享给 100 人。", true);
+    if (members.length > 100) return notify("一次最多共享给100人。", true);
     if (members.includes(host.capabilities().member)) return notify("不需要共享给自己，请去掉自己的编号。", true);
     if (!host.settled(reader)) return notify("这篇文章有没保存的批注或个人状态。请先保存或取消，再更改共享。", true);
     const term = terms.find(([value]) => value === seconds)?.[1];
     const title = reader.data.title;
     if (!window.confirm(scope === "private" ? `收回《${title}》的共享？其他人立即不能再打开。对方已经保存的副本收不回来。` :
       scope === "team" ? `把《${title}》共享给整个团队？现在和以后加入的成员都能读正文和附件。` :
-        `把《${title}》共享给 ${members.length} 人，${term}后失效？他们能读正文和附件。\n${members.map(short).join("、")}`)) return;
+        `把《${title}》共享给${members.length}人，${term}后失效？他们能读正文和附件。\n${members.map(short).join("、")}`)) return;
     let held = false, sent = false;
     await run(async () => {
       try {
@@ -383,7 +383,7 @@ globalThis.createAccess = host => {
   function renderRelays() {
     if (!picksModel()) return "";
     const row = item => `<li><div class="title"><strong>${esc(item.label)}</strong>
-      <small class="muted">${item.seen ? `最近联系 ${esc(date(item.seen))}` : "还没有连上"}</small></div>${button("撤销", "relay-remove", item.id)}</li>`;
+      <small class="muted">${item.seen ? `最近联系${esc(date(item.seen))}` : "还没有连上"}</small></div>${button("撤销", "relay-remove", item.id)}</li>`;
     return `<section class="profile-section" aria-labelledby="profile-relays">
       <h3 id="profile-relays">代取字幕的电脑</h3>
       <p class="muted">YouTube 常常拦截云服务器。可以让一台常开的 Mac 代取字幕，取到后推送到这里。</p>
@@ -391,7 +391,7 @@ globalThis.createAccess = host => {
         <p><code id="relay-key">${esc(relayKey)}</code></p><p class="muted">只显示这一次。它只能用来代取，不能读你的资料。</p>
         <div class="actions">${button("复制密钥", "relay-copy", "", "primary")}${button("隐藏", "relay-hide")}</div></div>` : ""}
       ${relays ? `${relays.items.length ? `<ul class="device-list">${relays.items.map(row).join("")}</ul>` : "<p>还没有添加。</p>"}
-        ${relays.waiting ? `<p>有 ${Number(relays.waiting)} 期节目在等代取。</p>` : ""}
+        ${relays.waiting ? `<p>有${Number(relays.waiting)}期节目在等代取。</p>` : ""}
         ${relays.everybody ? '<p class="muted">你添加的电脑会为所有成员代取。它只看到视频编号，看不到是谁提交的。</p>' : ""}` : ""}
       <div class="actions">${button("添加电脑", "relay-add")}${button(relays ? "刷新" : "查看", "relay-list")}</div>
     </section>`;
@@ -440,7 +440,7 @@ globalThis.createAccess = host => {
   function renderAccount() {
     return ownsAccount() ? `<section class="profile-section" aria-labelledby="profile-account">
       <h3 id="profile-account">账号</h3>
-      <p class="muted">导出包含你未归档的文章正文，和已完成节目的小结、整理稿与要点。不含附件、音视频、批注和别人共享的内容。最多 1000 份，合计 8 MiB。</p>
+      <p class="muted">导出包含你未归档的文章正文，和已完成节目的小结、整理稿与要点。不含附件、音视频、批注和别人共享的内容。最多1000份，合计8 MiB。</p>
       <div class="actions">${host.capabilities().memberStorage === true ? button("查看已用空间", "account-storage") : ""}${button("导出我的资料", "account-export")}${button("申请注销…", "account-delete")}</div>
     </section>` : "";
   }
@@ -489,21 +489,21 @@ globalThis.createAccess = host => {
       const archive = await post("account_export");
       const today = new Date(), two = value => String(value).padStart(2, "0");
       host.download(unpacked(archive), `Spark资料_${today.getFullYear()}${two(today.getMonth() + 1)}${two(today.getDate())}.zip`);
-      notify(`已导出 ${archive.documents} 篇文章、${archive.programs} 期节目。文件没有加密，请妥善保存。`);
-    }, error => error.status === 413 ? "资料超过 1000 份或 8 MiB，不能一次导出。" : "没有导出。");
+      notify(`已导出${archive.documents}篇文章、${archive.programs}期节目。文件没有加密，请妥善保存。`);
+    }, error => error.status === 413 ? "资料超过1000份或8 MiB，不能一次导出。" : "没有导出。");
   }
 
   function showStorage() {
     run(async () => {
       const { used, limit } = await post("storage");
       if (![used, limit].every(Number.isSafeInteger)) throw host.fail(502, "空间信息格式不匹配");
-      notify(`已用 ${size(used)}，上限 ${size(limit)}。${used >= limit ? "已经不能新增，请把文章改短、去掉图片，或请管理员提高上限。" : ""}`);
+      notify(`已用${size(used)}，上限${size(limit)}。${used >= limit ? "已经不能新增，请把文章改短、去掉图片，或请管理员提高上限。" : ""}`);
     });
   }
 
   function askDeletion() {
     host.modal("申请注销账号？", `<p>提交后立即停止使用：不能再阅读和编辑，配对的手机也不能读，你共享的文章别人打不开，未完成的任务会取消，保存的模型密钥会删除。</p>
-      <p>30 天内可以用同一个访问令牌登录撤回，已取消的任务不会自动重跑。到期后账号冻结，由管理员处理，不会自动删除数据。</p>
+      <p>30天内可以用同一个访问令牌登录撤回，已取消的任务不会自动重跑。到期后账号冻结，由管理员处理，不会自动删除数据。</p>
       <p>提交后就不能导出资料，需要的话请先导出。${host.unsaved() ? "本页没有保存的内容会清空。" : ""}</p>
       <form id="account-delete-form" autocomplete="off"><label>再次输入访问令牌
         <input id="account-delete-token" type="password" required autocomplete="off" spellcheck="false"></label>
@@ -522,7 +522,7 @@ globalThis.createAccess = host => {
       return change("nickname_assign", { name, id, confirm: true }, finish("昵称已归这位成员。"));
     }
     const text = form.querySelector('[name="size"]').value.trim(), amount = Number(text);
-    if (text && !(amount >= 0 && amount <= 1000000)) return notify("请填写 0 到 1000000 之间的数字，或留空。", true);
+    if (text && !(amount >= 0 && amount <= 1000000)) return notify("请填写0到1000000之间的数字，或留空。", true);
     change("storage_limit", { ...(id ? { id } : {}), bytes: text ? Math.round(amount * 1024 ** 3) : null }, finish("已更改存储上限。"));
   });
 
@@ -544,7 +544,7 @@ globalThis.createAccess = host => {
     $("suspended").hidden = false;
     $("credentials").hidden = true;
     $("suspended-title").textContent = pending ? "账号正在等待注销" : "账号已冻结";
-    $("suspended-text").textContent = pending ? `${date(deletionDueAt)} 之前可以撤回，撤回后资料照常使用。已取消的任务不会自动重跑，共享的期限也照常计算。` :
+    $("suspended-text").textContent = pending ? `${date(deletionDueAt)}之前可以撤回，撤回后资料照常使用。已取消的任务不会自动重跑，共享的期限也照常计算。` :
       "撤回的期限已过。资料没有自动删除，请联系管理员处理。";
     $("suspended-cancel").hidden = !pending;
     $("suspended-title").focus();
@@ -582,7 +582,7 @@ globalThis.createAccess = host => {
       case "access-revoke": if (person) revoke(person); return true;
       case "access-recover":
         if (person) change("recover_member", target(person), receipt => {
-          accept(receipt, "成员恢复码", "5 分钟内有效。对方打开这个网址，在「收到了恢复码」里填写它和原来的访问令牌。");
+          accept(receipt, "成员恢复码", "5分钟内有效。对方打开这个网址，在「收到了恢复码」里填写它和原来的访问令牌。");
           return "已生成恢复码。";
         });
         return true;

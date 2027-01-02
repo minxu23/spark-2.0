@@ -245,7 +245,7 @@ enum LibraryWriter {
         let output = expected.map { stored(text, replacing: $0) } ?? text
         let bytes = Data(output.utf8)
         guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, !text.contains("\0"),
-              bytes.count <= LocalLibrary.perFile else { throw Failure("正文为空或超过 8 MiB。") }
+              bytes.count <= LocalLibrary.perFile else { throw Failure("正文为空或超过8 MiB。") }
         let (dir,name) = try directory(root,path,create:expected == nil)
         defer { try? dir.close() }
         let parent = dir.fileDescriptor

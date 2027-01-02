@@ -42,7 +42,7 @@ import SparkMobile
         #expect(place("会议/甲/甲 综述.md", "大会综述", 0) == .init(source: "甲", role: .overview))
         #expect(place("会议/甲/冷却/冷却 综述.md", "专题综述") == .init(source: "甲", track: "冷却", role: .index))
         #expect(place("会议/甲/题.md", "专题综述") == .init(source: "甲", role: .theme))
-        #expect(place("播客/乙/20261003 一期.md", "访谈与对谈") == .init(source: "乙"))
+        #expect(place("播客/乙/20261003一期.md", "访谈与对谈") == .init(source: "乙"))
         #expect(place("播客/乙/乙 综述.md", "节目综述") == .init(source: "乙", role: .overview))
         #expect(place("播客/乙/主题/题.md", "专题综述") == .init(source: "乙", role: .theme))
     }

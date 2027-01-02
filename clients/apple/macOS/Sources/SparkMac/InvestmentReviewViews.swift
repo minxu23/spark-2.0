@@ -54,7 +54,7 @@ struct InvestmentRoundView: View {
                 Text(round.text("question")).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 Spacer()
                 // Looking back, the state of today would mislead.
-                if live { InvestmentChip(text: state.state == "cancelled" ? "已取消" : state.open ? "已开启" : "已提交 \(state.submitted) / \(state.total)") }
+                if live { InvestmentChip(text: state.state == "cancelled" ? "已取消" : state.open ? "已开启" : "已提交\(state.submitted) / \(state.total)") }
             }
             Text("截止 " + round.text("due") + "　·　" + (round.data?["reviewers"]?.array ?? []).map {
                 context.entry.name($0.text("member")) + "（" + InvestmentLabel.value("role", $0.text("role")) + "）"
@@ -112,12 +112,12 @@ struct InvestmentTallyView: View {
 
     var lines: [Line] {
         let counts = tally.challenged ?? [], objected = counts.first ?? 0, asked = counts.count > 1 ? counts[1] : 0, voters = total - asked
-        var result = [Line(text: "评审人 \(tally.people) / \(voters)　" + line(0))]
-        if asked > 0 { result.append(.init(text: "反方 \(objected) / \(asked)，由评审发起时指定，不计入上面的人数")) }
-        if tally.models > 0 { result.append(.init(text: "模型 \(tally.models)　" + line(1))) }
-        result.append(.init(text: "引用证据 \(tally.evidence) 条，来自 \(tally.sources) 个独立来源", tone: .muted))
-        if !tally.late.isEmpty { result.append(.init(text: "另有 \(tally.late.count) 份模型意见在开启后补充，没有计入。", tone: .muted)) }
-        if tally.people < voters { result.append(.init(text: "有 \(voters - tally.people) 人没有在截止前提交。", tone: .warning)) }
+        var result = [Line(text: "评审人\(tally.people) / \(voters)　" + line(0))]
+        if asked > 0 { result.append(.init(text: "反方\(objected) / \(asked)，由评审发起时指定，不计入上面的人数")) }
+        if tally.models > 0 { result.append(.init(text: "模型\(tally.models)　" + line(1))) }
+        result.append(.init(text: "引用证据\(tally.evidence)条，来自\(tally.sources)个独立来源", tone: .muted))
+        if !tally.late.isEmpty { result.append(.init(text: "另有\(tally.late.count)份模型意见在开启后补充，没有计入。", tone: .muted)) }
+        if tally.people < voters { result.append(.init(text: "有\(voters - tally.people)人没有在截止前提交。", tone: .warning)) }
         if objected < asked { result.append(.init(text: "指定的反方没有在截止前提交，这一轮缺少专门的反对意见。", tone: .warning)) }
         return result
     }
@@ -583,7 +583,7 @@ struct InvestmentCritiqueSheet: View {
                 if let request {
                     Text(request.estimate).foregroundStyle(Theme.muted)
                     ForEach(request.excerpts, id: \.material) { item in
-                        Text(item.title + "：" + (item.text.count < item.total ? "发送前 \(item.text.count) 字，全文 \(item.total) 字" : "全文 \(item.total) 字")).font(.callout)
+                        Text(item.title + "：" + (item.text.count < item.total ? "发送前\(item.text.count)字，全文\(item.total)字" : "全文\(item.total)字")).font(.callout)
                     }
                     DisclosureGroup("查看将要发送的全部内容") {
                         ScrollView {
@@ -618,7 +618,7 @@ struct InvestmentCritiqueSheet: View {
                 let open = store.entry(project).flatMap { entry in
                     entry.project.record("round", request.round).map { entry.project.state(of: $0, at: InvestmentStore.today).open }
                 } == true
-                store.notice = .init(project: project, text: "已收到模型的评审意见。" + (dropped == 0 ? "" : "有 \(dropped) 条对不上原文，已丢弃。") + (open ? "评审已经开启，这份意见不计入统计。" : "评审开启后才会显示。"))
+                store.notice = .init(project: project, text: "已收到模型的评审意见。" + (dropped == 0 ? "" : "有\(dropped)条对不上原文，已丢弃。") + (open ? "评审已经开启，这份意见不计入统计。" : "评审开启后才会显示。"))
                 dismiss()
             } catch is CancellationError {} catch { self.error = InvestmentMessage.text(error, store.entry(project)?.project) }
         }
@@ -653,8 +653,8 @@ struct InvestmentMemoForm: View {
         let sealed = project.current("round").filter { project.state(of: $0, at: InvestmentStore.today).sealed }
         InvestmentFrame("提交决策材料", width: 640, error: error) {
             Text("保存时会记下当时的方案、假设、测算、前提条件和未关闭的问题，并逐字列出已经公开的反对意见。提交后不能修改。").foregroundStyle(Theme.muted)
-            if !blockers.isEmpty { Text("还有 \(blockers.count) 项阻断没有关闭，会在材料里列出。").foregroundStyle(Theme.gold) }
-            if !sealed.isEmpty { Text("有 \(sealed.count) 轮评审还没有开启，里面的意见不会列入。").foregroundStyle(Theme.gold) }
+            if !blockers.isEmpty { Text("还有\(blockers.count)项阻断没有关闭，会在材料里列出。").foregroundStyle(Theme.gold) }
+            if !sealed.isEmpty { Text("有\(sealed.count)轮评审还没有开启，里面的意见不会列入。").foregroundStyle(Theme.gold) }
             InvestmentFields(type: "memo", fields: InvestmentField.all("memo", editing: false), draft: $draft, entry: entry)
         } actions: {
             Button("提交") {

@@ -118,11 +118,11 @@ struct FocusColumn: View {
         VStack(alignment: .leading, spacing: 0) {
             ColumnHeading("最近关注")
             ForEach(desk.topics) { topic in
-                ColumnLine(title: topic.name, detail: topic.lines.isEmpty ? "" : "\(topic.lines.count) 条变化") { showing = true }
+                ColumnLine(title: topic.name, detail: topic.lines.isEmpty ? "" : "\(topic.lines.count)条变化") { showing = true }
             }
             if desk.topics.isEmpty { Text(desk.step ?? (desk.focus.isOn ? "还没有内容" : "未开启")).font(.system(size: 13)).foregroundStyle(Theme.muted) }
             let changed = desk.orgs.filter { !$0.changes.isEmpty }
-            ForEach(changed) { org in ColumnLine(title: org.name, detail: "观点有 \(org.changes.count) 处变化") { showing = true } }
+            ForEach(changed) { org in ColumnLine(title: org.name, detail: "观点有\(org.changes.count)处变化") { showing = true } }
             PageLink("打开") { showing = true }.padding(.top, 6).accessibilityIdentifier("today.focus.open")
         }
         .task { workspace.updateFocus(desk) }

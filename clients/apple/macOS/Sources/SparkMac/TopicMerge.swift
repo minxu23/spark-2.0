@@ -88,7 +88,7 @@ struct TopicMerge: View {
                 HStack {
                     Spacer()
                     Button("取消") { presenting = false }.keyboardShortcut(.cancelAction)
-                    Button("将所选的 \(selected.count) 个主题归入「\(target)」") {
+                    Button("将所选的\(selected.count)个主题归入「\(target)」") {
                         var state = jobs.latestOrganization()
                         guard (state.merged ?? [:]) == original else {
                             error = "主题已在其他窗口变更。请关闭并重新选择。"

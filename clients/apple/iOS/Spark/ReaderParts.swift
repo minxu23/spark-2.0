@@ -97,8 +97,8 @@ private struct ReaderChapter: Identifiable {
     var progress: String { sourceNumber ?? caption() }
 
     func caption(english: Bool = false) -> String {
-        if depth == 0 { return english ? "Section \(number)" : "第 \(number) 节" }
-        return english ? "Subsection \(number)" : "小节 \(number)"
+        if depth == 0 { return english ? "Section \(number)" : "第\(number)节" }
+        return english ? "Subsection \(number)" : "小节\(number)"
     }
 
     static func outline(_ headings: [ReaderPage.Heading]) -> [Self] {

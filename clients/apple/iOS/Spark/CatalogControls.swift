@@ -220,7 +220,7 @@ struct CatalogFilters: View {
                         enteringYear = true
                     }
                 } label: {
-                    choiceLabel(current.options.year.map { words("\($0) 年", String($0)) } ?? words("全部年份", "All years"), menu: true)
+                    choiceLabel(current.options.year.map { words("\($0)年", String($0)) } ?? words("全部年份", "All years"), menu: true)
                 }
                 Menu {
                     Button(words("全年", "All months")) { update { $0.options.month = nil } }
@@ -304,9 +304,9 @@ struct CatalogFilters: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     sourceOption(words("全部来源", "All sources"), value: "",
-                                 count: sources.isEmpty ? nil : words("\(sources.count.formatted()) 个", "\(sources.count.formatted()) sources"), separated: !shown.isEmpty)
+                                 count: sources.isEmpty ? nil : words("\(sources.count.formatted())个", "\(sources.count.formatted()) sources"), separated: !shown.isEmpty)
                     ForEach(shown, id: \.name) {
-                        sourceOption($0.name, value: $0.name, count: words("\($0.count.formatted()) 篇", "\($0.count.formatted()) materials"), separated: $0.name != shown.last?.name)
+                        sourceOption($0.name, value: $0.name, count: words("\($0.count.formatted())篇", "\($0.count.formatted()) materials"), separated: $0.name != shown.last?.name)
                     }
                 }
                 .padding(.horizontal, contentInset)
@@ -381,7 +381,7 @@ struct CatalogFilters: View {
               value.options.pdf == .all, value.options.scope == .all, value.options.topic == nil,
               !directory || !value.options.groups else { return words("查看结果", "Show results") }
         let count = list.items.map(connection.merged).count { value.options.includes($0, in: list.base.category) }
-        return words("查看 \(count.formatted()) 篇", "Show \(count.formatted()) materials")
+        return words("查看\(count.formatted())篇", "Show \(count.formatted()) materials")
     }
 
     private func monthTitle(_ month: Int) -> String {

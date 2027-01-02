@@ -71,7 +71,7 @@ struct SourcesPage: View {
         PageFrame { shape in
             PageTitle("来源")
             Section {
-                PageStatus(text: query.isEmpty ? "\(shown.count) 个来源" : "「\(query)」，\(shown.count) 个来源") {
+                PageStatus(text: query.isEmpty ? "\(shown.count)个来源" : "「\(query)」，\(shown.count)个来源") {
                     if workspace.isLocal {
                         PageLink("订阅管理") { workspace.tools("订阅") }
                     }
@@ -87,7 +87,7 @@ struct SourcesPage: View {
 
     private func facts(_ source: Source) -> String {
         let main = source.kinds.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key ?? ""
-        return [main, "\(source.count) 篇", source.unread > 0 ? "\(source.unread) 篇未读" : "",
+        return [main, "\(source.count)篇", source.unread > 0 ? "\(source.unread)篇未读" : "",
                 workspace.subscription(of: source.id).map { $0.automatic ? "" : "手动更新" } ?? ""].filter { !$0.isEmpty }.joined(separator: "，")
     }
 
@@ -99,7 +99,7 @@ struct SourcesPage: View {
         if let jobs = workspace.jobs {
             let paused = jobs.subscriptions.filter { !$0.automatic }
             ColumnRule()
-            ColumnHeading(text: paused.isEmpty ? "手动更新" : "手动更新 \(paused.count)") {
+            ColumnHeading(text: paused.isEmpty ? "手动更新" : "手动更新\(paused.count)") {
                 if paused.count > 8 { PageLink("全部") { workspace.tools("订阅") } }
             }
             if paused.isEmpty { nothing }

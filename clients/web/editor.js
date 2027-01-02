@@ -163,7 +163,7 @@ globalThis.createEditor = host => {
 
   const tooLong = body => {
     if (new TextEncoder().encode(body).length <= longest) return false;
-    notify("正文超过 2 MB，请拆成几篇。", true);
+    notify("正文超过2 MB，请拆成几篇。", true);
     return true;
   };
   const explain = error => {

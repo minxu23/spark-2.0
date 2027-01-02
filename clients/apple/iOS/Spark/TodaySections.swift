@@ -111,7 +111,7 @@ struct TodaySectionHeading: View {
                     .accessibilityAddTraits(.isHeader)
                 if let count {
                     Text(count, format: .number).font(.subheadline).monospacedDigit()
-                        .foregroundStyle(Color.tone(.muted)).accessibilityLabel("\(count) 项")
+                        .foregroundStyle(Color.tone(.muted)).accessibilityLabel("\(count)项")
                 }
             }
             if !textSize.isAccessibilitySize { Spacer(minLength: 0) }

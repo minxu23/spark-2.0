@@ -380,7 +380,7 @@ struct LibraryExportPanel: View {
         if preview.entries.isEmpty {
           Text("此资料库没有可导出的文稿或附件。")
         } else {
-          DisclosureGroup("\(preview.markdownCount) 份 Markdown · \(preview.entries.count - preview.markdownCount) 个附件") {
+          DisclosureGroup("\(preview.markdownCount)份 Markdown · \(preview.entries.count - preview.markdownCount)个附件") {
             ScrollView {
               LazyVStack(alignment: .leading) {
                 ForEach(preview.entries, id: \.path) { entry in

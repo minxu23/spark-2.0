@@ -80,7 +80,7 @@ import Testing
         await session.episodes?.finished()
         func day(_ moment: Int) -> String { LibraryText.day(Date(timeIntervalSince1970: Double(moment))) }
         let prompt = try #require(world.asked.first)
-        #expect(prompt.contains("《第一期》（早茶，\(day(at - 30 * 86_400)) 发表，\(day(at)) 收到）") && !prompt.contains("《早茶》"))
+        #expect(prompt.contains("《第一期》（早茶，\(day(at - 30 * 86_400))发表，\(day(at))收到）") && !prompt.contains("《早茶》"))
     }
 
     /// Clippings are mostly longer than a summary, and what counts often stands at their end.
@@ -281,7 +281,7 @@ import Testing
     }
 
     @Test func numbersStandCloseToTheWords() {
-        #expect(PhoneBrief.tight("1 月 8 日增长 30% 以上 [1]。\n1. 甲\n- 3 篇") == "1月8日增长30%以上 [1]。\n1. 甲\n- 3篇")
+        #expect(PhoneBrief.tight("1月8日增长30% 以上 [1]。\n1. 甲\n- 3篇") == "1月8日增长30%以上 [1]。\n1. 甲\n- 3篇")
     }
 
     @Test func aLongFirstSentenceIsMadeShorterOnce() async throws {

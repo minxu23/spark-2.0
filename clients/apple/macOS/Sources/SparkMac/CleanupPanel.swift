@@ -46,7 +46,7 @@ struct CleanupPanel: View {
                 if partial {
                     Text("当前只打开了 Spark 文件夹，看不到同级文件夹里的引用。请用 ⌘O 打开上一层文件夹后再清理。").foregroundStyle(Theme.gold)
                 } else {
-                    Text("还在用 Spark 1.0 时，请先等手机和 1.0 同步完成，再开始扫描。").foregroundStyle(Theme.muted)
+                    Text("还在用 Spark 1.0时，请先等手机和1.0同步完成，再开始扫描。").foregroundStyle(Theme.muted)
                 }
                 HStack {
                     Button(scan == nil ? "开始扫描" : "重新扫描", action: start).disabled(!ready || partial)
@@ -66,7 +66,7 @@ struct CleanupPanel: View {
             }
             if !kept.isEmpty {
                 Section("已选择保留") {
-                    Text("\(kept.count) 张图片不再提示，内容变化后会重新检查。")
+                    Text("\(kept.count)张图片不再提示，内容变化后会重新检查。")
                     Button("恢复提示") {
                         history.kept = [:]
                         kept = [:]
@@ -80,33 +80,33 @@ struct CleanupPanel: View {
 
     @ViewBuilder private func results(_ scan: CleanupScan) -> some View {
         Section("扫描结果") {
-            Text("检查了 \(scan.all.count) 张图片和 \(scan.texts) 个文件。")
+            Text("检查了\(scan.all.count)张图片和\(scan.texts)个文件。")
             if !scan.unreadable.isEmpty {
-                DisclosureGroup("\(scan.unreadable.count) 个文件读不出来，所以没有能确定的结果") {
+                DisclosureGroup("\(scan.unreadable.count)个文件读不出来，所以没有能确定的结果") {
                     ForEach(scan.unreadable.prefix(30), id: \.self) { Text(verbatim: $0).font(.caption).textSelection(.enabled) }
                 }
             }
             if scan.unused.isEmpty, scan.unsure.isEmpty, scan.copies.isEmpty { Text("没有需要清理的图片。") }
         }
         if !scan.unused.isEmpty {
-            Section("没有文件在用 · \(scan.unused.count) 张") {
+            Section("没有文件在用 · \(scan.unused.count)张") {
                 ForEach(scan.unused) { picture in choice(picture, note: nil) }
             }
         }
         if !scan.unsure.isEmpty {
-            Section("需要你判断 · \(scan.unsure.count) 张") {
+            Section("需要你判断 · \(scan.unsure.count)张") {
                 ForEach(scan.unsure) { item in
                     choice(item.picture, note: item.doubt.label + (item.places.isEmpty ? "" : "：" + item.places.prefix(3).joined(separator: "、")
-                        + (item.places.count > 3 ? " 等 \(item.places.count) 个文件" : "")))
+                        + (item.places.count > 3 ? " 等\(item.places.count)个文件" : "")))
                 }
             }
         }
         if !scan.copies.isEmpty {
-            Section("同一文件夹里的重复图片 · \(scan.copies.count) 组") {
+            Section("同一文件夹里的重复图片 · \(scan.copies.count)组") {
                 Text("合并后只留一张，文章里的图片链接会改为指向它。").foregroundStyle(Theme.muted)
                 ForEach(scan.copies) { group in
                     Toggle(isOn: member(group.id, $merging)) {
-                        label(group.kept, "移走 \(group.others.count) 张相同的图片，改动 \(group.texts.count) 篇文章")
+                        label(group.kept, "移走\(group.others.count)张相同的图片，改动\(group.texts.count)篇文章")
                     }.disabled(work != nil)
                 }
             }
@@ -149,7 +149,7 @@ struct CleanupPanel: View {
                         .accessibilityIdentifier("cleanup.confirm")
                 }
             } else {
-                Button("清理已选的内容，约 \(size(bytes))…") { confirming = true }.disabled(!ready)
+                Button("清理已选的内容，约\(size(bytes))…") { confirming = true }.disabled(!ready)
                     .accessibilityIdentifier("cleanup.review")
             }
         }
@@ -171,8 +171,8 @@ struct CleanupPanel: View {
     }
 
     private func summary(_ report: CleanupReport) -> String {
-        "移走 \(report.moved.count) 张，\(size(report.bytes))" + (report.rewritten > 0 ? "，改动 \(report.rewritten) 篇文章" : "")
-            + (report.skipped.isEmpty ? "" : "，\(report.skipped.count) 项没有处理")
+        "移走\(report.moved.count)张，\(size(report.bytes))" + (report.rewritten > 0 ? "，改动\(report.rewritten)篇文章" : "")
+            + (report.skipped.isEmpty ? "" : "，\(report.skipped.count)项没有处理")
     }
 
     private func size(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .file)) }

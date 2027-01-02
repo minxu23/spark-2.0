@@ -151,7 +151,7 @@ extension LibraryJobs {
             var issue = ""
             for (index,plan) in plans.enumerated() {
                 if Task.isCancelled { break }
-                importProgress = "第 \(index+1) / \(plans.count) 期 · \(plan.title)"
+                importProgress = "第\(index+1) / \(plans.count)期 · \(plan.title)"
                 let check: @MainActor @Sendable () throws -> Void = { [self] in
                     try Task.checkCancellation()
                     guard workspace.local?.generation == library.generation, target(.episode) == approved,
@@ -187,7 +187,7 @@ extension LibraryJobs {
                     if workspace.jobs === self, workspace.local?.generation == library.generation { workspace.reload(fresh) }
                 } catch { issue = "请重新打开资料库以查看结果。" }
             }
-            importSummary = (Task.isCancelled ? "已取消。":"") + "已请求 \(attempted) 期，写入 \(written) 期 · \(count) 个短标题。其余保留原题。" + issue
+            importSummary = (Task.isCancelled ? "已取消。":"") + "已请求\(attempted)期，写入\(written)期 · \(count)个短标题。其余保留原题。" + issue
         }
     }
 }

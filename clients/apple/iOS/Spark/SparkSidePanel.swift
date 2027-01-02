@@ -99,7 +99,7 @@ private struct PendingSourcesPanel: View {
     private func row(_ title: String, count: Int, id: Feed.ID?) -> some View {
         let active = sources.selection == id
         let amount = count.formatted()
-        let value = sources.kind == "播客" ? t("\(amount) 期", amount) : t("\(amount) 篇", amount)
+        let value = sources.kind == "播客" ? t("\(amount)期", amount) : t("\(amount)篇", amount)
         return Button { sources.choose(id) } label: {
             HStack(spacing: 10) {
                 Text(verbatim: title).font(.subheadline.weight(active ? .semibold : .regular))

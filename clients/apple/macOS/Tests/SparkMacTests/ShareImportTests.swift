@@ -55,7 +55,7 @@ struct ShareImportTests {
         let body = try #require(row.originals.values.first)
         #expect(row.remark == "备注" && body.contains("测试号") && body.contains("article/two/0"))
         #expect(!body.contains("article/one/0") && body.contains("attachments/image-"))
-        #expect(workspace.jobs?.importSummary.contains("1 张") == true)
+        #expect(workspace.jobs?.importSummary.contains("1张") == true)
         let folder = location.folder.appendingPathComponent("Spark/剪藏/2025/attachments")
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         #expect(names.count == 1)

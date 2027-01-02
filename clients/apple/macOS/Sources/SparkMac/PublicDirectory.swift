@@ -58,15 +58,15 @@ struct PublicSourceForm: Identifiable, Equatable, Sendable {
     var asksAddress: Bool { mode == .suggest || mode == .add }
 
     var problem: String? {
-        guard Self.line(name, limit: 128, optional: false) else { return "请填写名称，最多 128 字，不能换行。" }
+        guard Self.line(name, limit: 128, optional: false) else { return "请填写名称，最多128字，不能换行。" }
         if asksAddress && PublicLink(trimmed(url)) == nil {
             return "订阅地址需以 https:// 开头，且不含空格和 # 号。"
         }
         if mode == .suggest {
-            guard Self.line(note, limit: 500, optional: true) else { return "说明最多 500 字，不能换行。" }
+            guard Self.line(note, limit: 500, optional: true) else { return "说明最多500字，不能换行。" }
             return confirmed ? nil : "请先确认提交范围。"
         }
-        return Self.line(about, limit: 300, optional: true) ? nil : "简介最多 300 字，不能换行。"
+        return Self.line(about, limit: 300, optional: true) ? nil : "简介最多300字，不能换行。"
     }
 
     var request: (operation: String, payload: [String: Any])? {
@@ -348,7 +348,7 @@ final class PublicDirectoryModel {
         case (409, "source_unreadable"):
             report(SourceReach.refusal, submitting)
         case (429, _):
-            report(failure?.reason == "suggestion_limit" ? "待处理的建议已达 20 条，请等管理员处理后再提交。"
+            report(failure?.reason == "suggestion_limit" ? "待处理的建议已达20条，请等管理员处理后再提交。"
                                                          : "请求过于频繁，请稍后再试。", submitting)
         case (404, _), (409, _):
             form = nil

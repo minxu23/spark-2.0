@@ -22,7 +22,7 @@ struct BriefStory {
               insight: "下次评估小模型，可以给它一道带有错误前提的题，观察它能否主动发现问题。这比只核对最后的答案更能检验纠错能力。",
               sources: ["paper", "training"])
     ]
-    static let duration = "\(items.count) 条要点　·　约 2 分钟"
+    static let duration = "\(items.count)条要点　·　约2分钟"
 }
 
 extension Article {

@@ -164,10 +164,10 @@ struct SubscriptionsView: View {
                     .labelStyle(SubscriptionPaneTrailingIcon())
                     .buttonStyle(RoomyButton())
                 if subscriptions.damaged > 0 {
-                    Note(text: t("有 \(subscriptions.damaged) 个订阅读不出来，文件仍在这台设备上。", "Could not read \(subscriptions.damaged) subscriptions. Their files are still on this device."))
+                    Note(text: t("有\(subscriptions.damaged)个订阅读不出来，文件仍在这台设备上。", "Could not read \(subscriptions.damaged) subscriptions. Their files are still on this device."))
                 }
                 if !subscriptions.failed.isEmpty, subscriptions.progress == nil {
-                    Button(t("重试没有打开的 \(subscriptions.failed.count) 个", "Retry \(subscriptions.failed.count) failed sources")) {
+                    Button(t("重试没有打开的\(subscriptions.failed.count)个", "Retry \(subscriptions.failed.count) failed sources")) {
                         check(subscriptions.failed)
                     }.buttonStyle(RoomyButton())
                 }
@@ -330,8 +330,8 @@ struct SubscriptionsView: View {
                 Button {
                     choosing = PendingRoute(ids: Set(feeds.map(\.id)), kind: kind)
                 } label: {
-                    let amount = kind == "播客" ? "\(pendingCount) 期" : "\(pendingCount) 篇"
-                    Label(t("待选 \(amount)", "\(pendingCount) to select"), systemImage: "chevron.right")
+                    let amount = kind == "播客" ? "\(pendingCount)期" : "\(pendingCount)篇"
+                    Label(t("待选\(amount)", "\(pendingCount) to select"), systemImage: "chevron.right")
                         .labelStyle(SubscriptionPaneTrailingIcon())
                 }
                 .buttonStyle(RoomyButton())
@@ -421,7 +421,7 @@ struct SubscriptionsView: View {
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         problem = nil
         guard let data = try? Data(contentsOf: url), let list = subscriptions.listing(data) else {
-            return problem = subscriptions.problem ?? t("这个文件里没有订阅清单。请选择 OPML 文件，或 Spark 1.0 的订阅清单。", "Choose an OPML file or a Spark 1.0 subscription list.")
+            return problem = subscriptions.problem ?? t("这个文件里没有订阅清单。请选择 OPML 文件，或 Spark 1.0的订阅清单。", "Choose an OPML file or a Spark 1.0 subscription list.")
         }
         listing = list
     }
@@ -456,7 +456,7 @@ private struct FeedRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .trailing, spacing: 4) {
                     if pendingCount > 0 {
-                        let amount = feed.kind == "播客" ? "\(pendingCount) 期待选" : "\(pendingCount) 篇待选"
+                        let amount = feed.kind == "播客" ? "\(pendingCount)期待选" : "\(pendingCount)篇待选"
                         Text(t(amount, "\(pendingCount) pending"))
                             .font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.accent))
                     }
@@ -481,7 +481,7 @@ private struct FeedRow: View {
         let category = feed.group.isEmpty ? [] : [feed.group]
         if let failure = feed.failure { return (category + [failure]).joined(separator: " · ") }
         let unit = feed.kind == "播客" ? "期" : "篇"
-        let count = tally.map { t("\($0.count) \(unit)已收录", "\($0.count) collected") }
+        let count = tally.map { t("\($0.count)\(unit)已收录", "\($0.count) collected") }
         let status = count ?? (feed.checked == nil ? t("尚未检查", "Never checked") : counted ? t("尚无收录", "Nothing collected yet") : t("已检查", "Checked"))
         return (category + [status]).joined(separator: " · ")
     }
@@ -528,7 +528,7 @@ private struct FeedView: View {
                     AccountGroup {
                         Button { open(feed) } label: {
                             AccountRow(label: t("书架已收录", "In library"), icon: "books.vertical",
-                                       value: t("\(collected) \(unit)", "\(collected)"), chevron: collected > 0)
+                                       value: t("\(collected)\(unit)", "\(collected)"), chevron: collected > 0)
                         }
                         .disabled(!isSame || collected == 0)
                         .buttonStyle(.plain)
@@ -543,13 +543,13 @@ private struct FeedView: View {
                         if pendingCount > 0 {
                             Button { choosingPending = true } label: {
                                 AccountRow(label: t("待选", "Pending"), icon: "clock",
-                                           value: t("\(pendingCount) \(unit)", "\(pendingCount)"), chevron: true)
+                                           value: t("\(pendingCount)\(unit)", "\(pendingCount)"), chevron: true)
                             }
                             .buttonStyle(.plain)
                         }
                         Button { selecting = true } label: {
                             AccountRow(label: t("整理未读", "Process unread"), icon: "text.badge.checkmark",
-                                       value: t("\(unread) \(unit)", "\(unread)"), chevron: unread > 0)
+                                       value: t("\(unread)\(unit)", "\(unread)"), chevron: unread > 0)
                         }
                         .disabled(!isSame || session.episodes == nil || unread == 0)
                         .buttonStyle(.plain)
@@ -819,7 +819,7 @@ struct SubscriptionAddFeedView: View {
                     SubscriptionPaneRule()
                     FeedPlace(subscriptions: subscriptions, kind: $kind, group: $group)
                     SubscriptionPaneRule()
-                    Stepper(t("最近 \(start) \(kind == "播客" ? "期" : "篇")放进书架", "Add \(start) recent items"),
+                    Stepper(t("最近\(start) \(kind == "播客" ? "期" : "篇")放进书架", "Add \(start) recent items"),
                             value: $start, in: 0...Subscriptions.firstLimit).frame(minHeight: 44)
                 }
                 .padding(.horizontal, 15).padding(.vertical, 5)
@@ -920,7 +920,7 @@ private struct ImportFeedsView: View {
                             if listing.left > 0 { LabeledContent(t("缺少订阅地址", "Missing a feed URL"), value: listing.left.formatted()) }
                         }.padding(15)
                     }
-                    Stepper(t("每个来源检查最近 \(start) 项", "Check \(start) recent items per source"), value: $start, in: 0...5).frame(minHeight: 44)
+                    Stepper(t("每个来源检查最近\(start)项", "Check \(start) recent items per source"), value: $start, in: 0...5).frame(minHeight: 44)
                     FormWords(t("导入后逐个检查，新内容直接进书架。可以随时停止检查。",
                                 "Spark checks each source after import and adds new items to your library. You can stop the check at any time.")).font(.footnote)
                     Button(t("导入", "Import")) { subscriptions.add(listing, start: start); dismiss() }

@@ -384,7 +384,7 @@ struct ShelfListing: View {
                         Note(text: "分类或继续阅读没有读到。\(problem)", action: ("重试", { Task { await connection.refreshToday() } })).plainRow()
                     }
                     if list.loaded, shown.isEmpty, local.isEmpty, list.noted.isEmpty, !list.loading, !list.searching, !list.hasMore { empty.plainRow() }
-                    if list.searching { ProgressView(connection.guests.map { "正在搜索 \($0.name) 上的正文…" } ?? "正在查这台设备上的笔记…").frame(maxWidth: .infinity).plainRow() }
+                    if list.searching { ProgressView(connection.guests.map { "正在搜索\($0.name)上的正文…" } ?? "正在查这台设备上的笔记…").frame(maxWidth: .infinity).plainRow() }
                     if list.isCut { Text("只列前\(list.items.count)条，多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
                     if days.isEmpty {
                         ForEach(lines, id: \.key) { line($0, isUnderDay: false, isLast: $0.key == lines.last?.key) }
@@ -746,7 +746,7 @@ struct ShelfListing: View {
             Note(text: connection.isLocal ? "还没有资料。在「今天」点＋，或在其他 App 里点「分享」，选「Spark」。" : "这个空间里还没有资料。收录或整理后，会显示在这里。")
         } else {
             Note(text: "没有找到「\(list.query)」。" + (list.filter == ShelfFilter()
-                ? "搜索范围是" + (connection.isLocal ? "标题、正文、笔记、划线和文字记录" + (connection.guests.map { "，包括 \($0.name) 上的标题和正文" } ?? "") + "。" : "你在 \(connection.title) 上有权限阅读的标题和正文，以及这台设备上的笔记。") : "现在只搜索筛选出的资料。"))
+                ? "搜索范围是" + (connection.isLocal ? "标题、正文、笔记、划线和文字记录" + (connection.guests.map { "，包括\($0.name)上的标题和正文" } ?? "") + "。" : "你在 \(connection.title) 上有权限阅读的标题和正文，以及这台设备上的笔记。") : "现在只搜索筛选出的资料。"))
         }
     }
 

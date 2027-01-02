@@ -56,7 +56,7 @@ private struct ResearchPassage: View {
         DisclosureGroup {
             Text(verbatim:passage.text).lineSpacing(5).padding(.vertical,6)
         } label: {
-            Text(verbatim:"E\(passage.id) · \(passage.title) · 第 \(passage.paragraph) 段").foregroundStyle(.secondary)
+            Text(verbatim:"E\(passage.id) · \(passage.title) · 第\(passage.paragraph)段").foregroundStyle(.secondary)
         }
     }
 }
@@ -113,10 +113,10 @@ struct ResearchInProgress: View {
                             }.font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                         }
                         if let draft = stream.draft {
-                            Text("已核查 \(stream.reviewed.count) / \(draft.sections.flatMap(\.items).count) 项正文判断。初稿可先读，终审通过后另存报告。")
+                            Text("已核查\(stream.reviewed.count) / \(draft.sections.flatMap(\.items).count)项正文判断。初稿可先读，终审通过后另存报告。")
                         }
                         if !stream.chapters.isEmpty {
-                            Text("章节草稿 · 已写 \(stream.chapters.count) / \(stream.plan.count) 章").font(.headline)
+                            Text("章节草稿 · 已写\(stream.chapters.count) / \(stream.plan.count)章").font(.headline)
                             ForEach(stream.chapters,id:\.number) { part in
                                 Text(verbatim:part.title).font(.title3.bold())
                                 ForEach(part.items,id:\.id) { row in

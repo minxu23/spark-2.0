@@ -28,7 +28,7 @@ private extension StudyCitationTarget {
 private extension StudyCitation {
     func location(_ t: ReadingLabels) -> String {
         let part = summary ? t("小结", "Summary") : t("正文", "Text")
-        return part + " · " + t("第 \(paragraph + 1) 段", "Paragraph \(paragraph + 1)") + " · v\(revision)"
+        return part + " · " + t("第\(paragraph + 1)段", "Paragraph \(paragraph + 1)") + " · v\(revision)"
     }
 }
 

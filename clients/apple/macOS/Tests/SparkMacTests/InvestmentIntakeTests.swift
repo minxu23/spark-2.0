@@ -99,7 +99,7 @@ struct InvestmentIntakeTests {
         #expect(refusals["表.xlsx"]?.contains("CSV") == true && refusals["扫描.pdf"]?.contains("文字层") == true)
         let note = try #require(scan.files.first { $0.name == "b.md" })
         #expect(note.published == "2026-10-01" && note.origin == "https://example.com/a")
-        #expect(scan.notes.contains { $0.contains("2 个链接") } && scan.notes.contains { $0.contains("1 个应用或文件包") })
+        #expect(scan.notes.contains { $0.contains("2个链接") } && scan.notes.contains { $0.contains("1个应用或文件包") })
     }
 
     @Test func foldersWithTheSameNameAreNotMixedUp() async throws {
@@ -165,7 +165,7 @@ struct InvestmentIntakeTests {
         #expect(await f.store.original(of: notice, project: id, in: f.workspace) == .file)
         #expect(entry.project.current("observation").map { $0.data?["confirmed"]?.flag } == [false])
         let table = try item(intake, "数值.csv")
-        #expect(table.outcome == .stored("新增 1 个数值，1 处没有导入") && table.left.count == 1 && table.left[0].contains("2026Q9"))
+        #expect(table.outcome == .stored("新增1个数值，1处没有导入") && table.left.count == 1 && table.left[0].contains("2026Q9"))
 
         // The category can be changed later, and it survives reading the library again.
         try await f.store.sort(id, notice, as: "news")

@@ -211,7 +211,7 @@ enum SpeakerLabels {
             var got = parse(try await ask(prompt, 4000, 300), lo: lo, hi: hi)
             if Double(got.count) < 0.8 * Double(batch.count) {
                 // 回答缺了一大截（先写了一段解释、只答了一部分）：重问一次，取答得全的那次
-                let retry = parse(try await ask(prompt + "\n\n（注意：从 \(lo) 到 \(hi) 每段一行，直接从「\(lo):」开始写，不要任何说明。）", 4000, 300), lo: lo, hi: hi)
+                let retry = parse(try await ask(prompt + "\n\n（注意：从\(lo)到\(hi)每段一行，直接从「\(lo):」开始写，不要任何说明。）", 4000, 300), lo: lo, hi: hi)
                 if retry.count > got.count { got = retry }
             }
             for (n, name) in got {

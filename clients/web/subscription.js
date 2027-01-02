@@ -72,11 +72,11 @@ const canUseRecentContinuity = () => hasContinuity("recent");
 
 // A ticket either carries a link to scan, or, from a service that predates it, only the code.
 function renderPairingTicket(ticket) {
-  const until = `有效期至 ${esc(date(ticket.expires))}`;
+  const until = `有效期至${esc(date(ticket.expires))}`;
   if (!ticket.link) return `<div class="pairing-ticket" role="status">
       <p><strong>一次性配对码</strong>（${until}）</p>
       <p><code id="pairing-code">${esc(ticket.pairing)}</code></p>
-      <p class="muted">5 分钟内一次有效，关闭或断开后清空，请勿转发或截图留存。</p>
+      <p class="muted">5分钟内一次有效，关闭或断开后清空，请勿转发或截图留存。</p>
       <div class="actions">
         ${button("复制配对码", "copy-pairing")}
         ${button("隐藏配对码", "clear-pairing")}
@@ -104,8 +104,8 @@ function renderDevicesSection() {
   const ticketHTML = pairingTicket ? renderPairingTicket(pairingTicket) : "";
   const requestHTML = pairedDevices.requests.map(request => `<div class="pairing-ticket" role="status">
       <p><strong>「${esc(request.label)}」请求配对</strong></p>
-      <p>核对数字 <strong class="pairing-digits">${esc(request.digits)}</strong></p>
-      <p class="muted">和手机上显示的数字一致才点「允许」。数字不同，或不是你的手机，请点「拒绝」。${esc(date(request.expires))} 前有效。</p>
+      <p>核对数字<strong class="pairing-digits">${esc(request.digits)}</strong></p>
+      <p class="muted">和手机上显示的数字一致才点「允许」。数字不同，或不是你的手机，请点「拒绝」。${esc(date(request.expires))}前有效。</p>
       <div class="actions">
         ${button("允许", "pair-allow", request.id, "primary")}
         ${button("拒绝", "pair-deny", request.id)}
@@ -118,7 +118,7 @@ function renderDevicesSection() {
     listHTML = `<p role="status">${esc(pairedDevices.error)}</p>`;
   } else if (pairedDevices.items.length) {
     listHTML = `<ul class="device-list">${pairedDevices.items.map(device => `<li>
-      <div class="title"><strong>${esc(device.label)}</strong><small class="muted">到期 ${esc(date(device.expires))}</small></div>
+      <div class="title"><strong>${esc(device.label)}</strong><small class="muted">到期${esc(date(device.expires))}</small></div>
       ${button("解绑", "device-unpair", device.id)}
     </li>`).join("")}</ul>`;
   }
@@ -160,7 +160,7 @@ function renderProfile(caps) {
     ["暂停与恢复任务", caps?.jobPause]
   ];
   const workbenchLinks = [...workbenchViews].filter(([name]) => canOpenView(name))
-    .map(([name, label]) => [name === "sources" ? `${label} · ${sourceCount} 个` : label, name]);
+    .map(([name, label]) => [name === "sources" ? `${label} · ${sourceCount}个` : label, name]);
 
   // A guest has no private space, so only what belongs to the account is left.
   const sync = guest ? "" : (hasMainMemberIdentity(caps) ? renderDevicesSection() : "") + access.renderRelays() + (research?.renderOrphans() ?? "");
@@ -196,8 +196,8 @@ function renderProfile(caps) {
         ${panel("tasks", `<section class="profile-section" aria-labelledby="profile-permissions">
           <h3 id="profile-permissions">节目额度与权限</h3>
           <p class="profile-balance">
-            <strong>${hasRemaining ? `剩余 ${remaining} 次` : "剩余额度待确认"}</strong>
-            ${hasQuota ? `<span>24 小时上限 ${quota} 次</span>` : ""}
+            <strong>${hasRemaining ? `剩余${remaining}次` : "剩余额度待确认"}</strong>
+            ${hasQuota ? `<span>24小时上限${quota}次</span>` : ""}
           </p>
           <dl class="profile-facts">
             ${permissions.map(([label, enabled]) => {
@@ -401,14 +401,14 @@ const plainReasons = {
   nickname_reserved: "这个昵称像是管理员或官方，不能使用。请换一个。",
   nickname_limit: "你用过的昵称已经达到上限，没有发布。请沿用以前的昵称，或请管理员处理。",
   nickname_invalid: "昵称里没有能看见的文字。请换一个。",
-  relay_limit: "最多添加 5 台电脑，请先撤销不用的。",
+  relay_limit: "最多添加5台电脑，请先撤销不用的。",
   not_recollectable: "这期节目现在不能重新取字幕。",
   terms_changed: "整理用的模型已经更换，请刷新后重新确认。",
   item_changed: "选中的条目里，有的刚刚已经收录、开始处理或改了状态，请重新选择。",
   inbox_changed: "选中的条目刚刚有变化，或来源已取消订阅，请重新选择。",
   already_organized: "这篇文章已经有小结了。要重写，请先在编辑里删掉「## 原文」以上的小结。",
   article_short: "这篇文章太短，不需要整理。",
-  article_long: "这篇文章超过 40 万字，太长了，不能整理。",
+  article_long: "这篇文章超过40万字，太长了，不能整理。",
   article_shared: "这篇文章正在共享。整理会改动正文，请先停止共享，整理好再重新共享。",
   too_many_articles: "排队整理的文章太多了，请等前面的完成后再试。",
   invalid_address: "接口地址不能用。请填写公网的 https:// 地址，不带参数，没有保存。",
@@ -565,7 +565,7 @@ function checkTargets() {
 
 function checkButton() {
   const count = checkTargets().length;
-  return button(`检查更新 · ${count} 个来源`, "check", "", "primary", !count);
+  return button(`检查更新 · ${count}个来源`, "check", "", "primary", !count);
 }
 
 function visibleItems() {
@@ -664,7 +664,7 @@ function render() {
     button("单次收录", "clip") + (inbox.sources.length ? checkButton() : "");
   const failures = inbox.sources.filter(source => source.error);
   $("failures").innerHTML = (isInbox || view === "sources") && failures.length ? `<section class="warning" aria-label="检查未成功的来源">
-    <h2>${failures.length} 个来源检查失败</h2>
+    <h2>${failures.length}个来源检查失败</h2>
     <ul>${failures.map(source => `<li>${esc(source.name)} · ${esc(sourceError(source.error))}</li>`).join("")}</ul>
     <div class="actions">${button("重试失败来源", "retry-check")}</div></section>` : "";
 
@@ -691,11 +691,11 @@ function render() {
     const outside = selected.size - items.filter(item => selected.has(item.id)).length;
     const eligible = items.filter(item => selectable(item) && !ignored.has(item.id));
     const all = eligible.length > 0 && eligible.every(item => selected.has(item.id));
-    $("selection").innerHTML = `<div>已选 <strong>${selected.size}</strong> 条${outside ? ` · 筛选外 ${outside} 条` : ""}
-      <small>${ignored.size ? ` · 待忽略 ${ignored.size}` : ""}${restored.size ? ` · 待恢复 ${restored.size}` : ""}</small></div><div class="actions">
+    $("selection").innerHTML = `<div>已选<strong>${selected.size}</strong>条${outside ? ` · 筛选外${outside}条` : ""}
+      <small>${ignored.size ? ` · 待忽略${ignored.size}` : ""}${restored.size ? ` · 待恢复${restored.size}` : ""}</small></div><div class="actions">
       ${button(all ? "取消当前结果全选" : "全选当前结果", "select-visible", "", "", !eligible.length)}
       ${button(ignored.size + restored.size ? "清空草稿" : "取消选择", "clear", "", "", !(selected.size + ignored.size + restored.size))}
-      ${button(selected.size || !(ignored.size + restored.size) ? `收录选中的 ${selected.size} 条` : "保存忽略与恢复", "preview", "", "primary", !(selected.size + ignored.size + restored.size))}
+      ${button(selected.size || !(ignored.size + restored.size) ? `收录选中的${selected.size}条` : "保存忽略与恢复", "preview", "", "primary", !(selected.size + ignored.size + restored.size))}
       </div>`;
   }
 }
@@ -734,7 +734,7 @@ function renderInbox(items) {
   if (!inbox.sources.length) return empty("还没有订阅来源", "登记来源后可检查订阅更新。", sourceActions());
   const checked = Math.max(0, ...inbox.sources.map(source => source.checked || 0));
   const hasNew = inbox.items.some(item => item.state === "new");
-  const summary = `<p class="muted">最近检查 · ${esc(date(checked))} · 新增 ${inbox.items.filter(item => item.state === "new").length} 条</p>`;
+  const summary = `<p class="muted">最近检查 · ${esc(date(checked))} · 新增${inbox.items.filter(item => item.state === "new").length}条</p>`;
   if (!items.length) {
     if (!checked && !inbox.items.length) return empty("等待检查更新", "检查后可按来源选取条目。", checkButton());
     const actions = button("查看往期", "history") + button("清除筛选", "reset-filters");
@@ -752,7 +752,7 @@ function renderInbox(items) {
   return summary + (!hasNew && $("state").value !== "backlog" ? button("查看往期", "history") : "") +
     renderSections(ordered, ([id]) => getSource(id), section => {
       const all = section.flatMap(([, entries]) => entries);
-      return `${section.length} 个来源 · 新增 ${all.filter(item => item.state === "new").length} · 待选 ${
+      return `${section.length}个来源 · 新增${all.filter(item => item.state === "new").length} · 待选${
         all.filter(item => priority(item) === 0).length}`;
     }, ([id, entries]) => {
       const source = getSource(id);
@@ -762,9 +762,9 @@ function renderInbox(items) {
       const saved = fold ? entries.filter(item => item.state === "collected") : [];
       const visible = fold ? entries.filter(item => item.state !== "collected") : entries;
       const history = saved.length ? `<details class="saved" data-history="${esc(id)}" ${expandedHistory.has(id) ? "open" : ""}>
-        <summary>已收录 ${saved.length} 条</summary>${saved.map(renderItem).join("")}</details>` : "";
+        <summary>已收录${saved.length}条</summary>${saved.map(renderItem).join("")}</details>` : "";
       return `<details class="bucket" data-source="${esc(id)}" ${collapsed.has(id) ? "" : "open"}>
-        <summary><strong>${esc(source.name)}</strong><small>${esc(source.group || "未分组")} · 新增 ${added} · 待选 ${pending}</small></summary>
+        <summary><strong>${esc(source.name)}</strong><small>${esc(source.group || "未分组")} · 新增${added} · 待选${pending}</small></summary>
         ${visible.sort((a, b) => priority(a) - priority(b)).map(renderItem).join("")}${history}</details>`;
     });
 }
@@ -804,7 +804,7 @@ function renderSources() {
   const query = $("search").value.trim();
   return `<div class="actions">${sourceActions()}</div>` + (renderSections(shownSources(), source => source, section => {
     const automatic = section.filter(source => source.interval > 0).length;
-    return `${section.length} 个来源${automatic ? ` · ${automatic} 个自动更新` : ""}`;
+    return `${section.length}个来源${automatic ? ` · ${automatic}个自动更新` : ""}`;
   }, source => `<article class="row panel source-row">
       <div class="title"><strong>${esc(source.name)}</strong>
       <small>${esc(sourceStatus(source))}</small>${limitedNote(source)}</div>
@@ -814,18 +814,18 @@ function renderSources() {
   (key, section) => {
     const settable = section.filter(canAutomate).length;
     return section.length < 2 ? "" : `<div class="actions section-tools">
-      ${button(`${query ? "检查找到的" : "检查这"} ${section.length} 个`, "check-group", key)}
-      ${settable ? `<select data-interval-group="${esc(key)}" aria-label="一起设置这 ${settable} 个来源的更新频率">
-        ${option("", `这 ${settable} 个都改为…`)}${intervalOptions()}</select>` : ""}</div>`;
+      ${button(`${query ? "检查找到的" : "检查这"} ${section.length}个`, "check-group", key)}
+      ${settable ? `<select data-interval-group="${esc(key)}" aria-label="一起设置这${settable}个来源的更新频率">
+        ${option("", `这${settable}个都改为…`)}${intervalOptions()}</select>` : ""}</div>`;
   }) || empty("没有匹配的来源", "添加来源或调整筛选。"));
 }
 
 function sourceStatus(source) {
   const trouble = source.error ? sourceError(source.error) :
     ["quota", "disabled", "storage_limit"].includes(source.lastRun) ? runStates[source.lastRun] : "";
-  return [kindName(sourceKind(source)), source.checked > 0 ? `上次检查 ${date(source.checked)}` : "还没有检查过",
+  return [kindName(sourceKind(source)), source.checked > 0 ? `上次检查${date(source.checked)}` : "还没有检查过",
     source.interval && source.autoCollect ? "自动加工" : "",
-    source.interval && source.nextCheck > 0 ? `下次 ${date(source.nextCheck)}` : "", trouble].filter(Boolean).join(" · ");
+    source.interval && source.nextCheck > 0 ? `下次${date(source.nextCheck)}` : "", trouble].filter(Boolean).join(" · ");
 }
 
 // A channel of YouTube gives only its newest videos unless all of them are asked for.
@@ -860,7 +860,7 @@ function renderResults() {
   const { documents, entries } = outputEntries();
   if (!entries.size && !documents.size && !results.failed.length) return empty("暂无成果", "已收录的文档和完成的任务会出现在这里。");
   return `<section class="bucket reading-results"><div class="panel"><h2>收录成果与提交回执</h2></div>
-    ${results.failed.length ? `<div class="panel warning"><p>${results.failed.length} 条正文收录失败。</p>
+    ${results.failed.length ? `<div class="panel warning"><p>${results.failed.length}条正文收录失败。</p>
       <ul>${results.failed.map(item => `<li>${esc(item.title)}</li>`).join("")}</ul>
       ${button("重试失败条目", "failed-items")}</div>` : ""}
     ${[...entries.values()].map(job => `<div class="row"><div class="title"><strong>${esc(jobTitle(job))}</strong>
@@ -895,14 +895,14 @@ function renderShelf() {
   const pagination = page && !page.loading && (page.cursors.length > 1 || page.next) ?
     `<nav class="shelf-pages" aria-label="资料分页">
       ${button("上一页", "shelf-prev", "", "", page.cursors.length === 1)}
-      <small role="status">第 ${page.cursors.length} 页</small>
+      <small role="status">第${page.cursors.length}页</small>
       ${button("下一页", "shelf-next", "", "", !page.next)}</nav>` : "";
   const publicHTML = view === "shelf" && canPublic() ? `<div class="actions public-entry" role="group" aria-label="公共内容">
     ${button("公共订阅", "view", "public")}${button("广场", "view", "square")}</div>` : "";
   const researchHTML = view === "today" && !page?.query ? research?.renderToday() ?? "" : "";
   if (shelf.available()) {
     const { main, side } = shelf.render({ view, page, content, column: hasColumn(), pagination, recent: recentHTML, agenda: researchHTML,
-      reviews: view === "shelf" && picks.length ? `<section><h2>本次复盘</h2><p>已选 ${picks.length} 段。</p>${button("去复盘", "view", "review", "link")}</section>` : "",
+      reviews: view === "shelf" && picks.length ? `<section><h2>本次复盘</h2><p>已选${picks.length}段。</p>${button("去复盘", "view", "review", "link")}</section>` : "",
       discover: publicHTML && `<section><h2>发现</h2>${publicHTML}</section>` });
     $("main-list").innerHTML = main;
     fillColumn(side);
@@ -1111,7 +1111,7 @@ function reviewTools() {
     <div class="actions">${button("保存会话","review-save","","",!picks.length)}
     ${savedReview ? button("删除会话","review-delete") + (relayReview() ? button("接力已保存版本","review-issue") : "") : ""}
     ${content.messages.length ? button("导出 Markdown","review-export") : ""}</div>
-    ${relay ? '<p>接力码（5 分钟有效）<code>' + esc(relay) + '</code></p>' : ""}` : ""}`;
+    ${relay ? '<p>接力码（5分钟有效）<code>' + esc(relay) + '</code></p>' : ""}` : ""}`;
 }
 
 const reviewFields = new Set(["review-title", "review-draft", "review-ref", "review-question", "review-kind", "review-scope"]);
@@ -1247,7 +1247,7 @@ async function reviewAction(action, value) {
   if (action === "review-delete" && !window.confirm("删除此复盘会话？")) return;
   if ((action === "review-open" || action === "review-resolve") && reviewDirty() &&
       !window.confirm("恢复其他会话会替换当前未保存的标题和草稿。仍要继续？")) return;
-  if (action === "review-save" && !validContent(content,picks.length)) return notify("请检查会话内容。标题须为 1–120 字，草稿最多 32000 字。",true);
+  if (action === "review-save" && !validContent(content,picks.length)) return notify("请检查会话内容。标题须为1–120字，草稿最多32000字。",true);
   const ticket = ++reviewTicket;
   const current = () => ticket === reviewTicket && view === "review" && reviewAlive();
   foregroundCheck = ticket;
@@ -1484,7 +1484,7 @@ function pickArticle(reader) {
   const added = addPicks(all.filter(row => chosen.has(row)));
   if (!added) return 0;
   renderReader(reader);
-  notify(added < all.length ? `选材最多 ${mostPicks()} 段，已加入最长的 ${added} 段，还有 ${all.length - added} 段没有加入。` : `已加入 ${added} 段，可在「复盘」查看。`);
+  notify(added < all.length ? `选材最多${mostPicks()}段，已加入最长的${added}段，还有${all.length - added}段没有加入。` : `已加入${added}段，可在「复盘」查看。`);
   return added;
 }
 
@@ -1509,7 +1509,7 @@ function togglePick(reader, index, control) {
   changedPicks(old < 0);
   control.setAttribute("aria-pressed",String(old < 0));
   control.textContent = old >= 0 ? "加入复盘" : "移出复盘";
-  notify(`已选 ${picks.length} 段 · 关闭阅读器后可在「复盘」查看。`);
+  notify(`已选${picks.length}段 · 关闭阅读器后可在「复盘」查看。`);
   render();
 }
 
@@ -1571,7 +1571,7 @@ function changeMaterial(key, wanted) {
     if (added) {
       const rest = entry.rows.filter(row => !picks.includes(row));
       leftOut = leftOut.filter(group => group !== entry);
-      if (rest.length) notify(`选材最多 ${mostPicks()} 段，这篇已加入 ${added} 段，还有 ${rest.length} 段没有加入。`, true);
+      if (rest.length) notify(`选材最多${mostPicks()}段，这篇已加入${added}段，还有${rest.length}段没有加入。`, true);
     }
   } else if (mayDrop()) {
     const rows = picks.filter(pick => materialKey(pick) === key);
@@ -1588,17 +1588,17 @@ function renderAsk() {
   if (foregroundCheck === reviewTicket) return '<p class="empty muted" role="status">正在核对来源和权限…</p>';
   const groups = materials();
   const about = place => place ? `<small>${esc(place)}</small>` : "";
-  const parts = ({ rows }) => rows.map(({ pick, index }) => `<div class="quote" id="material-${index}"><p class="muted">[${index + 1}] ${sectionName(pick.kind, pick.section)} · 第 ${pick.index + 1} 段</p>
+  const parts = ({ rows }) => rows.map(({ pick, index }) => `<div class="quote" id="material-${index}"><p class="muted">[${index + 1}] ${sectionName(pick.kind, pick.section)} · 第${pick.index + 1}段</p>
     <blockquote class="review-quote">${esc(pick.text)}</blockquote><div class="actions">${button("看原文", "review-cite", index, "link")}${button("移除", "review-remove", index, "link")}</div></div>`).join("");
   const list = groups.map(group => `<div class="material"><label class="check"><input type="checkbox" data-material="${esc(group.key)}" checked ${answers.asking() ? "disabled" : ""}>
-      <span><b>${esc(group.title || "资料")}</b>${about([group.place, `${group.rows.length} 段`].filter(Boolean).join("，"))}</span></label>
+      <span><b>${esc(group.title || "资料")}</b>${about([group.place, `${group.rows.length}段`].filter(Boolean).join("，"))}</span></label>
       <details data-parts="${esc(group.key)}" ${openParts.has(group.key) ? "open" : ""}><summary>查看段落</summary>${parts(group)}</details></div>`).join("") +
     leftOut.filter(group => !groups.some(({ key }) => key === group.key)).map(group => `<div class="material"><label class="check"><input type="checkbox" data-material="${esc(group.key)}" ${answers.asking() ? "disabled" : ""}>
       <span><b>${esc(group.title || "资料")}</b>${about([group.place, "不发送"].filter(Boolean).join("，"))}</span></label></div>`).join("");
   const kept = reviewTools();
   return `<div class="shelf-page ask-page"><p>${button("‹ 复盘", "view", "lookback", "link")}</p>${answers.turns(content)}
     ${reviewStatus ? `<p role="status">${esc(reviewStatus)}</p>` : ""}${answers.askForm(groups.length)}${content.messages.length ? answers.sendLine() : ""}
-    ${groups.length || leftOut.length ? `<section class="look-block"><div class="day-head"><h2>${content.messages.length ? "使用的资料" : "将发送的资料"}</h2><small class="muted">${groups.length} 篇，${picks.length} 段</small></div>${list}</section>${content.messages.length ? "" : answers.sendLine()}` : ""}
+    ${groups.length || leftOut.length ? `<section class="look-block"><div class="day-head"><h2>${content.messages.length ? "使用的资料" : "将发送的资料"}</h2><small class="muted">${groups.length}篇，${picks.length}段</small></div>${list}</section>${content.messages.length ? "" : answers.sendLine()}` : ""}
     <section class="look-block"><h2>选材</h2><div class="actions">${button("按关键词找段落", "find-open")}${button("去书架选材", "view", "shelf")}
       ${picks.length ? `${answers.excerpt()}${button("清空选材", "review-clear")}` : ""}</div>
       <p class="muted">也可以打开一篇资料，在段落操作中选择「加入复盘」。摘录不调用模型，不计费。</p></section>
@@ -1614,7 +1614,7 @@ document.addEventListener("toggle", ({ target }) => {
 function askSide() {
   if (foregroundCheck === reviewTicket) return "";
   const sources = content.messages.length ? picks.map((pick, index) => `<button type="button" class="side-source" data-action="review-cite" data-value="${index}"><b>${index + 1}　${esc(pick.title || "资料")}</b>
-    <small>${sectionName(pick.kind, pick.section)} · 第 ${pick.index + 1} 段</small></button>`).join("") : "";
+    <small>${sectionName(pick.kind, pick.section)} · 第${pick.index + 1}段</small></button>`).join("") : "";
   const recent = recentReviews.map((review, index) => `<button type="button" class="side-line" data-action="review-open" data-value="${index}"><span>${esc(review.title || "未命名")}</span></button>`).join("");
   return (sources ? `<section><div class="side-head"><h2>出处</h2></div>${sources}</section>` : "") +
     (recent ? `<section><div class="side-head"><h2>最近提问</h2></div>${recent}</section>` : "");
@@ -1626,11 +1626,11 @@ function renderReview() {
   const title = reportReady ? "摘录报告" : "本次选材";
   const cards = picks.map((p, i) => `<article class="review-card">
     <h3>[${i+1}] ${esc(p.title || readingKind(p.kind))}</h3>
-    <p class="review-meta">${sectionName(p.kind, p.section)} · 第 ${p.index+1} 段</p>
+    <p class="review-meta">${sectionName(p.kind, p.section)} · 第${p.index+1}段</p>
     <blockquote class="review-quote">${esc(p.text)}</blockquote>
     <div class="actions">${reportReady ? button("回到原段", "review-cite", i) : ""}${button("移除", "review-remove", i)}</div>
   </article>`).join("");
-  return `<section class="panel review-panel"><h2>${title} · ${picks.length} 段</h2>
+  return `<section class="panel review-panel"><h2>${title} · ${picks.length}段</h2>
     <p class="muted">按选材顺序摘录原文。${syncReview() ? "点击保存后跨端同步。" : "仅本次会话可见，刷新或断开后清空。"}摘录不调用模型，不计费。</p>
     ${answers.turns(content)}
     ${reviewStatus ? `<p role="status">${esc(reviewStatus)}</p>` : ""}
@@ -1832,7 +1832,7 @@ function draftCopies(reader) {
   return `<details class="reader-drafts" ${reader.data ? "" : "open"}>
     <summary>${reader.data ? "版本冲突 · 仅供复制的批注与标记" : "未发送的批注与标记"}</summary>
     ${entries.map(({ section, paragraph, note, removed }, index) => `<label>
-      ${sectionName(reader.kind, section)} · 第 ${paragraph + 1} 段${removed ? " · 移除标记" : note ? "" : " · 划线"}
+      ${sectionName(reader.kind, section)} · 第${paragraph + 1}段${removed ? " · 移除标记" : note ? "" : " · 划线"}
       ${note ? `<textarea rows="2" readonly aria-label="可复制的批注草稿" data-draft-copy="${index}"></textarea>` : ""}
     </label>`).join("")}
     ${reader.data && reader.draft.copies.length ? button("清除已保留的记录", "reader-clear-copies") : ""}
@@ -2001,7 +2001,7 @@ async function savePersonal(reader) {
   updatePersonalDraft(reader, state);
   const { values, set, remove, dirty } = personalChanges(state);
   if (!validTags(values.tags) || [...values.remark].length > 4000) {
-    $("reader-personal-status").textContent = "最多 50 个标签，每个最多 64 字，备注最多 4000 字。";
+    $("reader-personal-status").textContent = "最多50个标签，每个最多64字，备注最多4000字。";
     return false;
   }
   if (!dirty) return true;
@@ -2287,7 +2287,7 @@ function showLayout() {
   }
   for (const text of $("dialog").querySelectorAll("[data-layout-value]")) {
     const key = text.dataset.layoutValue;
-    text.textContent = `${key === "line" ? layout[key].toFixed(2) : layout[key]} ${layoutUnit[key]}`;
+    text.textContent = `${key === "line" ? layout[key].toFixed(2) : layout[key]}${/^\p{Script=Han}/u.test(layoutUnit[key]) ? "" : " "}${layoutUnit[key]}`;
   }
 }
 
@@ -2448,7 +2448,7 @@ function drawRemarks(reader) {
   const place = $("reader-remarks"), marks = [...reader.marks].sort((a, b) =>
     Number(a.section === "body") - Number(b.section === "body") || a.paragraph - b.paragraph);
   place.hidden = !marks.length;
-  const html = marks.length ? `<h3>整段批注 ${marks.length}</h3><ul>${marks.map(({ section, paragraph, note }) =>
+  const html = marks.length ? `<h3>整段批注${marks.length}</h3><ul>${marks.map(({ section, paragraph, note }) =>
     `<li>${readerView.quote({ words: reader.sections[section]?.[paragraph] ?? "", note: note ?? "", go: ["reader-remark", `${section}:${paragraph}`], missing: "原文已不在文章里" })}</li>`).join("")}</ul>` : "";
   if (place.drawn === html) return;
   const held = place.contains(document.activeElement) ? document.activeElement.dataset.value : undefined;
@@ -2579,8 +2579,8 @@ function renderReader(reader, focusAction) {
       <div data-exact-notes></div>
       <div class="public-beside" data-beside="${index}"></div>
       <details class="paragraph-menu" name="paragraph-actions"${editingHere || draft || focusAction?.[1] === index ? " open" : ""}>
-      <summary aria-label="第 ${index + 1} 段操作" title="划线、批注或设为进度">···</summary>
-      <div class="actions reader-tools" role="group" aria-label="第 ${index + 1} 段">
+      <summary aria-label="第${index + 1}段操作" title="划线、批注或设为进度">···</summary>
+      <div class="actions reader-tools" role="group" aria-label="第${index + 1}段">
         ${isGuest() ? "" : `<button type="button" data-action="reader-pick" data-value="${index}" aria-pressed="${pickIndex(reader,index) >= 0}">${pickIndex(reader,index) >= 0 ? "移出复盘" : "加入复盘"}</button>`}
         ${research?.available() && data.owner === capabilities.member ? button("加入研究项目", "reader-project", index) : ""}
         ${button("设为进度", "reader-position", index)}
@@ -2590,7 +2590,7 @@ function renderReader(reader, focusAction) {
         ${!editingHere ? button(draft ? "继续批注" : mark?.note ? "编辑批注" : "批注", "reader-note", index) : ""}
       </div></details>
       ${editingHere ? `<form id="reader-note-form">
-        <label>第 ${index + 1} 段批注<textarea id="reader-note" rows="3" maxlength="4000"></textarea></label>
+        <label>第${index + 1}段批注<textarea id="reader-note" rows="3" maxlength="4000"></textarea></label>
         <div class="actions">${button("取消", "reader-cancel-note", index)}<button type="submit" class="primary">保存批注</button></div>
       </form>` : ""}
     </div>`;
@@ -2704,7 +2704,7 @@ function drawRelated(reader) {
 
 function updateReaderProgress(reader) {
   const total = reader.sections[reader.section].length;
-  $("reader-progress").textContent = total ? `第 ${reader.paragraph + 1} 段，共 ${total} 段` : "";
+  $("reader-progress").textContent = total ? `第${reader.paragraph + 1}段，共${total}段` : "";
 }
 
 function trackReadingScroll(reader, pane) {
@@ -2870,7 +2870,7 @@ async function retryReadingSave(reader) {
 
 function changeMark(reader, paragraph, note, remove = false, fromEditor = false) {
   const marks = reader.marks.filter(mark => mark.section !== reader.section || mark.paragraph !== paragraph);
-  if (!remove && marks.length >= 100) return notify("每篇最多保留 100 条划线和批注。", true);
+  if (!remove && marks.length >= 100) return notify("每篇最多保留100条划线和批注。", true);
   if (!remove) marks.push({ section: reader.section, paragraph, note });
   if (fromEditor) {
     reader.draft.edits.delete(markKey(reader.section, paragraph));
@@ -2922,7 +2922,7 @@ function renderOverview() {
   const failed = jobs?.filter(job => job.state === "failed").length;
   const failedSources = inbox.sources.filter(source => source.error).length;
   return `<section class="panel overview"><h2>工作概览</h2>
-    <p class="muted">${esc(date(checked))} · ${formalSourceCount()} 个订阅来源</p>
+    <p class="muted">${esc(date(checked))} · ${formalSourceCount()}个订阅来源</p>
     <div class="overview-links">
       ${button(`需处理 · ${pending}`, "attention")}
       ${button(failed === undefined ? "失败任务" : `失败任务 · ${failed}`, "failed-jobs")}
@@ -2952,7 +2952,7 @@ function clearPictures() {
 }
 
 // Number 1 stands for the first published picture.
-const pictureMarker = /［图片 (\d{1,3})］/g;
+const pictureMarker = /［图片 ?(\d{1,3})］/g;
 const placesPictures = () => capabilities?.publicationPictures === true && capabilities.publicationLayout === true;
 const pictureLimit = () => placesPictures() ? 32 : 9;
 
@@ -3061,7 +3061,7 @@ function renderDirectory() {
     section("发现来源", others.map(row).join("") || `<p class="empty muted">${sources.length ? "已关注全部来源。" : "公共目录还没有来源。"}</p>`) +
     (canAdminister() ? section("管理目录", `<div class="row">${button("新增公共来源", "public-add")}</div>` +
       (review.map(entry => `<article class="row source-row"><div class="title"><strong>${esc(entry.name)}</strong>
-        <small>${esc(kindName(entry.kind))} · 建议于 ${esc(date(entry.created))}</small><small>${esc(entry.url)}</small>
+        <small>${esc(kindName(entry.kind))} · 建议于${esc(date(entry.created))}</small><small>${esc(entry.url)}</small>
         ${entry.note ? `<small>${esc(entry.note)}</small>` : ""}</div><div class="actions">
         ${button("加入目录", "public-accept", entry.id, "primary")}${button("不采纳", "public-decline", entry.id)}</div></article>`).join("") ||
         '<p class="empty muted">没有待处理的建议。</p>')) : "") +
@@ -3093,10 +3093,10 @@ function renderPublications() {
     const text = publicBody(item.text, shown, "公开图片");
     return `<article class="panel public-card"><h3>${esc(item.title)}</h3>
       <p class="muted">${esc(label)} · ${esc(item.nickname)}${item.author ? ` · ${item.author === capabilities.member ? "由你发布" :
-        `发布者 <code>${esc(item.author)}</code>`}` : ""} · ${esc(date(item.created))}${item.withdrawn ? ` · 已撤回 ${esc(date(item.withdrawn))}` : ""}${
-        item.hidden ? " · 已被管理员下架" : ""}${legacy ? " · Spark 1.0 历史快照，仅本人可见" : ""}</p>
+        `发布者 <code>${esc(item.author)}</code>`}` : ""} · ${esc(date(item.created))}${item.withdrawn ? ` · 已撤回${esc(date(item.withdrawn))}` : ""}${
+        item.hidden ? " · 已被管理员下架" : ""}${legacy ? " · Spark 1.0历史快照，仅本人可见" : ""}</p>
       ${externalLink(item.url, "查看原文（新标签页）")}
-      ${!pictures.has(item.id) && item.pictures > 0 ? `<div class="actions">${button(`查看 ${Number(item.pictures)} 张图片`, "square-pictures", item.id)}</div>` : ""}
+      ${!pictures.has(item.id) && item.pictures > 0 ? `<div class="actions">${button(`查看${Number(item.pictures)}张图片`, "square-pictures", item.id)}</div>` : ""}
       ${item.text.length > 400 ? `<details${shown.length ? " open" : ""}><summary>${esc(item.text.slice(0, 160))}…</summary>${text}</details>` : text}
       <div class="actions">${mine && !legacy && !item.withdrawn ? button("撤回", "square-withdraw", item.id) : ""}
       ${!mine && canAdminister() ? button(page.hidden ? "恢复显示" : "下架", "square-hide", item.id) : ""}</div></article>`;
@@ -3170,7 +3170,7 @@ function collectPublic(value) {
 const prepareErrors = {
   private_notes_unresolved: "文稿里有无法可靠分离的私人批注，没有生成公开副本。可以手写一条，只摘录要公开的部分。",
   nothing_to_publish: "去掉图片和私人批注后没有可公开的正文。",
-  text_too_long: "正文超过 30 万字，不能整篇推荐。可以手写一条，只摘录要公开的部分。",
+  text_too_long: "正文超过30万字，不能整篇推荐。可以手写一条，只摘录要公开的部分。",
   not_found: "只能推荐自己的文稿，且文稿未归档。"
 };
 
@@ -3254,7 +3254,7 @@ function renderPublicMarks(reader) {
     const notes = reader.section === "body" ? state.notes.filter(note => note.paragraph === index) : [];
     const count = reader.section === "body" ? counts.get(index) : 0;
     if (count || notes.length) slot.closest(".reader-paragraph")?.classList.remove("reader-meta");
-    slot.innerHTML = (count ? `<p class="public-count">${Number(count)} 人划过</p>` : "") +
+    slot.innerHTML = (count ? `<p class="public-count">${Number(count)}人划过</p>` : "") +
       (notes.length ? `<details><summary>公开批注 · ${notes.length}</summary>${notes.map(publicNote).join("")}</details>` : "");
   }
 }
@@ -3364,7 +3364,7 @@ function compose(fields) {
   if (composer.attempted) return previewPublication();
   const { kind, source, notes, images, localPaths, available, anchor } = composer;
   publicForm(kind === "clip" ? "推荐剪藏到广场" : "公开一条内容", "compose-form", `
-    ${source ? `<p>已去掉 ${notes} 处私人批注或划线标记，${composer.placed ? "「［图片 1］」这样的标记是图片的位置，公开后显示为图片。" : `正文里的 ${images} 处图片引用也已去掉。`}请通读正文，确认没有其他私人内容。</p>` : ""}
+    ${source ? `<p>已去掉${notes}处私人批注或划线标记，${composer.placed ? "「［图片 1］」这样的标记是图片的位置，公开后显示为图片。" : `正文里的${images}处图片引用也已去掉。`}请通读正文，确认没有其他私人内容。</p>` : ""}
     ${localPaths ? '<p class="error">正文里有像本机文件路径的文字，请检查后再公开。</p>' : ""}
     <label>标题<input name="title" maxlength="256" required></label>
     <label>公开昵称<input name="nickname" maxlength="64" required></label>
@@ -3372,7 +3372,7 @@ function compose(fields) {
     <label>原文链接（可不填）<input name="url" type="url" placeholder="https://" maxlength="2048"></label>
     <label>正文<textarea name="text" rows="10" required></textarea></label>
     ${anchor ? "<p>其他成员读到同一篇文章时，这条内容也会显示在这一段旁边。</p>" : ""}
-    ${available.length ? `<fieldset class="public-pick"><legend>随正文公开的图片（不想公开的取消勾选，最多 ${pictureLimit()} 张）</legend>
+    ${available.length ? `<fieldset class="public-pick"><legend>随正文公开的图片（不想公开的取消勾选，最多${pictureLimit()}张）</legend>
       <p class="muted">拍摄地点、设备等附带信息会去掉。画面里的人脸、文字和地点不会处理，请看一遍。</p>
       ${available.map(({ name }, index) => `<label data-picture="${index}"><input type="checkbox" name="picture" value="${index}" disabled${
         composer.picked.has(name) ? " checked" : ""}><img alt="" hidden><span></span></label>`).join("")}</fieldset>` : ""}
@@ -3388,7 +3388,7 @@ function compose(fields) {
       const { name } = composer.available[event.target.value];
       if (event.target.checked && composer.picked.size >= pictureLimit()) {
         event.target.checked = false;
-        return notify(`最多公开 ${pictureLimit()} 张图片。`, true);
+        return notify(`最多公开${pictureLimit()}张图片。`, true);
       }
       composer.picked[event.target.checked ? "add" : "delete"](name);
     });
@@ -3405,7 +3405,7 @@ function compose(fields) {
     }
     if (!finalText().trim()) return notify(onlyPictures, true);
     const limit = composer.kind === "clip" ? 300000 : 50000;
-    if ([...composer.text].length > limit) return notify(`正文最多 ${limit / 10000} 万字。`, true);
+    if ([...composer.text].length > limit) return notify(`正文最多${limit / 10000}万字。`, true);
     if (composer.url.trim() && !composer.url.trim().startsWith("https://")) return notify("原文链接需要以 https:// 开头，也可以留空。", true);
     previewPublication();
   });
@@ -3416,7 +3416,7 @@ function previewPublication() {
   const names = picked();
   modal("确认公开内容", `<div data-public><dl class="execution-facts">
     <div><dt>受众</dt><dd>这台 Cloud 的所有成员</dd></div><div><dt>署名</dt><dd>${esc(composer.nickname)}（管理员能看到是你发布的）</dd></div>
-    <div><dt>类型</dt><dd>${kind === "clip" ? "剪藏" : "批注"}，${names.length ? `含下面 ${names.length} 张图片，不含其他附件` : "不含图片和附件"}</dd></div>
+    <div><dt>类型</dt><dd>${kind === "clip" ? "剪藏" : "批注"}，${names.length ? `含下面${names.length}张图片，不含其他附件` : "不含图片和附件"}</dd></div>
     ${anchor ? "<div><dt>位置</dt><dd>广场，以及同一篇文章的这一段旁边</dd></div>" : ""}
     ${url.trim() ? `<div><dt>原文</dt><dd>${esc(url.trim())}</dd></div>` : ""}</dl>
     <h3>${esc(title)}</h3>${publicBody(finalText(), names.map(name => previews.get(name)), "将公开的图片")}
@@ -3553,7 +3553,7 @@ function publicAction(action, value) {
 }
 
 function jobTitle(job) {
-  return job.title || inbox.items.find(item => item.job === job.id)?.title || (job.video ? `节目 ${job.video}` : "节目任务 " + job.id.slice(0, 8));
+  return job.title || inbox.items.find(item => item.job === job.id)?.title || (job.video ? `节目${job.video}` : "节目任务 " + job.id.slice(0, 8));
 }
 
 function jobProgress(job) {
@@ -3618,14 +3618,14 @@ function renderJobs() {
     Object.keys(batchActions).some(action => canChangeJob(action, job)));
   const all = eligible.length > 0 && eligible.every(job => jobSelection.has(job.id));
   const toolbar = canBatch ? `<div class="batch-bar">
-    <p>已选 ${chosen.length} 条</p><div class="actions">
+    <p>已选${chosen.length}条</p><div class="actions">
       ${button(all ? "取消可见已选" : "全选可见可操作项", "select-jobs", "", "", !eligible.length || (!all && eligible.length > batchLimit))}
       ${button("清除选择", "clear-jobs", "", "", !chosen.length)}
       ${chosen.length ? Object.entries(batchActions).map(([action, label]) =>
         button("批量" + label, "prepare-batch", action, "", !chosen.every(job => canChangeJob(action, job)))).join("") : ""}
     </div></div>` : "";
   return lookup + renderArticles() + `<section class="bucket"><div class="panel"><h2>最近任务</h2>
-    <p class="muted">${visible.length ? `显示 ${visible.length} 条 · 服务端最多返回最近 100 条` : "没有匹配的任务，可切换状态筛选。"}</p></div>
+    <p class="muted">${visible.length ? `显示${visible.length}条 · 服务端最多返回最近100条` : "没有匹配的任务，可切换状态筛选。"}</p></div>
     ${toolbar}
     ${visible.map(job => `<article class="row">
       ${canBatch && eligible.includes(job) ? `<label class="check"><input type="checkbox" data-job-select="${esc(job.id)}"
@@ -3649,7 +3649,7 @@ function renderArticles() {
   if (!articles?.items.length) return "";
   const states = { queued: "排队中", running: "正在整理", failed: "没有完成", done: "已整理" };
   return `<section class="bucket" id="article-tasks"><div class="panel"><h2>文章整理</h2>
-    <p class="muted">${articles.open ? `还有 ${esc(articles.open)} 篇没有完成 · ` : ""}小结和译文写在文章里</p></div>
+    <p class="muted">${articles.open ? `还有${esc(articles.open)}篇没有完成 · ` : ""}小结和译文写在文章里</p></div>
     ${articles.items.map(item => `<article class="row"><div class="title"><strong>${esc(item.title)}</strong>
       <small>${esc([item.progress || states[item.state] || item.state, date(item.updated)].filter(Boolean).join(" · "))}</small>
       ${item.state === "failed" ? `<small class="error">${esc(articleFailure(item.error))}</small>` : ""}</div>
@@ -3699,10 +3699,10 @@ function prepareBatch(action) {
     const enough = known && caps.remaining >= chosen.length;
     const model = caps ? showModel(caps.episodeTerms) : null;
     pendingBatch = model ? { ...payload, model } : payload;
-    modal(`确认批量${batchActions[action]}`, `<p>将${batchActions[action]}已选的 ${chosen.length} 条任务。</p>
+    modal(`确认批量${batchActions[action]}`, `<p>将${batchActions[action]}已选的${chosen.length}条任务。</p>
       ${model ? `<p>由 ${esc(model)} 翻译和写小结，费用由模型服务商向你收取。</p>` : ""}
-      ${model && chosen.some(job => job.mostCalls) ? `<p>已有文稿的 ${chosen.filter(job => job.mostCalls).length} 条最多发 ${chosen.reduce((sum, job) => sum + (job.mostCalls ?? 0), 0)} 次模型请求。</p>` : ""}
-      ${caps ? `<p>${known ? `当前剩余额度 ${caps.remaining} 次，本批重试需要 ${chosen.length} 次。` : "当前剩余额度无法确认。"}</p>` : ""}`,
+      ${model && chosen.some(job => job.mostCalls) ? `<p>已有文稿的${chosen.filter(job => job.mostCalls).length}条最多发${chosen.reduce((sum, job) => sum + (job.mostCalls ?? 0), 0)}次模型请求。</p>` : ""}
+      ${caps ? `<p>${known ? `当前剩余额度${caps.remaining}次，本批重试需要${chosen.length}次。` : "当前剩余额度无法确认。"}</p>` : ""}`,
       button("返回", "close") + button("确认" + batchActions[action], "confirm-batch", "", "primary", Boolean(caps) && !enough));
   });
 }
@@ -3726,7 +3726,7 @@ function changeBatch(payload) {
     jobSelection.clear();
     pendingBatch = null;
     if ($("dialog").open) $("dialog").close();
-    notify(`已${batchActions[payload.action]} ${payload.items.length} 条任务。`);
+    notify(`已${batchActions[payload.action]}${payload.items.length}条任务。`);
   }, async error => {
     pendingBatch = null;
     if ($("dialog").open) $("dialog").close();
@@ -3902,7 +3902,7 @@ async function issuePairing() {
       ticket.link = maker.link(ticket, capabilities.service, ticket.at);
     }
     pairingTicket = ticket;
-    notify(ticket.link ? "已生成二维码，5 分钟内有效。" : "已生成一次性配对码，5 分钟内有效。");
+    notify(ticket.link ? "已生成二维码，5分钟内有效。" : "已生成一次性配对码，5分钟内有效。");
   });
 }
 
@@ -4028,23 +4028,23 @@ async function check(ids, everything = false) {
   await run(async () => {
     const before = new Set(inbox.items.filter(item => item.state === "new").map(item => item.id));
     for (let offset = 0; offset < ids.length; offset += 6) {
-      if (ids.length > 6) notify(`正在检查，已完成 ${offset} / ${ids.length} 个来源…`);
+      if (ids.length > 6) notify(`正在检查，已完成${offset} / ${ids.length}个来源…`);
       adopt(await post("subscription_check", { ids: ids.slice(offset, offset + 6), ...(everything ? { everything: true } : {}) }));
       if (!inbox) return;
     }
     const added = inbox.items.filter(item => item.state === "new" && !before.has(item.id)).length;
-    const found = `${added ? `新增 ${added} 条` : "没有新增条目"}${added && view !== "inbox" ? "，在「待处理」里" : ""}。`;
+    const found = `${added ? `新增${added}条` : "没有新增条目"}${added && view !== "inbox" ? "，在「待处理」里" : ""}。`;
     const waiting = inbox.checking?.length ?? 0;
     const short = ids.some(id => inbox.partial?.includes(id)) ? "有的频道往期列表没有读完，可以稍后再试。" : "";
-    notify((waiting ? `已检查，${found}${waiting} 个来源仍在后台检查，请稍后刷新清单。` : `检查完成，${found}`) + short);
+    notify((waiting ? `已检查，${found}${waiting}个来源仍在后台检查，请稍后刷新清单。` : `检查完成，${found}`) + short);
   }, reconcile);
 }
 
-const scheduleIntervals = { 0: "仅手动", 60: "每小时", 360: "每 6 小时", 1440: "每天" };
+const scheduleIntervals = { 0: "仅手动", 60: "每小时", 360: "每6小时", 1440: "每天" };
 const runStates = { checked: "已检查", failed: "检查失败", queued: "已排队", quota: "额度不足", disabled: "已停用", storage_limit: "存储空间已满，没有检查" };
 
 function scheduleSummary(source) {
-  const next = source.interval && source.nextCheck > 0 ? ` · 下次 ${date(source.nextCheck)}` : "";
+  const next = source.interval && source.nextCheck > 0 ? ` · 下次${date(source.nextCheck)}` : "";
   return `${scheduleIntervals[source.interval] ?? "仅手动"}${source.interval && source.autoCollect ? " · 自动加工" : ""}${next} · ${runStates[source.lastRun] ?? "暂无自动运行记录"}`;
 }
 
@@ -4055,7 +4055,7 @@ function scheduleForm(source) {
     <details class="automation-record"><summary>最近运行记录</summary>
       <p>${esc(runStates[source.lastRun] ?? "暂无自动运行记录")}</p>
       <p>最近检查 · ${esc(date(source.checked))}</p>
-      ${source.lastQueued > 0 ? `<p>最近入队 · ${esc(source.lastQueued)} 条</p>` : ""}
+      ${source.lastQueued > 0 ? `<p>最近入队 · ${esc(source.lastQueued)}条</p>` : ""}
       ${source.error ? `<p class="error">${esc(sourceError(source.error))}</p>` : ""}</details>
     <form id="schedule-form">
       <label>检查频率<select name="interval">${intervalOptions()}</select></label>
@@ -4102,7 +4102,7 @@ function saveSchedule(...payloads) {
     if ($("dialog").open) $("dialog").close();
     const { interval, ids } = payloads[0];
     const count = payloads.reduce((sum, payload) => sum + payload.ids.length, 0);
-    notify(`${count > 1 ? `${count} 个来源` : `「${getSource(ids[0])?.name ?? "来源"}」`}已改为${scheduleIntervals[interval]}${interval ? "检查，很快会先检查一次" : ""}。`);
+    notify(`${count > 1 ? `${count}个来源` : `「${getSource(ids[0])?.name ?? "来源"}」`}已改为${scheduleIntervals[interval]}${interval ? "检查，很快会先检查一次" : ""}。`);
   }, async error => {
     // Of several requests the first ones may be saved already.
     const several = payloads.length > 1;
@@ -4141,10 +4141,10 @@ function askIntervals(all, interval, back) {
     [label, changed.filter(source => minutes(source) === Number(value)).length]).filter(([, count]) => count);
   const collecting = changed.filter(source => source.interval && source.autoCollect).length;
   pendingSchedule = { payloads, back };
-  modal(`把 ${ids.size} 个来源改为${scheduleIntervals[interval]}？`, `<p>现在：${now.map(([label, count]) => `${label} ${count} 个`).join("，")}。</p>
+  modal(`把${ids.size}个来源改为${scheduleIntervals[interval]}？`, `<p>现在：${now.map(([label, count]) => `${label}${count}个`).join("，")}。</p>
     ${interval ? "<p>保存后会先检查一次。新内容留在「待处理」，由你选择收录。</p>" : "<p>以后不再自动检查，可以随时手动检查。</p>"}
-    ${collecting ? `<p>${interval ? `其中 ${collecting} 个开着自动加工，会保持打开。` : `其中 ${collecting} 个开着自动加工，会一起关闭。`}</p>` : ""}
-    ${left ? `<p>另有 ${left} 个开着自动加工。当前服务未启用节目处理，这几个不改。</p>` : ""}`,
+    ${collecting ? `<p>${interval ? `其中${collecting}个开着自动加工，会保持打开。` : `其中${collecting}个开着自动加工，会一起关闭。`}</p>` : ""}
+    ${left ? `<p>另有${left}个开着自动加工。当前服务未启用节目处理，这几个不改。</p>` : ""}`,
     button("取消", "close") + button("确认修改", "confirm-schedule", "", "primary"));
 }
 
@@ -4197,7 +4197,7 @@ function clipLinks(lines, model = "") {
     if (!urls.includes(url)) urls.push(url);
   }
   if (!urls.length) return notify("请先填写链接。", true);
-  if (urls.length > 100) return notify(`一次最多收录 100 个链接，现在有 ${urls.length} 个。`, true);
+  if (urls.length > 100) return notify(`一次最多收录100个链接，现在有${urls.length}个。`, true);
   let episodes = false;
   const wish = JSON.stringify([urls, model]);
   return run(async () => {
@@ -4219,9 +4219,9 @@ function clipLinks(lines, model = "") {
     const binned = documents.filter(id => !Object.hasOwn(alive, id)).length;
     const found = clipped?.filter(selectable) ?? [];
     const barred = clipped?.filter(item => item.video && runnable.has(item.state) && !hasJob(item) && !selectable(item)).length;
-    const unable = barred ? `${barred} 个视频链接留在待处理，这台服务现在不能整理节目。` : "";
+    const unable = barred ? `${barred}个视频链接留在待处理，这台服务现在不能整理节目。` : "";
     const known = clipped && clipped.length - found.length - barred;
-    const kept = binned ? `${binned} 篇以前收录过，现在在废纸篓里，可以从那里恢复。` : known > 0 && found.length ? `${known} 个链接以前收录过。` : "";
+    const kept = binned ? `${binned}篇以前收录过，现在在废纸篓里，可以从那里恢复。` : known > 0 && found.length ? `${known}个链接以前收录过。` : "";
     if (!found.length && binned) {
       $("dialog").close();
       return notify(kept, true);
@@ -4267,10 +4267,10 @@ async function finishClip() {
   $("dialog").close();
   await load();
   addedToShelf();
-  const bad = failed.length ? `${failed.length} 个链接没有抓到，可在「订阅与待处理」重试。` : "";
+  const bad = failed.length ? `${failed.length}个链接没有抓到，可在「订阅与待处理」重试。` : "";
   const rest = bad + unable + (warn ? note : "");
-  notify(leftOut > 0 ? `存储空间不够，有 ${Number(leftOut)} 条没有收录。请腾出空间，或请管理员提高上限后重试。` :
-    `${added.length ? `已收录 ${added.length} 篇${reply.organizing > 0 ? "，正在翻译和写小结" : ""}。` : ""}${rest || note}`, Boolean(rest || leftOut));
+  notify(leftOut > 0 ? `存储空间不够，有${Number(leftOut)}条没有收录。请腾出空间，或请管理员提高上限后重试。` :
+    `${added.length ? `已收录${added.length}篇${reply.organizing > 0 ? "，正在翻译和写小结" : ""}。` : ""}${rest || note}`, Boolean(rest || leftOut));
 }
 
 // Shows what was just saved, unless the person is reading another page.
@@ -4321,7 +4321,7 @@ function importForm() {
       }
       $("dialog").close();
       await load();
-      notify(`已导入 ${entries.length - refused.length} 个来源。` + (refused.length ? `${refused.join("、")} 的内容抓不到，没有导入。` : ""));
+      notify(`已导入${entries.length - refused.length}个来源。` + (refused.length ? `${refused.join("、")} 的内容抓不到，没有导入。` : ""));
     }, async error => "保留了尚未确认导入的地址。" + await reconcile(error));
   });
 }
@@ -4332,25 +4332,25 @@ function showPlan() {
   const items = staged.payload.selected.map(getItem).filter(Boolean);
   const audioEligible = inbox.episode && items.some(mayListen);
   const episodes = items.filter(item => isEpisode(item, plan.allowAudio)).length;
-  const rows = plan.groups.map(group => `<li>${esc(getSource(group.source)?.name ?? group.source)} · ${esc(group.count)} 篇</li>`).join("");
+  const rows = plan.groups.map(group => `<li>${esc(getSource(group.source)?.name ?? group.source)} · ${esc(group.count)}篇</li>`).join("");
   const location = executionLocations.get(plan.service) ?? "服务位置未提供";
   const destination = count ? "当前账号的私人成果，可在工作台的「成果」查看" : "仅更新当前账号的订阅记录";
   const { ignore, restore } = staged.payload;
-  modal(count ? `收录 ${count} 条` : "保存忽略与恢复", `${rows ? `<ul>${rows}</ul>` : ""}
-    <p>共 ${esc(plan.count)} 篇 · 模型 ${esc(plan.model || "无")}</p>
+  modal(count ? `收录${count}条` : "保存忽略与恢复", `${rows ? `<ul>${rows}</ul>` : ""}
+    <p>共${esc(plan.count)}篇 · 模型 ${esc(plan.model || "无")}</p>
     <dl class="execution-facts">
       <div><dt>执行位置</dt><dd>${esc(count ? location : "无需执行采集或整理")}</dd></div>
       <div><dt>结果去向</dt><dd>${esc(destination)}</dd></div>
     </dl>
-    ${plan.organizing > 0 ? `<p>${esc(plan.organizing)} 篇文章收录后由 ${esc(plan.model)} 写小结，外文同时翻译，费用由模型服务商向你收取。</p>` : ""}
+    ${plan.organizing > 0 ? `<p>${esc(plan.organizing)}篇文章收录后由 ${esc(plan.model)} 写小结，外文同时翻译，费用由模型服务商向你收取。</p>` : ""}
     ${count > episodes && articleModel() ? `<p><label><span><input type="checkbox" id="organize-articles" ${staged.payload.organize ? "checked" : ""}> 文章也翻译并写小结 · 更改后重新预览</span></label></p>` : ""}
-    <p>节目任务 ${episodes} 个 · 剩余任务额度 ${esc(plan.remaining)} 次</p>
+    <p>节目任务${episodes}个 · 剩余任务额度${esc(plan.remaining)}次</p>
     ${ownModel(plan) ? callText(plan) : ""}
-    ${ignore.length + restore.length ? `<p>${count ? "同时保存：" : ""}忽略 ${ignore.length} 条 · 恢复 ${restore.length} 条</p>` : ""}
-    ${episodes ? `<p>${ownModel(plan) ? "翻译和小结由你选的模型完成，费用由模型服务商向你收取" : "模型费用 0"} · 不上传本机音频。优先使用字幕。</p>` : ""}
+    ${ignore.length + restore.length ? `<p>${count ? "同时保存：" : ""}忽略${ignore.length}条 · 恢复${restore.length}条</p>` : ""}
+    ${episodes ? `<p>${ownModel(plan) ? "翻译和小结由你选的模型完成，费用由模型服务商向你收取" : "模型费用0"} · 不上传本机音频。优先使用字幕。</p>` : ""}
     ${audioEligible ? `<p><label><span><input type="checkbox" id="allow-audio" ${plan.allowAudio ? "checked" : ""}> 无字幕时允许转写 · 更改后重新预览</span></label></p>${
       items.some(item => item.audio && !item.captions) ? `<p>${plan.allowAudio ? "普通播客由服务器下载音频并转写，一小时的节目可能要转写一小时。" : "没有文字稿的播客，不允许转写就只收录网页正文。"}</p>` : ""}` : ""}`,
-    button("返回选择", "close") + button(count ? `开始收录 ${count} 条` : "保存忽略与恢复", "start", "", "primary"));
+    button("返回选择", "close") + button(count ? `开始收录${count}条` : "保存忽略与恢复", "start", "", "primary"));
 }
 
 // One entry can be taken by itself. What else is chosen stays as it is.
@@ -4436,7 +4436,7 @@ async function carryOut() {
   if (!only) setView("results");
   if (only && !(response.leftOut > 0)) {
     notify(failedIds.size ? "这一条没有抓到，可以稍后再试。" : response.jobs.length ? "已开始处理，可在「任务中心」查看进度。" : "已收录到书架。", Boolean(failedIds.size));
-  } else notify(response.leftOut > 0 ? `存储空间不够，有 ${Number(response.leftOut)} 条没有收录。请腾出空间，或请管理员提高上限后重试。` : failedIds.size ? `本次有 ${failedIds.size} 条收录失败，可从结果页重试。` : "处理已启动。", Boolean(failedIds.size));
+  } else notify(response.leftOut > 0 ? `存储空间不够，有${Number(response.leftOut)}条没有收录。请腾出空间，或请管理员提高上限后重试。` : failedIds.size ? `本次有${failedIds.size}条收录失败，可从结果页重试。` : "处理已启动。", Boolean(failedIds.size));
   await load();
 }
 
@@ -4456,7 +4456,7 @@ function jobFailure(error) {
     model_slow: "文稿已保留。模型太久没有答完，没有重发，以免重复计费。可以重试。",
     call_limit: "文稿已保留。模型请求已到确认时的次数，没有再发。重试会先告诉你还要发多少次。",
     asr_missing: "服务器没有安装转写模型，请联系管理员。",
-    audio_unavailable: "没有取到完整的音频，或节目超过 10 小时。",
+    audio_unavailable: "没有取到完整的音频，或节目超过10小时。",
     no_speech: "音频里没有识别到说话声。",
     interrupted: "服务中断，可重试当前步骤。",
     unavailable: "连接超时或服务不可用，请检查网络后重试。",
@@ -4466,8 +4466,8 @@ function jobFailure(error) {
 function callText(plan) {
   if (!Number.isSafeInteger(plan.mostCalls)) return "";
   const money = typeof plan.usd === "number" ? `约 $${plan.usd}，最多约 $${plan.mostUsd}` : "这个模型没有价格资料";
-  const unknown = plan.unknownLengths > 0 ? ` ${plan.unknownLengths} 期不知道时长，按两小时算。` : "";
-  return `<p>节目小结的模型请求约 ${plan.calls} 次，最多 ${plan.mostCalls} 次，到了就停；${money}。文章整理另计。${esc(unknown)}</p>`;
+  const unknown = plan.unknownLengths > 0 ? ` ${plan.unknownLengths}期不知道时长，按两小时算。` : "";
+  return `<p>节目小结的模型请求约${plan.calls}次，最多${plan.mostCalls}次，到了就停；${money}。文章整理另计。${esc(unknown)}</p>`;
 }
 
 function showJob(job) {
@@ -4527,8 +4527,8 @@ async function prepareRetry(id, operation = "retry") {
       ${again ? "<p>适合字幕语言不对或内容残缺的节目。取到新字幕后会替换现在的整理稿和小结，旧稿上的划线和批注不会带过来。没有取到时，旧稿会恢复。整理期间，这期节目暂时不在书架上。</p>" : ""}
       ${showModel(caps.episodeTerms) ? `<p>由 ${esc(shownModel)} 翻译和写小结，费用由模型服务商向你收取。</p>` :
         again && job.summary ? "<p>现在没有选模型，取到新字幕后只有文字稿，旧的小结和译文会去掉。</p>" : ""}
-      ${!again && job.mostCalls ? `<p>最多发 ${job.mostCalls} 次模型请求，到了就停。</p>` : ""}
-      <p>${known ? `当前剩余额度 ${caps.remaining} 次。${again ? "重新取字幕" : "重试"}会消耗 1 次额度。` : "当前剩余额度无法确认，请稍后再试。"}</p>`,
+      ${!again && job.mostCalls ? `<p>最多发${job.mostCalls}次模型请求，到了就停。</p>` : ""}
+      <p>${known ? `当前剩余额度${caps.remaining}次。${again ? "重新取字幕" : "重试"}会消耗1次额度。` : "当前剩余额度无法确认，请稍后再试。"}</p>`,
       button("返回任务", canJobAction("status", job) ? "job" : "back-job", id) +
       button(again ? "重新取字幕" : "确认重试", operation, id, "primary", !known || caps.remaining === 0));
   });
@@ -5296,7 +5296,7 @@ $("import-form").addEventListener("submit", event => {
   let title = file.name.replace(/\.(md|markdown|txt|pdf)$/iu, "").trim();
   if (!/\.(md|markdown|txt|pdf)$/iu.test(file.name) || !title || file.name.startsWith(".") ||
       /[\p{Cc}\p{Cf}]/u.test(file.name) || file.size > (isPdf ? 100 : 2) * 1024 * 1024) {
-    notify("请选择不超过 2 MB 的 Markdown 或 TXT 文稿，或不超过 100 MB 的 PDF。", true);
+    notify("请选择不超过2 MB 的 Markdown 或 TXT 文稿，或不超过100 MB 的 PDF。", true);
     return;
   }
   const scope = session;
@@ -5308,15 +5308,15 @@ $("import-form").addEventListener("submit", event => {
       const left = () => scope !== session || view !== "shelf" || $("import-file").files?.[0] !== file;
       let text;
       notify("正在读取 PDF…");
-      try { text = await readPdf(new Uint8Array(bytes), (page, pages) => { if (!left()) notify(`正在读取 PDF，第 ${page} / ${pages} 页…`); }, left); }
+      try { text = await readPdf(new Uint8Array(bytes), (page, pages) => { if (!left()) notify(`正在读取 PDF，第${page} / ${pages}页…`); }, left); }
       catch (error) { if (!left()) notify(error.reason ?? "无法读取这份 PDF。", true); return; }
       if (!text || left()) return;
       body = text.body;
       title = [...(text.title || title)].slice(0, 200).join("");
-      cut = [text.read < text.pages ? `文件太长，只导入了前 ${text.read} 页。` : "", text.empty ? `有 ${text.empty} 页没有文字，已略过。` : ""].join("");
+      cut = [text.read < text.pages ? `文件太长，只导入了前${text.read}页。` : "", text.empty ? `有${text.empty}页没有文字，已略过。` : ""].join("");
     } else {
       try { body = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
-      catch { notify("无法读取，请选择 UTF-8 编码的文稿。", true); return; }
+      catch { notify("无法读取，请选择 UTF-8编码的文稿。", true); return; }
     }
     if (!body.trim() || body.includes("\0")) {
       notify("文件为空或包含二进制内容。", true);
@@ -5527,7 +5527,7 @@ $("dialog").addEventListener("submit", event => {
   event.preventDefault();
   if (!reading?.data || reading.returning || reading.editing == null) return;
   const note = $("reader-note").value.trim();
-  if ([...note].length > 2000) return notify("批注最多 2000 字。", true);
+  if ([...note].length > 2000) return notify("批注最多2000字。", true);
   changeMark(reading, reading.editing, note, false, true);
 });
 

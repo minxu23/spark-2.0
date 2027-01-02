@@ -17,7 +17,7 @@ struct ShowArt: View {
         let source: PodcastArtworkSource?
     }
 
-    static let names=["声东击西","硅谷 101","知行小酒馆","科技早知道","忽左忽右","无人知晓"]
+    static let names=["声东击西","硅谷101","知行小酒馆","科技早知道","忽左忽右","无人知晓"]
     static func variantIndex(_ name:String,catalog:ShelfCatalog) -> Int {
         names.firstIndex(of:name) ?? 6 + (catalog.artwork[name] ?? 0)
     }

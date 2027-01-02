@@ -365,7 +365,7 @@ struct ServicePanel: View {
             Label("已发送到 " + link.label,systemImage:"checkmark.circle").font(.headline)
                 .accessibilityIdentifier("service.share.sent")
             Text(verbatim:article.title)
-            Text("这是只有你能看到的私人副本 · 版本 \(revision.rev)。本机原件不变。")
+            Text("这是只有你能看到的私人副本 · 版本\(revision.rev)。本机原件不变。")
                 .foregroundStyle(Theme.muted).fixedSize(horizontal:false,vertical:true)
             controlRow {
                 if !link.info.paired {
@@ -849,7 +849,7 @@ struct ServicePanel: View {
                 Label("编辑后仅自己可见，原共享授权将失效。", systemImage:"exclamationmark.triangle")
                     .font(.callout).foregroundStyle(Theme.gold)
                 if let revision = workspace.serviceDraftRevision(for:hit,session:session) {
-                    Button("恢复版本 \(revision) 的草稿…") {
+                    Button("恢复版本\(revision)的草稿…") {
                         perform(hit) { generation in
                             guard let saved = try await workspace.recoverServiceDraft(for:hit,session:session),
                                   generation == searchGeneration, canEdit(hit), !Task.isCancelled else { return }
@@ -927,7 +927,7 @@ struct ServicePanel: View {
                 HStack {
                     Text(searchedAllSpaces ? "所有已连接空间" : "本机")
                         .font(.headline).accessibilityAddTraits(.isHeader)
-                    Text("共 \(localHits.count + hits.count) 篇").foregroundStyle(Theme.muted)
+                    Text("共\(localHits.count + hits.count)篇").foregroundStyle(Theme.muted)
                     if Set(hits.map(\.id.workspace)).count > 1 {
                         Button("核对正文副本") { compareCopies(hits) }.disabled(searchTask != nil)
                     }
@@ -1038,7 +1038,7 @@ struct ServicePanel: View {
                     .send(plan,attachments:attachments,replacingAttachments:replacing)
                 try Task.checkCancellation()
                 clear()
-                message = "私人副本已保存 · 版本 \(revision.rev)"
+                message = "私人副本已保存 · 版本\(revision.rev)"
             } catch {
                 guard !Task.isCancelled else { return }
                 message = error is URLError ? "连接中断。可以用当前预览重试。" : error.localizedDescription
@@ -1074,7 +1074,7 @@ struct ServicePanel: View {
         VStack(alignment:.leading,spacing:12) {
             Text("下载到本机").font(.title2.bold())
             serviceIdentity(hit.link)
-            Text("原始版本 \(state.plan.revision) · 目标 本机资料库").foregroundStyle(Theme.muted)
+            Text("原始版本\(state.plan.revision) · 目标 本机资料库").foregroundStyle(Theme.muted)
             Text(verbatim:state.plan.title).font(.headline)
             ScrollView {
                 VStack(alignment:.leading,spacing:10) {
@@ -1179,7 +1179,7 @@ struct ServicePanel: View {
             title:"共享原始正文与附件？",
             fields:[
                 .init(name:"对象", value:plan.hit.doc.title),
-                .init(name:"受影响的来源", value:plan.hit.link.label + " · 版本 \(plan.hit.doc.rev)"),
+                .init(name:"受影响的来源", value:plan.hit.link.label + " · 版本\(plan.hit.doc.rev)"),
                 .init(name:"阅读范围", value:plan.scope == "team"
                       ? "当前及以后加入的团队成员" : "成员 " + plan.recipient + " · 一小时后失效")
             ],
@@ -1358,7 +1358,7 @@ struct ServicePanel: View {
             Button("返回", role: .cancel) {}
         } message: { plan in
             if plan.action == .retry {
-                Text("当前剩余授权额度 \(plan.remaining) 次。重试将消耗 1 次额度。" + Self.price(plan.model))
+                Text("当前剩余授权额度\(plan.remaining)次。重试将消耗1次额度。" + Self.price(plan.model))
             }
         }
         .alert("确认批量\(batchPlan?.batch.action == .retry ? "重试" : "取消")？", isPresented: Binding(
@@ -1372,9 +1372,9 @@ struct ServicePanel: View {
             Button("返回", role: .cancel) {}
         } message: { plan in
             if plan.batch.action == .retry {
-                Text("已选 \(plan.batch.items.count) 项。预计使用 \(plan.batch.items.count) 次额度，当前剩余 \(plan.remaining) 次。" + Self.price(plan.model))
+                Text("已选\(plan.batch.items.count)项。预计使用\(plan.batch.items.count)次额度，当前剩余\(plan.remaining)次。" + Self.price(plan.model))
             } else {
-                Text("将取消所选的 \(plan.batch.items.count) 项任务。")
+                Text("将取消所选的\(plan.batch.items.count)项任务。")
             }
         }
     }
@@ -1433,7 +1433,7 @@ struct ServicePanel: View {
                 Text("提交前核对").font(.subheadline.weight(.semibold))
                 Text("执行位置：\(link.label)")
                     .font(.callout).fixedSize(horizontal:false, vertical:true)
-                Text("授权额度剩余 \(plan.remaining) 次").font(.callout).foregroundStyle(Theme.muted)
+                Text("授权额度剩余\(plan.remaining)次").font(.callout).foregroundStyle(Theme.muted)
                 let permitted = plan.permits(service:link.info.service, video:EpisodeIndex.video(video), audio:audio)
                 if permitted {
                     Label(plan.ownModel.map { "私人结果，不上传音频。" + Self.price($0) }
@@ -1693,7 +1693,7 @@ struct ServicePanel: View {
 
     private func batchSelectionControls(_ selectable: [String]) -> some View {
         HStack {
-            Text("已选 \(batchSelection.count) / \(RemoteJobBatch.limit)")
+            Text("已选\(batchSelection.count) / \(RemoteJobBatch.limit)")
                 .foregroundStyle(Theme.muted)
             Button("全选当前") { batchSelection = Set(selectable) }
                 .disabled(selectable.isEmpty)
@@ -1730,7 +1730,7 @@ struct ServicePanel: View {
                 return
             }
             if batch.action == .retry, info.remaining < batch.items.count {
-                message = "剩余额度 \(info.remaining) 次，所选任务需要 \(batch.items.count) 次。"
+                message = "剩余额度\(info.remaining)次，所选任务需要\(batch.items.count)次。"
                 return
             }
             let latest = try await link.api.recentJobs()
@@ -1752,7 +1752,7 @@ struct ServicePanel: View {
             openedJobResult = nil
             batchSelection = []
             message = update.conflict ? "任务版本已变化，已刷新清单。请核对后重新选择。"
-                : "已更新 \(batch.items.count) 项任务。"
+                : "已更新\(batch.items.count)项任务。"
         }
     }
 
@@ -2181,11 +2181,11 @@ private struct ServiceSendPreview: View {
     private var pictureSummary: String {
         if pictures.isEmpty { return "文章里没有保存在本机的图片。" }
         if wanted.isEmpty { return "不带图片。" + (sentBefore ? "以前发过的图片会保留在副本里。" : "") }
-        guard let parcel else { return preparing == nil ? "图片没有准备好。" : "正在准备文章里的 \(wanted.count) 张图片…" }
+        guard let parcel else { return preparing == nil ? "图片没有准备好。" : "正在准备文章里的\(wanted.count)张图片…" }
         let packed = parcel.pictures.filter(wanted.contains).count
         let left = wanted.count - packed
-        return (packed == 0 ? "图片没有带上。" : "已带上文章里的 \(packed) 张图片，不需要的可以去掉。")
-            + (left > 0 && preparing == nil ? "有 \(left) 张无法读取或超出大小上限，不会发送。" : "")
+        return (packed == 0 ? "图片没有带上。" : "已带上文章里的\(packed)张图片，不需要的可以去掉。")
+            + (left > 0 && preparing == nil ? "有\(left)张无法读取或超出大小上限，不会发送。" : "")
     }
 
     @ViewBuilder private var pictureChoice: some View {
@@ -2219,7 +2219,7 @@ private struct ServiceSendPreview: View {
         .frame(width:84,height:64).background(Theme.soft).clipShape(.rect(cornerRadius:6))
         // Clipping hides the overflow of a wide picture, but it would still cover the neighbour's button.
         .contentShape(.rect)
-        .accessibilityElement().accessibilityLabel("第 \(index + 1) 张图片，\(picture.name)")
+        .accessibilityElement().accessibilityLabel("第\(index + 1)张图片，\(picture.name)")
         .help(picture.name)
         .overlay(alignment:.topTrailing) {
             Button { removed.insert(picture.url); prepare() } label: {
@@ -2228,7 +2228,7 @@ private struct ServiceSendPreview: View {
             }
             .buttonStyle(.plain).padding(3)
             .help("不带这张图片")
-            .accessibilityLabel("不带第 \(index + 1) 张图片")
+            .accessibilityLabel("不带第\(index + 1)张图片")
             .publicSceneIdentifier("service.send.picture.\(index).remove", label: "不带这张图片")
         }
     }
@@ -2262,7 +2262,7 @@ private struct ServiceSendPreview: View {
                 .accessibilityIdentifier("service.send.convertPhotos")
                 .onChange(of:convertsPhotos) { prepare() }
             Text(!convertsPhotos ? "将发送原件，包括拍摄地点等信息。HEIC 不能公开到广场。"
-                 : "\(converted) 张图片已转成 JPEG，不带拍摄地点等信息。本机原件不变。")
+                 : "\(converted)张图片已转成 JPEG，不带拍摄地点等信息。本机原件不变。")
                 .font(.callout).foregroundStyle(.secondary)
         }
         if sentBefore, !attachments.items.isEmpty {
@@ -2281,10 +2281,10 @@ private struct ServiceAttachmentList: View {
         if attachments.items.isEmpty {
             Text(empty).foregroundStyle(.secondary)
         } else {
-            Text("\(attachments.items.count) 件附件 · 合计 \(attachments.byteCount) 字节").font(.headline)
+            Text("\(attachments.items.count)件附件 · 合计\(attachments.byteCount)字节").font(.headline)
             ForEach(attachments.items) { item in
                 VStack(alignment:.leading,spacing:2) {
-                    Text(verbatim:item.label + " · \(item.bytes.count) 字节")
+                    Text(verbatim:item.label + " · \(item.bytes.count)字节")
                     Text(verbatim:"SHA-256 " + item.sha256)
                         .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                 }

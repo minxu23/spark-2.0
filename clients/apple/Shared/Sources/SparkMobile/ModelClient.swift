@@ -189,7 +189,7 @@ struct ModelClient: Sendable {
     private func compatible(_ prompt: String, _ limit: Int, _ timeout: TimeInterval) async throws -> String {
         let isRouter = choice.provider == .openRouter
         guard let url = isRouter ? URL(string: "https://openrouter.ai/api/v1/chat/completions") : Self.address(choice.base) else {
-            throw Failure("接口地址不对。请填以 https:// 开头的地址，到 /v1 为止。")
+            throw Failure("接口地址不对。请填以 https:// 开头的地址，到 /v1为止。")
         }
         var name = "max_tokens"
         func send(_ limit: Int, _ effort: String?) async throws -> Data {

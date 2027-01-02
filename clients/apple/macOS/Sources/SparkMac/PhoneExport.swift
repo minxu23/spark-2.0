@@ -292,7 +292,7 @@ enum PhoneExport {
             switch document.label {
             case "小结":
                 copy.isSummarized = true
-                parts.append("## 小结\n\n" + take(document) + "\n\n*由 Spark 1.0 写成，可能有误。*")
+                parts.append("## 小结\n\n" + take(document) + "\n\n*由 Spark 1.0写成，可能有误。*")
             case "整理稿":
                 let text = take(document)
                 if let heading = text.firstRange(of: /^## 演讲稿[ \t]*$/.anchorsMatchLineEndings()) {

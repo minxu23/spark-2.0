@@ -62,7 +62,7 @@ struct PrivacySectionTests {
 
         #expect(exhausted.episodes == "远端节目任务额度已用完，无法提交新任务。")
         #expect(pairedExhausted.episodes == exhausted.episodes)
-        #expect(available.episodes == "可提交远端节目任务，剩余 1 次。结果仅本人可见，可手动收录到本机。")
+        #expect(available.episodes == "可提交远端节目任务，剩余1次。结果仅本人可见，可手动收录到本机。")
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_NATIVE_MATRIX"] != nil))

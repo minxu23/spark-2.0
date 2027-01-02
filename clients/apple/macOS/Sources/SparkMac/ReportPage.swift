@@ -39,7 +39,7 @@ struct ReportPage: View {
         PageTitle(draft.heading)
         controls.padding(.top, 10)
         PageHeading(text: "将使用的资料") {
-            Text("\(used) 篇" + (materials.all > materials.items.count ? "，共有 \(materials.all) 篇" : "")).font(.system(size: 13)).foregroundStyle(Theme.muted)
+            Text("\(used)篇" + (materials.all > materials.items.count ? "，共有\(materials.all)篇" : "")).font(.system(size: 13)).foregroundStyle(Theme.muted)
         }
         ForEach(Array(materials.items.enumerated()), id: \.element.id) { index, article in
             if draft.kind == .claims, index == 0 || index == materials.old {
@@ -65,15 +65,15 @@ struct ReportPage: View {
     private var cost: String {
         let target = jobs.target(.report)
         if target.model.isEmpty { return "还没有设置报告模型，会列出资料的摘录" }
-        return "发送给\(target.description)，最多调用 \(draft.calls) 次" + (target.provider == .local ? "" : "，可能产生费用")
+        return "发送给\(target.description)，最多调用\(draft.calls)次" + (target.provider == .local ? "" : "，可能产生费用")
     }
 
     @ViewBuilder private var controls: some View {
         switch draft.kind {
         case .reading, .clips:
-            PageChoice(names: ["近 7 天", "近 30 天"], choice: Binding { "近 \(draft.days) 天" } set: { draft.days = $0 == "近 7 天" ? 7 : 30 }).padding(.leading, -10)
+            PageChoice(names: ["近7天", "近30天"], choice: Binding { "近\(draft.days)天" } set: { draft.days = $0 == "近7天" ? 7 : 30 }).padding(.leading, -10)
         case .claims:
-            let names = [3: "3 个月前", 6: "6 个月前", 12: "1 年前"]
+            let names = [3: "3个月前", 6: "6个月前", 12: "1年前"]
             PageChoice(names: names.keys.sorted().compactMap { names[$0] }, choice: Binding { names[draft.months] ?? "" } set: { name in
                 draft.months = names.first { $0.value == name }?.key ?? 6
             }).padding(.leading, -10)
@@ -137,7 +137,7 @@ struct ReportPage: View {
     // MARK: After
 
     @ViewBuilder private var text: some View {
-        Text(["草稿", draft.writer, "\(draft.used.count) 篇资料"].filter { !$0.isEmpty }.joined(separator: "，")).font(.system(size: 13)).foregroundStyle(Theme.muted)
+        Text(["草稿", draft.writer, "\(draft.used.count)篇资料"].filter { !$0.isEmpty }.joined(separator: "，")).font(.system(size: 13)).foregroundStyle(Theme.muted)
         Text(draft.title).font(.system(size: 28, weight: .bold)).lineSpacing(6).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             .padding(.top, 8).accessibilityAddTraits(.isHeader)
         FlowRow(spacing: 10) {

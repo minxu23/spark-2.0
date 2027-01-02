@@ -142,11 +142,11 @@ struct SubscriptionResults:View {
                 }
                 // What a stop or a quit left over is ticked again, and goes through the plan like any other choice.
                 if !jobs.busy && !jobs.leftChosen.isDisjoint(with:available) {
-                    Button("选择上次没做完的 \(jobs.leftChosen.intersection(available).count) 期"){selected.formUnion(jobs.leftChosen.intersection(available))}
+                    Button("选择上次没做完的\(jobs.leftChosen.intersection(available).count)期"){selected.formUnion(jobs.leftChosen.intersection(available))}
                 }
                 // Those whose words are saved and whose summary stopped cannot be ticked again.
                 if !jobs.busy && stopped.count>1 {
-                    Button("继续整理 \(stopped.count) 期"){
+                    Button("继续整理\(stopped.count)期"){
                         summaryRows=stopped.map(\.row)
                         let target=jobs.target(.episode)
                         summaryTarget=target.provider != .local ? target : nil
@@ -155,9 +155,9 @@ struct SubscriptionResults:View {
                 }
             }.padding(.top,20)
             if jobs.busy {
-                Text(jobs.importProgress.isEmpty ? "正在刷新 \(jobs.completed) / \(jobs.total) 个来源…":jobs.importProgress).lineLimit(1).padding(.vertical,10)
+                Text(jobs.importProgress.isEmpty ? "正在刷新\(jobs.completed) / \(jobs.total)个来源…":jobs.importProgress).lineLimit(1).padding(.vertical,10)
             } else {
-                Text("\(sources.count) 个来源　·　\(pending) 期待选" + (awaiting>0 ? "　·　\(awaiting) 期待转写":"") + "　·　\(recorded) 条已收录" + (linked>0 ? "（含 \(linked) 期仅链接）":""))
+                Text("\(sources.count)个来源　·　\(pending)期待选" + (awaiting>0 ? "　·　\(awaiting)期待转写":"") + "　·　\(recorded)条已收录" + (linked>0 ? "（含\(linked)期仅链接）":""))
                     .foregroundStyle(Theme.muted).padding(.vertical,10)
                 if !jobs.importSummary.isEmpty {
                     Text(jobs.importSummary).foregroundStyle(Theme.muted).padding(.bottom,10)
@@ -215,9 +215,9 @@ struct SubscriptionResults:View {
                     Button(!choices.isEmpty && choices.isSubset(of:selection) ? "取消当前结果":"全选当前结果"){
                         if choices.isSubset(of:selected) {selected.subtract(choices)} else {selected.formUnion(choices)}
                     }.disabled(choices.isEmpty).buttonStyle(.link)
-                    Text("已选 \(selection.count) 期")
-                    if !changes.isEmpty { Text("待更改 \(changes.count)") }
-                    Text("筛选外 \(selection.subtracting(choices).count)").foregroundStyle(Theme.muted)
+                    Text("已选\(selection.count)期")
+                    if !changes.isEmpty { Text("待更改\(changes.count)") }
+                    Text("筛选外\(selection.subtracting(choices).count)").foregroundStyle(Theme.muted)
                     Spacer()
                     if outputMode != .link {
                         Text(cloud?.provider.rawValue ?? "本机整理").font(.caption).foregroundStyle(Theme.muted)
@@ -251,7 +251,7 @@ struct SubscriptionResults:View {
         .sheet(isPresented:Binding(get:{plan != nil},set:{if !$0 {plan=nil}})) {
             if let plan {output(plan)}
         }
-        .confirmationDialog("继续整理 \(summaryRows.count) 期？",isPresented:$confirmSummaries,titleVisibility:.visible) {
+        .confirmationDialog("继续整理\(summaryRows.count)期？",isPresented:$confirmSummaries,titleVisibility:.visible) {
             Button("发送并整理") { jobs.retrySummaries(summaryRows,workspace:workspace,approval:summaryTarget) }
             Button("取消",role:.cancel) {}
         } message: { Text(summaryTarget.map { "发送至 " + $0.description + "。" + CallBudget.notice(episodes: summaryRows.count, target: $0) + "。已译的段落和已整理的分段不重发。" } ?? "用本机模型整理，不花钱。") }
@@ -265,8 +265,8 @@ struct SubscriptionResults:View {
                 jobs.retrySummary(retryRow,workspace:workspace,approval:retryTarget)
             }
             Button("取消",role:.cancel) {}
-        } message: { Text(retryTarget.map { "将完整字幕或转写正文（播客另含节目标题、节目名和稿件开头的简介）分批发送至 " + $0.description + " 生成摘要或节目整理稿。此 1 份文稿会发起多次请求，最多 \(CallBudget.perEpisode) 次，到了就停；可能产生费用。" } ?? "") }
-        .confirmationDialog("重新检查 \(failed.count) 个失败来源？仅检查，不消耗模型额度。",isPresented:$confirmRetry) {
+        } message: { Text(retryTarget.map { "将完整字幕或转写正文（播客另含节目标题、节目名和稿件开头的简介）分批发送至 " + $0.description + " 生成摘要或节目整理稿。此1份文稿会发起多次请求，最多\(CallBudget.perEpisode)次，到了就停；可能产生费用。" } ?? "") }
+        .confirmationDialog("重新检查\(failed.count)个失败来源？仅检查，不消耗模型额度。",isPresented:$confirmRetry) {
             Button("确认刷新"){jobs.checkSubscriptions(failed,workspace:workspace,retry:true)}
         }
         .sheet(item:$remoteRow) { ServicePanel(workspace:workspace,initialTab:"远端任务",initialVideo:$0.video ?? "") }
@@ -283,11 +283,11 @@ struct SubscriptionResults:View {
             if restore || !snapshot.scope.isEmpty {Text("请先保存更改，再确认任务。")}
             if let consent {
                 Text(consent.disclosure)
-                Text("本批已选 \(snapshot.selected.count) 项。每期云端整理会发起多次请求，次数和费用见上。")
+                Text("本批已选\(snapshot.selected.count)项。每期云端整理会发起多次请求，次数和费用见上。")
                     .fixedSize(horizontal:false, vertical:true)
             }
-            if snapshot.includesYouTube && snapshot.mode == .fallback {Text("无字幕时下载音轨并在本机转写，每期最多 120 MiB。")}
-            if snapshot.includesYouTube && snapshot.mode == .video {Text("每期最多下载 120 MB，请确认有权保存视频。")}
+            if snapshot.includesYouTube && snapshot.mode == .fallback {Text("无字幕时下载音轨并在本机转写，每期最多120 MiB。")}
+            if snapshot.includesYouTube && snapshot.mode == .video {Text("每期最多下载120 MB，请确认有权保存视频。")}
             HStack {
                 Button("取消"){plan=nil}
                 Spacer()

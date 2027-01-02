@@ -73,8 +73,8 @@ extension ResearchRetrieval {
     let stop: String
     var summary: String {
       let gaps = (rounds.last?.missing ?? []).map { "Q\($0)" }.joined(separator: "、")
-      let suffix = gaps.isEmpty ? "" : "。\(gaps) 缺少实测或独立对照"
-      return "\(rounds.count) 轮检索，\(stop)" + suffix
+      let suffix = gaps.isEmpty ? "" : "。\(gaps)缺少实测或独立对照"
+      return "\(rounds.count)轮检索，\(stop)" + suffix
     }
 
     var selection: Selection {
@@ -301,7 +301,7 @@ extension ResearchRetrieval {
       if pool.isEmpty {
         answer = Choice(picks: [], next: [])
       } else {
-        let base = focus + "\n尚缺实测与独立对照的问题 \(gaps)\n本轮检索目标\n" + objective + "\n" + listing
+        let base = focus + "\n尚缺实测与独立对照的问题\(gaps)\n本轮检索目标\n" + objective + "\n" + listing
         let provenance = "\n已见来源（只作同源检查）\n" + previous
         let sizes = options.map(\.count)
         answer = try await request(

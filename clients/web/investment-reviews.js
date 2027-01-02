@@ -71,13 +71,13 @@ globalThis.createInvestmentReviews = page => {
   function renderRound(round) {
     const now = state(round), own = mine(round), submitted = own?.data.state === "submitted", past = page.past();
     const opinions = current("opinion").filter(item => item.data.round === round.id && item.data.state === "submitted");
-    const status = past ? "" : chip(now.state === "cancelled" ? "已取消" : now.state === "open" ? "已开启" : `已提交 ${now.submitted} / ${now.total}`);
+    const status = past ? "" : chip(now.state === "cancelled" ? "已取消" : now.state === "open" ? "已开启" : `已提交${now.submitted} / ${now.total}`);
     const actions = [
       !past && now.state === "sealed" && role(round) && !submitted ? button(own ? "继续写意见" : "写意见", "inv-opinion", round.id, "primary") : "",
       now.state === "sealed" && page.editable() && project().info.access === "lead" ? button("取消评审", "inv-round-cancel", round.id) : ""
     ].join("");
     return `<article class="inv-item"><div class="inv-line"><strong>${esc(round.data.question)}</strong>${status}</div>
-      <p class="muted">${esc(`截止 ${round.data.due} · ${round.data.reviewers.map(item => `${person(item.member)}（${word("role", item.role)}）`).join("、")}`)}</p>
+      <p class="muted">${esc(`截止${round.data.due} · ${round.data.reviewers.map(item => `${person(item.member)}（${word("role", item.role)}）`).join("、")}`)}</p>
       ${round.data.materials.length ? `<p class="muted">材料：${round.data.materials.map(id => page.readable(id) ? button(title(id), "inv-material", id, "inv-link") : esc(project().materials.some(item => item.id === id) ? title(id) + "（已撤回）" : unseen)).join(" ")}</p>` : ""}
       ${round.data.cancelled ? `<p>取消原因：${esc(round.data.cancelled)}</p>` : ""}
       ${!past && now.state === "sealed" ? `<p class="muted">意见会在所有人提交后，或过了截止日期后公开。在那之前，负责人也只能看到人数。</p>${submitted ? renderOpinion(own, [], false) : ""}` : ""}
@@ -90,9 +90,9 @@ globalThis.createInvestmentReviews = page => {
   /** Counts, never a verdict. People and models are kept apart. */
   function renderTally({ tally, total }) {
     const [objected, asked] = tally.challenged ?? [0, 0], voters = total - asked;
-    const line = index => Object.entries(tally.stances).filter(([, counts]) => counts[index]).map(([name, counts]) => `${word("stance", name)} ${counts[index]}`).join("　");
-    return `<div class="inv-tally"><p>评审人 ${tally.people} / ${voters}　${line(0)}</p>${asked ? `<p>反方 ${objected} / ${asked}，由评审发起时指定，不计入上面的人数</p>` : ""}${tally.models ? `<p>模型 ${tally.models}　${line(1)}</p>` : ""}
-      <p class="muted">引用证据 ${tally.evidence} 条，来自 ${tally.sources} 个独立来源</p>${tally.late?.length ? `<p class="muted">另有 ${tally.late.length} 份模型意见在开启后补充，没有计入。</p>` : ""}${tally.people < voters ? `<p>有 ${voters - tally.people} 人没有在截止前提交。</p>` : ""}${objected < asked ? "<p>指定的反方没有在截止前提交，这一轮缺少专门的反对意见。</p>" : ""}</div>`;
+    const line = index => Object.entries(tally.stances).filter(([, counts]) => counts[index]).map(([name, counts]) => `${word("stance", name)}${counts[index]}`).join("　");
+    return `<div class="inv-tally"><p>评审人${tally.people} / ${voters}　${line(0)}</p>${asked ? `<p>反方${objected} / ${asked}，由评审发起时指定，不计入上面的人数</p>` : ""}${tally.models ? `<p>模型${tally.models}　${line(1)}</p>` : ""}
+      <p class="muted">引用证据${tally.evidence}条，来自${tally.sources}个独立来源</p>${tally.late?.length ? `<p class="muted">另有${tally.late.length}份模型意见在开启后补充，没有计入。</p>` : ""}${tally.people < voters ? `<p>有${voters - tally.people}人没有在截止前提交。</p>` : ""}${objected < asked ? "<p>指定的反方没有在截止前提交，这一轮缺少专门的反对意见。</p>" : ""}</div>`;
   }
 
   function renderPoint(point, opinion, index, plain = false) {
@@ -234,7 +234,7 @@ globalThis.createInvestmentReviews = page => {
     if (start.option && !record("option", start.option)) delete start.option;
     page.edit("memo", null, start, "提交决策材料");
     $("inv-conflict").innerHTML = `<p>保存时会记下当时的方案、假设、测算、前提条件和未关闭的问题，并逐字列出已经公开的反对意见。提交后不能修改。</p>
-      ${blocking ? `<p class="inv-alert">还有 ${blocking} 项阻断没有关闭，会在材料里列出。</p>` : ""}${sealed ? `<p class="inv-alert">有 ${sealed} 轮评审还没有开启，里面的意见不会列入。</p>` : ""}`;
+      ${blocking ? `<p class="inv-alert">还有${blocking}项阻断没有关闭，会在材料里列出。</p>` : ""}${sealed ? `<p class="inv-alert">有${sealed}轮评审还没有开启，里面的意见不会列入。</p>` : ""}`;
   }
 
   /** The memo as sections of plain text, for the page and for a Markdown file. The Mac client uses the same headings. */
@@ -266,7 +266,7 @@ globalThis.createInvestmentReviews = page => {
     add("财务结果", kept("valuations").map(item => page.figures(item)), "没有测算");
     add("最坏情景", [data.worst], parts?.outlooks?.length ? "见上面的「成败设想」" : "尚未填写");
     add("前提条件和阻断项", kept("prerequisites").map(({ data }) => `${data.text}（${data.kind !== "manual" ? "按数值或证据判断" : data.met ? "已确认满足" : "尚未确认满足"}${data.blocking ? "，未满足时阻断决议" : ""}）`), "没有前提条件");
-    add("未关闭的问题", kept("gaps").map(({ data }) => data.question + (data.blocking ? "（阻断决议）" : "") + (data.due ? `　期限 ${data.due}` : "")), "没有");
+    add("未关闭的问题", kept("gaps").map(({ data }) => data.question + (data.blocking ? "（阻断决议）" : "") + (data.due ? `　期限${data.due}` : "")), "没有");
     add("执行计划", [data.plan], "尚未填写");
     add("投入计划", kept("tranches").map(item => page.trancheLine(item, frozen)));
     // Word for word. A summary can't stand in for it.
@@ -279,10 +279,10 @@ globalThis.createInvestmentReviews = page => {
     add("还没有收齐的评审", (parts?.waiting ?? []).map(id => `${label("round:" + id)}：提交这份材料时还没有开启，里面的意见没有列入。`));
     add("取消的评审", (parts?.cancelled ?? []).map(id => {
       const now = state({ id, data: { reviewers: [] } });
-      return `${label("round:" + id)}：${record("round", id)?.data.cancelled ?? ""}。取消前有 ${now.submitted} 人提交过意见，内容没有公开。`;
+      return `${label("round:" + id)}：${record("round", id)?.data.cancelled ?? ""}。取消前有${now.submitted}人提交过意见，内容没有公开。`;
     }));
     add("引用的材料", [...used].map(id => project().materials.find(item => item.id === id)).map(item =>
-      [item.title, item.published && "发布于 " + item.published.slice(0, 10), "放入于 " + page.day(item.added), "版本 " + item.digest.slice(0, 8), item.origin].filter(Boolean).join("　")));
+      [item.title, item.published && "发布于" + item.published.slice(0, 10), "放入于" + page.day(item.added), "版本" + item.digest.slice(0, 8), item.origin].filter(Boolean).join("　")));
     if (parts?.changes) {
       const { fields, records, added, removed } = parts.changes, names = Object.fromEntries(page.forms.memo.map(([name, text]) => [name, text]));
       add("和上一版相比", [fields.length && "改写了：" + fields.map(name => names[name]).join("、"),
@@ -337,7 +337,7 @@ globalThis.createInvestmentReviews = page => {
   const renderDuties = ({ id, data }) => {
     const people = [data.proposer && "提出人 " + person(data.proposer), data.owner && "担责人 " + person(data.owner)].filter(Boolean);
     const earlier = data.renews && record("decision", data.renews);
-    return `${people.length ? `<p class="muted">${esc(people.join(" · "))}</p>` : ""}${earlier ? `<p>${button(`重新论证了 ${dated(earlier)} 的决议`, "inv-renewed", id, "inv-link")}</p><p class="inv-prose">${esc("如果今天第一次看：" + data.afresh)}</p>` : ""}`;
+    return `${people.length ? `<p class="muted">${esc(people.join(" · "))}</p>` : ""}${earlier ? `<p>${button(`重新论证了${dated(earlier)}的决议`, "inv-renewed", id, "inv-link")}</p><p class="inv-prose">${esc("如果今天第一次看：" + data.afresh)}</p>` : ""}`;
   };
   const dated = item => item.data.date ?? page.day(item.at);
 
@@ -368,7 +368,7 @@ globalThis.createInvestmentReviews = page => {
       else if (old.type === "calculation" && JSON.stringify(old.data.result) !== JSON.stringify(now.data.result)) lines.push(title + "：用到的数值变了");
     }
     const added = assumed.map(type => [type, [...after].filter(([name, item]) => item?.type === type && !before.has(name)).length]).filter(([, count]) => count);
-    if (added.length) lines.push("后来新增：" + added.map(([type, count]) => `${page.types[type]} ${count}`).join("、"));
+    if (added.length) lines.push("后来新增：" + added.map(([type, count]) => `${page.types[type]}${count}`).join("、"));
     return lines;
   }
 
@@ -398,7 +398,7 @@ globalThis.createInvestmentReviews = page => {
       ${due ? chip("该回看了", true) : ""}<div class="actions">${button("打开项目", "inv-open", item.id)}</div></div>
       <p class="inv-prose">${esc("当时的理由：" + data.reason)}</p>${corrections.map(entry => `<p class="inv-prose"><span class="muted">后来更正：</span>${esc(entry.reason)}</p>`).join("")}
       ${memo ? `<p class="muted">${esc("依据的决策材料：" + memo)}</p>` : ""}${outcome ? `<p class="inv-later">${esc("最近一次回看：" + outcome.data.reason + lookedBack({ ...outcome.data, nextReview: "" }))}</p>` : ""}
-      <p class="muted">${next ? `${due ? "应在" : "下次在"} ${esc(next)} 回看` : outcome ? "已回看，没有定下次日期" : "没有定回看日期"}${due && item.state === "archived" ? "。项目已归档，先恢复才能记录" : ""}</p></article>`;
+      <p class="muted">${next ? `${due ? "应在" : "下次在"} ${esc(next)}回看` : outcome ? "已回看，没有定下次日期" : "没有定回看日期"}${due && item.state === "archived" ? "。项目已归档，先恢复才能记录" : ""}</p></article>`;
   }
 
   function showLessons() {

@@ -9,7 +9,7 @@ extension ServiceConnection {
         let archived: Bool
 
         var action: String { archived ? "恢复" : "归档" }
-        var versionLabel: String { "编号 \(id) · 版本 \(rev)" }
+        var versionLabel: String { "编号 \(id) · 版本\(rev)" }
         var confirmation: String {
             archived ? "恢复后仅自己可见，原共享授权不会恢复。"
                 : "归档后会移出正常列表，原共享授权将撤销。"

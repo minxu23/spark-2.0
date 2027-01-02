@@ -74,7 +74,7 @@ import SparkMobile
     var subject: String { searched.isEmpty ? topic.trimmingCharacters(in: .whitespacesAndNewlines) : searched }
     var calls: Int { kind == .claims ? 2 : 1 }
     var steps: [String] {
-        let first = "读取 \(used.count) 篇资料"
+        let first = "读取\(used.count)篇资料"
         return switch kind {
         case .topic: [first, "按时间排列", "写成报告"]
         case .long: [first, "逐篇做摘要卡", "归纳骨架", "分章撰写"]
@@ -88,7 +88,7 @@ import SparkMobile
         switch kind {
         case .reading, .clips: "\(kind.rawValue)：\(ReviewWriting.period(days, .now))"
         case .topic: "主题来龙去脉：\(topic)"
-        case .claims: "观点检验：\(months) 个月前的判断"
+        case .claims: "观点检验：\(months)个月前的判断"
         case .picked: ReviewWriting.pickedTitle(used.first?.title ?? "", count: used.count)
         case .long: "洞察报告：" + (subject.isEmpty ? ReviewWriting.pickedTitle(used.first?.title ?? "", count: used.count).replacing("综合小结：", with: "") : subject)
         }
@@ -172,8 +172,8 @@ extension Workspace {
         }
         if materials.items.isEmpty {
             return switch draft.kind {
-            case .reading: "近 \(draft.days) 天没有阅读记录。"
-            case .clips: "近 \(draft.days) 天没有剪藏。"
+            case .reading: "近\(draft.days)天没有阅读记录。"
+            case .clips: "近\(draft.days)天没有剪藏。"
             case .claims: "没有带摘要的资料。"
             default: "没有可用的资料。"
             }

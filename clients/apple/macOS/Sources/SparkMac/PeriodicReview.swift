@@ -86,7 +86,7 @@ enum PeriodicReview {
                       generated.day ?? 0,generated.hour ?? 0,generated.minute ?? 0)
     let document = LibraryWriter.document(
       title, kind: kind, source: "本机摘录",
-      body: "生成时间：\(time)。本期共 \(items.count) 篇，每类列出最近 30 篇。\n\n" + sections.joined(separator: "\n\n"),
+      body: "生成时间：\(time)。本期共\(items.count)篇，每类列出最近30篇。\n\n" + sections.joined(separator: "\n\n"),
       published: now.ISO8601Format())
     let text = "---\nspark_period_through: \(cutoff.timeIntervalSince1970)\nspark_period_items: "
       + listed.joined(separator:" ") + "\n" + document.dropFirst(4)

@@ -302,14 +302,14 @@ struct LocalCompletionTests {
         let input = #"{"text":"aaa","speaker_segments":[{"start":2,"end":3,"speaker":"A","text":"三"},{"start":0,"end":1,"speaker":"A","text":"一"},{"start":1,"end":2,"speaker":"B","text":"二"}]}"#
         let doc = try JSONDecoder().decode(SpeakerTranscript.self,from:Data(input.utf8))
         let turns = try SpeakerTranscript.render(doc.speaker_segments ?? [])
-        #expect(turns == "发言人 1　一\n\n发言人 2　二\n\n发言人 1　三")
+        #expect(turns == "发言人1　一\n\n发言人2　二\n\n发言人1　三")
     }
 
     @Test(.enabled(if:ProcessInfo.processInfo.environment["SPARK_STEREO_TEST"] != nil))
     func splitChannels() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["SPARK_STEREO_TEST"])
         let text = try await Transcription.recognize(URL(fileURLWithPath:path),mode:.channels)
-        #expect(text.contains("发言人 1") && text.contains("发言人 2"))
+        #expect(text.contains("发言人1") && text.contains("发言人2"))
         #expect(text.lowercased().components(separatedBy:"library").count >= 3)
     }
 }

@@ -223,7 +223,7 @@ enum TopicSearch {
             return (true, "", "库里多数按「\(by[top]!.label)」用，但你近期的检索/报告/订阅更像在关注「\(by[recentPick]!.label)」")
         }
         if recTop != oldTop, by[recTop]!.estRecent >= 2, by[oldTop]!.estOlder >= 2 {
-            return (true, "", "最近 \(recentNoteDays) 天的笔记以「\(by[recTop]!.label)」为主，更早的以「\(by[oldTop]!.label)」为主")
+            return (true, "", "最近\(recentNoteDays)天的笔记以「\(by[recTop]!.label)」为主，更早的以「\(by[oldTop]!.label)」为主")
         }
         return score[top]! / total >= autoShare ? (false, top, "") : (true, "", "库里几种含义都有不少")
     }

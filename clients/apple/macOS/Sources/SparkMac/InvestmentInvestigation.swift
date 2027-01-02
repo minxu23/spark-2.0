@@ -151,10 +151,10 @@ enum InvestmentInvestigation {
 
     /// The figures of one series as text, so that they can be quoted like any other material.
     static func table(_ series: InvestmentFilings.Series, name: String) -> String {
-        (["\(series.entity)，\(name)，科目 \(series.tag.replacingOccurrences(of: "/", with: ":"))，单位 \(series.unit)。来自公司向 SEC 申报的结构化数据。"]
+        (["\(series.entity)，\(name)，科目\(series.tag.replacingOccurrences(of: "/", with: ":"))，单位 \(series.unit)。来自公司向 SEC 申报的结构化数据。"]
             + series.figures.prefix(16).map { figure in
-                InvestmentLabel.period(figure.period) + "（截至 " + figure.period.text("end") + "）为 " + figure.value + " " + series.unit + "，" + figure.form + "，"
-                    + figure.filed + " 申报" + (figure.first.map { "，首次申报为 " + $0 } ?? "") + "。"
+                InvestmentLabel.period(figure.period) + "（截至" + figure.period.text("end") + "）为" + figure.value + (series.unit.first?.isASCII == false ? "" : " ") + series.unit + "，" + figure.form + "，"
+                    + figure.filed + "申报" + (figure.first.map { "，首次申报为" + $0 } ?? "") + "。"
             }).joined(separator: "\n\n")
     }
 
@@ -478,7 +478,7 @@ extension InvestmentStore {
             guard seconds > 0 else { throw late }
             sent = request
             guard let answer = try await Self.within(seconds, { try await tools.ask(target, InvestmentInvestigation.instruction, question.context, request) }) else {
-                throw seconds < Self.patience ? late : LibraryWriter.Failure("模型超过 \(Self.patience / 60) 分钟没有回答。")
+                throw seconds < Self.patience ? late : LibraryWriter.Failure("模型超过\(Self.patience / 60)分钟没有回答。")
             }
             answered = true
             let reading = try InvestmentInvestigation.read(answer, question, texts: texts, investigation: id, step: steps[index])
@@ -491,7 +491,7 @@ extension InvestmentStore {
                     steps.append(item.setting("round", .int(next)).setting("key", .text("r\(next)-\(steps.count + 1)")))
                 } else { dropped.append(item.text("question")) }
             }
-            let note = [reading.findings.isEmpty ? "没有得到可以核对的结果。" : "", reading.rejected > 0 ? "有 \(reading.rejected) 条的引文或数字对不上原文，已丢弃。" : "",
+            let note = [reading.findings.isEmpty ? "没有得到可以核对的结果。" : "", reading.rejected > 0 ? "有\(reading.rejected)条的引文或数字对不上原文，已丢弃。" : "",
                         dropped.isEmpty ? "" : "已到轮数或步数上限，没有继续追问：" + dropped.joined(separator: "；")].joined()
             try await keep(project, id, finished("done", note), reading.findings.map { InvestmentChange("finding", Self.newID("n"), $0) })
         } catch {
@@ -507,7 +507,7 @@ extension InvestmentStore {
                 throw Halt(reason: halt.reason, ended: halt.ended, data: finished("pending", charged() > 0 ? "这一步中断了，可能已经计费。" : ""))
             }
             let words = InvestmentMessage.text(error, entry(project)?.project)
-            throw Halt(reason: "第 \(index + 1) 步没有完成：" + words, data: finished("failed", words))
+            throw Halt(reason: "第\(index + 1)步没有完成：" + words, data: finished("failed", words))
         }
         return true
     }
@@ -548,7 +548,7 @@ extension InvestmentStore {
             while text.utf8.count > InvestmentLimits.textBytes - 1000 { text = String(text.prefix(text.count * 9 / 10)) }
             guard SparkText.hasVisibleText(text) else { throw LibraryWriter.Failure("这份申报没有可以读取的文字。") }
             let name = known.info.data["subjects"]?.array.first?.text("name") ?? ""
-            material = NewMaterial(resource: filing.url, title: name + " " + form + (filing.report.isEmpty ? "" : "，截至 " + filing.report),
+            material = NewMaterial(resource: filing.url, title: name + " " + form + (filing.report.isEmpty ? "" : "，截至" + filing.report),
                                    text: InvestmentText(body: text), origin: filing.url, published: filing.filed)
         }
         // Public filings may go to a model, and the plan named which one.

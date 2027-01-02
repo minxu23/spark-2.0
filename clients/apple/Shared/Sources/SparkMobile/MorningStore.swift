@@ -47,7 +47,7 @@ public struct MorningPreferences: Codable, Equatable, Sendable {
         settings.reminder = true
         if frequency == "手动" { return "手动检查期间不发送提醒。" }
         guard let at = settings.reminderTime, let hour = at.hour, let minute = at.minute else { return "检查时刻在免打扰时段内，不发送提醒。" }
-        return (frequency == "每周" ? "每周一 " : "每日 ") + String(format: "%02d:%02d", hour, minute) + " 提醒。"
+        return (frequency == "每周" ? "每周一" : "每日") + String(format: "%02d:%02d", hour, minute) + "提醒。"
     }
 
     // Preserve the local time of day across travel and daylight saving changes.

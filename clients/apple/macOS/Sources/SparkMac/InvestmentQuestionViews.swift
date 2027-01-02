@@ -15,7 +15,7 @@ struct InvestmentQuestionList: View {
         let open = topic.questions.map(\.question).filter { !existing.contains($0) }
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("已选 \(chosen.count) 个。加入后是普通待办，可以修改、删除或设期限。").font(.caption).foregroundStyle(Theme.muted)
+                Text("已选\(chosen.count)个。加入后是普通待办，可以修改、删除或设期限。").font(.caption).foregroundStyle(Theme.muted)
                 Spacer()
                 Button(chosen.count == open.count ? "全不选" : "全选") { chosen = chosen.count == open.count ? [] : Set(open) }
                     .buttonStyle(.link).foregroundStyle(Theme.accent).disabled(open.isEmpty)

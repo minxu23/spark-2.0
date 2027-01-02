@@ -41,7 +41,7 @@ actor InvestmentSEC {
         let (data, status) = try await send(request)
         switch status {
         case 200:
-            guard data.count <= Self.largest else { throw LibraryWriter.Failure("文件超过 40 MB，没有读取。") }
+            guard data.count <= Self.largest else { throw LibraryWriter.Failure("文件超过40 MB，没有读取。") }
             return data
         case 404: return nil
         case 403: throw LibraryWriter.Failure("SEC 拒绝了请求。请检查联系邮箱，或过十分钟再试。")
@@ -170,7 +170,7 @@ extension InvestmentStore {
 
     func newFiling(_ entry: Entry) -> String? {
         guard let watch = watch(entry.id), watch.on, !entry.project.lastFeed.isEmpty, watch.filed > entry.project.lastFeed else { return nil }
-        return "公司在 \(watch.filed) 向 SEC 申报了新的 \(watch.form)。"
+        return "公司在\(watch.filed)向 SEC 申报了新的 \(watch.form)。"
     }
 }
 
@@ -265,7 +265,7 @@ struct InvestmentImportSheet: View {
     @ViewBuilder private func choices(_ cik: String, _ entry: InvestmentStore.Entry) -> some View {
         HStack {
             Picker("期间", selection: $kind) { Text("季度").tag("quarter"); Text("年度").tag("year") }.secondaryPicker().pickerStyle(.segmented).fixedSize()
-            Stepper("最近 \(periods) 期", value: $periods, in: 1...20).fixedSize()
+            Stepper("最近\(periods)期", value: $periods, in: 1...20).fixedSize()
         }
         InvestmentLabelled("要读取的数值") {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), alignment: .leading)], alignment: .leading, spacing: 8) {
@@ -312,9 +312,9 @@ struct InvestmentImportSheet: View {
                     ForEach(series.figures.prefix(periods), id: \.accessionAndEnd) { figure in
                         HStack(spacing: 12) {
                             Text(InvestmentLabel.period(figure.period)).frame(width: 130, alignment: .leading)
-                            Text("截至 " + figure.period.text("end")).foregroundStyle(Theme.muted)
+                            Text("截至" + figure.period.text("end")).foregroundStyle(Theme.muted)
                             Text(figure.value).monospacedDigit().fontWeight(.medium)
-                            Text(figure.form + "，" + figure.filed + " 申报" + (figure.first.map { "，首次申报为 " + $0 } ?? "")).foregroundStyle(Theme.muted)
+                            Text(figure.form + "，" + figure.filed + "申报" + (figure.first.map { "，首次申报为" + $0 } ?? "")).foregroundStyle(Theme.muted)
                         }.font(.callout)
                     }
                     switch merge.refusal {
@@ -322,16 +322,16 @@ struct InvestmentImportSheet: View {
                     case .basis?: Text("这个指标的单位、币种或口径和 SEC 数据不同。请在「放入」里选单独的指标。").font(.callout).foregroundStyle(Theme.gold)
                     case nil: Text(summary(merge)).font(.caption).foregroundStyle(Theme.muted)
                     }
-                    if series.unclear > 0 { Text("另有 \(series.unclear) 期无法确定属于哪个财年，没有列出。").font(.caption).foregroundStyle(Theme.muted) }
+                    if series.unclear > 0 { Text("另有\(series.unclear)期无法确定属于哪个财年，没有列出。").font(.caption).foregroundStyle(Theme.muted) }
                     if !series.cumulative.isEmpty {
                         Text("这几期只有年初至今的累计数，没有单季数，没有列出：" + series.cumulative.prefix(periods).map { InvestmentLabel.period($0) }.joined(separator: "、") + "。")
                             .font(.caption).foregroundStyle(Theme.muted)
                     }
                     ForEach(Array(merge.restated.enumerated()), id: \.offset) { _, item in
-                        Text(InvestmentLabel.period(item.period) + "：上次导入的是 \(item.before)，公司现在报 \(item.reported)。导入后改用新数值，旧数值留在历史里。").font(.caption).foregroundStyle(Theme.gold)
+                        Text(InvestmentLabel.period(item.period) + "：上次导入的是\(item.before)，公司现在报\(item.reported)。导入后改用新数值，旧数值留在历史里。").font(.caption).foregroundStyle(Theme.gold)
                     }
                     ForEach(Array(merge.differing.enumerated()), id: \.offset) { _, item in
-                        Text(InvestmentLabel.period(item.period) + "：你录入的是 \(item.own)，SEC 数据是 \(item.reported)。不会改动你录入的数值。").font(.caption).foregroundStyle(Theme.gold)
+                        Text(InvestmentLabel.period(item.period) + "：你录入的是\(item.own)，SEC 数据是\(item.reported)。不会改动你录入的数值。").font(.caption).foregroundStyle(Theme.gold)
                     }
                 } else { Text("公司没有用常见科目申报这一项。").font(.callout).foregroundStyle(Theme.muted) }
             }
@@ -341,7 +341,7 @@ struct InvestmentImportSheet: View {
         Text("不勾选时标为「未确认」，可以查看，但不参与条件和测算。").font(.caption).foregroundStyle(Theme.muted)
         let events = events(entry)
         ForEach(events.filter { $0.data?.text("status") == "occurred" }, id: \.id) { event in
-            Text("日历里的「" + (entry.project.record("event", event.id)?.text("title") ?? "") + "」会改为已在 " + (event.data?.text("date") ?? "") + " 发布。").font(.callout)
+            Text("日历里的「" + (entry.project.record("event", event.id)?.text("title") ?? "") + "」会改为已在" + (event.data?.text("date") ?? "") + "发布。").font(.callout)
         }
         if let next = events.last(where: { $0.data?.text("status") == "expected" }) {
             Toggle("把下次财报的预计日期 " + (next.data?.text("date") ?? "") + " 加入日历", isOn: $calendar)
@@ -374,8 +374,8 @@ struct InvestmentImportSheet: View {
     }
 
     private func summary(_ merge: InvestmentFilings.Merge) -> String {
-        [merge.added > 0 ? "新增 \(merge.added) 期" : nil, merge.restated.isEmpty ? nil : "公司更新了 \(merge.restated.count) 期",
-         merge.confirmed > 0 ? "\(merge.confirmed) 期改为已确认" : nil, merge.same > 0 ? "\(merge.same) 期已有相同数值" : nil].compactMap { $0 }.joined(separator: "，") + "。"
+        [merge.added > 0 ? "新增\(merge.added)期" : nil, merge.restated.isEmpty ? nil : "公司更新了\(merge.restated.count)期",
+         merge.confirmed > 0 ? "\(merge.confirmed)期改为已确认" : nil, merge.same > 0 ? "\(merge.same)期已有相同数值" : nil].compactMap { $0 }.joined(separator: "，") + "。"
     }
 
     private func merges(_ entry: InvestmentStore.Entry) -> [InvestmentFilings.Merge] {
@@ -435,7 +435,7 @@ private extension InvestmentFilings.Figure {
 struct InvestmentSourcesSheet: View {
     var body: some View {
         InvestmentFrame("各市场的数据", width: 640) {
-            Text("条款核对于 \(InvestmentSources.checked)。没有授权的数据不会接入，也不会用其他网站代替。").foregroundStyle(Theme.muted)
+            Text("条款核对于\(InvestmentSources.checked)。没有授权的数据不会接入，也不会用其他网站代替。").foregroundStyle(Theme.muted)
             ForEach(InvestmentSources.all) { item in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {

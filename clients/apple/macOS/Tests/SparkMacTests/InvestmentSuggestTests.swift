@@ -146,7 +146,7 @@ struct InvestmentTrackingTests {
         #expect(project.updates.count == 2 && project.review(on: "2026-12-22").updates.map(\.title) == ["云川发布公告"])
         let brief = InvestmentBrief(project, on: "2026-12-22", gaps: ["甲：最近一次检查失败"])
         let section = try #require(brief.sections.first { $0.title == "来源的新条目" })
-        #expect(section.links.map(\.title) == ["云川发布公告"] && section.lines == ["另有 1 条未包含关键词"])
+        #expect(section.links.map(\.title) == ["云川发布公告"] && section.lines == ["另有1条未包含关键词"])
         #expect(brief.sections.first { $0.title == "缺口" }?.lines == ["甲：最近一次检查失败"])
 
         // Seen items leave the reminder, but the brief still starts at the last confirmation.

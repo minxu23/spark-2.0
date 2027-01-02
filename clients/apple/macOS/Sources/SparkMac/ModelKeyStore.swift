@@ -33,7 +33,7 @@ struct ModelKeyStore {
     var fileLabel: String { "~/.spark/keys/" + name }
     var environmentName: String { provider == .compatible ? "SPARK_COMPATIBLE_" + namespace.uppercased() + "_API_KEY" : provider.rawValue.uppercased() + "_API_KEY" }
     private var unsafe: LibraryWriter.Failure {
-        .init("无法安全访问 \(fileLabel)。请检查所有者和权限，keys 目录需为 700，文件需为 600，请勿使用链接或额外访问权限。")
+        .init("无法安全访问 \(fileLabel)。请检查所有者和权限，keys 目录需为700，文件需为600，请勿使用链接或额外访问权限。")
     }
     private func validated(_ raw: String) throws -> String {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)

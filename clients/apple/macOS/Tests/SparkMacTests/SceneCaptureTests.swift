@@ -231,7 +231,7 @@ import WebKit
                 let switched = try await shortcut("2", code: 19, in: window) {
                     Self.element("library.search", in: window, searchScrollContents: true) != nil
                 }
-                try #require(switched, "⌘2 应从今天切换至书架")
+                try #require(switched, "⌘2应从今天切换至书架")
                 try await run.capture(id, window, "电力观测记录", "从恢复打开后的今天切换至本机书架。")
             }
         default:
@@ -341,7 +341,7 @@ import WebKit
             try await run.capture(id, window, "将发送的资料", "发送前逐篇列出两篇合成资料、模型和费用。没有按发送。")
             // An article that is taken out here stays chosen on the shelf.
             jobs.review.ask.excluded = [note.id]
-            try await requireVisible("1 篇", in: window)
+            try await requireVisible("1篇", in: window)
             try await run.capture(id, window, "将发送的资料", "去掉其中一篇。", variant: "excluded")
             try #require(ws.askSelection.count == 1 && ws.selection == Set(articles.map(\.id)))
             try #require(jobs.answer.isEmpty && jobs.question == "如何核对两个时段的用电？")
@@ -736,7 +736,7 @@ import WebKit
         case "meetingShelf":
             let talk = try #require(ws.categoryItems.first { $0.kind == "会议" })
             try #require(talk.seriesName == "合成电力论坛" && talk.eventYear == "2026")
-            try await requireVisible("2026 年", in: window)
+            try await requireVisible("2026年", in: window)
             try await run.capture(id, window, "1 场", "会议书架封面与 2026 年单场会议。")
             try await pressSceneControl(["meeting.mode.目录", "目录"], in: window)
             for _ in 0..<10 where ws.catalog.view.mode != "目录" {

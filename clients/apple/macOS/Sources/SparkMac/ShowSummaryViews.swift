@@ -243,7 +243,7 @@ struct ShowSummarySheet: View {
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             if let show {
-                Text(verbatim: "\(show.name)　·　\(show.episodes.count) 期，其中 \(show.material.count) 期有小结")
+                Text(verbatim: "\(show.name)　·　\(show.episodes.count)期，其中\(show.material.count)期有小结")
                     .foregroundStyle(Theme.muted)
                 if roundup { picker(show, page: page) } else { state(show, plan: plan, page: page) }
             } else {
@@ -266,14 +266,14 @@ struct ShowSummarySheet: View {
                 Text("新增的期数比已并入的还多，建议勾选「整篇重写」。").font(.callout).foregroundStyle(Theme.gold)
             }
             if let plan {
-                Text(plan.isUpdate ? "沿用现有总结，并入新增的 \(plan.sent) 期。" : "按 \(plan.sent) 期重新写一篇。").font(.callout)
+                Text(plan.isUpdate ? "沿用现有总结，并入新增的\(plan.sent)期。" : "按\(plan.sent)期重新写一篇。").font(.callout)
             } else {
                 Text("现有总结已经包含全部单集。要重写请勾选「整篇重写」。").font(.callout)
             }
             Text("只替换由 Spark 生成、之后没改过、没有划线和批注的总结；其余情况旧稿保留，新稿另存。")
                 .font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
         } else {
-            Text("按 \(min(show.material.count, ShowSummary.listLimit)) 期写一篇：内容总结、长期主线和主题索引。").font(.callout)
+            Text("按\(min(show.material.count, ShowSummary.listLimit))期写一篇：内容总结、长期主线和主题索引。").font(.callout)
         }
     }
 
@@ -285,10 +285,10 @@ struct ShowSummarySheet: View {
                 chosen = Set(topics.first { $0.name == name }?.ids.prefix(ShowSummary.topicLimit) ?? [])
             }) {
                 Text("手选单集").tag("")
-                ForEach(topics, id: \.name) { Text("\($0.name)（\($0.ids.count) 期）").tag($0.name) }
+                ForEach(topics, id: \.name) { Text("\($0.name)（\($0.ids.count)期）").tag($0.name) }
             }.disabled(jobs.busy)
         }
-        Text("已选 \(chosen.count) 期（2 至 \(ShowSummary.topicLimit) 期）").font(.callout).foregroundStyle(Theme.muted)
+        Text("已选\(chosen.count)期（2至\(ShowSummary.topicLimit)期）").font(.callout).foregroundStyle(Theme.muted)
         List(show.material) { episode in
             Toggle(isOn: Binding { chosen.contains(episode.id) } set: { on in
                 if on { chosen.insert(episode.id) } else { chosen.remove(episode.id) }
@@ -333,12 +333,12 @@ enum ShowSummaryCost {
         let topic = if case .roundup = plan.writing { true } else { false }
         let estimate = ShowSummary.estimate(plan.prompt, topic: topic, target: target)
         var lines = ["模型：\(target.description)",
-                     (plan.isUpdate ? "发送节目名、现有总结、新增 \(plan.sent) 期的要点节选，和最近 \(min(plan.show.material.count, ShowSummary.listLimit)) 期的标题与一句话小结。"
-                        : "发送节目名和 \(plan.sent) 期的标题、小结与要点节选。") + "不发送字幕、音视频和批注。",
-                     "调用 1 次；回复超长被截断时加大上限再调 1 次。约输入 \(estimate.input) token、输出 \(estimate.output) token。"]
+                     (plan.isUpdate ? "发送节目名、现有总结、新增\(plan.sent)期的要点节选，和最近\(min(plan.show.material.count, ShowSummary.listLimit))期的标题与一句话小结。"
+                        : "发送节目名和\(plan.sent)期的标题、小结与要点节选。") + "不发送字幕、音视频和批注。",
+                     "调用1次；回复超长被截断时加大上限再调1次。约输入\(estimate.input) token、输出\(estimate.output) token。"]
         if let rate = (try? ledger.read())?.rates[ModelUsage.key(target)] ?? ModelUsage.reference(target) {
             let cost = ShowSummary.costs(estimate, rate: rate)
-            lines.append("估计费用约 \(ShowSummary.price(cost.usual))，最多约 \(ShowSummary.price(cost.most))（\(rate.label)）。")
+            lines.append("估计费用约\(ShowSummary.price(cost.usual))，最多约\(ShowSummary.price(cost.most))（\(rate.label)）。")
         } else {
             lines.append("这个模型还没有定价，无法估算费用。可在「用量与费用」里填写单价。")
         }

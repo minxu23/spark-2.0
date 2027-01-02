@@ -230,7 +230,7 @@ enum SpeechScript {
                                ask: @escaping Ask) async throws -> String {
         let n = chunks.count
         let parts = try await mapParallel(Array(chunks.enumerated())) { k, chunk -> String in
-            let note = n > 1 ? (speakerNote.isEmpty ? "" : speakerNote + "\n") + "（这是整篇文字记录的第 \(k + 1)/\(n) 部分，前后还有别的部分另外整理、最后拼在一起：直接从这部分的第一句整理起，不要加开场白、过渡语或总结。这部分可能从半句话开始、在半句话结束，照原样整理即可，不要加「原文在此处截断」之类的说明。）" : speakerNote
+            let note = n > 1 ? (speakerNote.isEmpty ? "" : speakerNote + "\n") + "（这是整篇文字记录的第\(k + 1)/\(n)部分，前后还有别的部分另外整理、最后拼在一起：直接从这部分的第一句整理起，不要加开场白、过渡语或总结。这部分可能从半句话开始、在半句话结束，照原样整理即可，不要加「原文在此处截断」之类的说明。）" : speakerNote
             let (prompt, tidied) = try await tidy(chunk, title: title, note: note, template: template, langName: langName,
                                                instruction: speakerInstruction, maxTokens: maxTokens, timeout: timeout, split: true, ask: ask)
             var out = tidied
@@ -240,7 +240,7 @@ enum SpeechScript {
             }
             let source = cjkCount(chunk)
             if minRatio > 0, source > 0, Double(cjkCount(out)) < Double(source) * minRatio {
-                let again = trim(try await ask(prompt + "\n（上一次整理只剩原文的一小部分，删得太多了。这是整理不是摘要：原文约 \(source) 字，整理后应该在 \(Int(Double(source) * 0.8)) 字以上，逐段保留每一句有内容的话。）", maxTokens, timeout))
+                let again = trim(try await ask(prompt + "\n（上一次整理只剩原文的一小部分，删得太多了。这是整理不是摘要：原文约 \(source) 字，整理后应该在\(Int(Double(source) * 0.8))字以上，逐段保留每一句有内容的话。）", maxTokens, timeout))
                 if cjkCount(again) > cjkCount(out) { out = again }
             }
             // A Chinese text that is only tidied keeps its words, so a passage that was left out can be found.

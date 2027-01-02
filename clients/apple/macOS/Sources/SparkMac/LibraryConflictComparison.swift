@@ -30,10 +30,10 @@ struct LibraryConflictComparison: View {
                 version("磁盘新版", disk)
             }
             if unmatched > 0 {
-                Label("\(unmatched) 处划线或批注无法在新版唯一定位。磁盘新版会保持原样。", systemImage: "exclamationmark.circle")
+                Label("\(unmatched)处划线或批注无法在新版唯一定位。磁盘新版会保持原样。", systemImage: "exclamationmark.circle")
                     .foregroundStyle(Theme.gold)
             }
-            DisclosureGroup("查看编辑前原文与批注（\(marks.count) 处）") {
+            DisclosureGroup("查看编辑前原文与批注（\(marks.count)处）") {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(verbatim: original)

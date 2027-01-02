@@ -104,10 +104,10 @@ struct ArticleSummaryInput {
         try await EpisodeService.summarize(notes.paragraphs,progress:progress) { part, final in
             let instruction: String
             switch (style, final) {
-            case (.paper, false): instruction = "提取论文片段的研究问题、方法、数据、实验结果和局限，保留数字，不推测缺失内容。用简体中文，限 180 字。"
-            case (.paper, true): instruction = "用简体中文写论文导读，依次交代研究问题、方法、关键结果与局限。只使用材料中的证据，限 260 字。"
-            case (.article, false): instruction = "用简体中文提取本段观点和证据，保留专名和关键数字，限 180 字。"
-            case (.article, true): instruction = "用简体中文写一段不超过 260 字的摘要，交代核心结论与关键证据，忠于原文。"
+            case (.paper, false): instruction = "提取论文片段的研究问题、方法、数据、实验结果和局限，保留数字，不推测缺失内容。用简体中文，限180字。"
+            case (.paper, true): instruction = "用简体中文写论文导读，依次交代研究问题、方法、关键结果与局限。只使用材料中的证据，限260字。"
+            case (.article, false): instruction = "用简体中文提取本段观点和证据，保留专名和关键数字，限180字。"
+            case (.article, true): instruction = "用简体中文写一段不超过260字的摘要，交代核心结论与关键证据，忠于原文。"
             }
             return try await generate(instruction,part)
         }

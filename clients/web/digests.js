@@ -44,7 +44,7 @@ globalThis.createDigests = host => {
     const busyTask = kind => tasks.some(task => task.kind === kind && (task.state === "queued" || task.state === "running"));
     const generate = (label, kind, full) => button(label, "digest-plan", JSON.stringify([kind, full]), full ? "" : "primary", busyTask(kind));
     modal(view.source, `<div data-digests>
-      <p class="muted">共 ${listed} ${view.category === "会议" ? "篇" : "期"}，其中 ${items.length} ${view.category === "会议" ? "篇" : "期"}有小结，可以写进总结。总结是述评，不算单集。</p>
+      <p class="muted">共${listed}${view.category === "会议" ? "篇" : "期"}，其中${items.length}${view.category === "会议" ? "篇" : "期"}有小结，可以写进总结。总结是述评，不算单集。</p>
       ${pages.length ? `<h3>已经写好的</h3>${pages.map(page => `<div class="row"><div class="title"><strong>${esc(page.title)}</strong>
         <small>${kinds[page.kind] ?? ""} · ${esc(date(page.updated))}</small></div>${readingButton("doc", page.id)}</div>`).join("")}` : ""}
       ${tasks.some(task => task.state !== "done") ? `<h3>进行中</h3>${tasks.filter(task => task.state !== "done").map(task => `<div class="row"><div class="title">
@@ -100,7 +100,7 @@ globalThis.createDigests = host => {
     const view = open;
     keep();
     if (kind === "topic" && (view.picked.size < 2 || view.picked.size > most)) {
-      notify(`请勾选 2 到 ${most} 期。`, true);
+      notify(`请勾选2到${most}期。`, true);
       return;
     }
     const request = { category: view.category, source: view.source, kind,
@@ -122,9 +122,9 @@ globalThis.createDigests = host => {
     clearTimeout(timer);
     modal(`确认写${kinds[kind]}`, `<div data-digests><p>${esc(view.source)}</p>
       <ul><li>模型：${esc(offer.model)}（费用由您的模型账户支付）</li>
-        <li>发送 ${offer.sent} ${view.category === "会议" ? "篇" : "期"}的标题和小结，不含您的划线、批注和笔记${offer.update ? "，在现有总结上更新" : ""}</li>
-        <li>调用 ${offer.calls} 次，格式不对时最多 ${offer.mostCalls} 次</li>
-        <li>约 ${count(offer.inputTokens)} 输入、${count(offer.outputTokens)} 输出 token</li>
+        <li>发送${offer.sent}${view.category === "会议" ? "篇" : "期"}的标题和小结，不含您的划线、批注和笔记${offer.update ? "，在现有总结上更新" : ""}</li>
+        <li>调用${offer.calls}次，格式不对时最多${offer.mostCalls}次</li>
+        <li>约${count(offer.inputTokens)}输入、${count(offer.outputTokens)}输出 token</li>
         <li>${offer.usd === undefined ? "这个模型没有记录价格，费用按服务商账单" : `估计 $${offer.usd}，最多 $${offer.mostUsd}`}</li></ul>
       ${offer.replaces ? "<p>写好后替换现有的一份，旧稿进废纸篓。</p>" : ""}</div>`,
       button("返回", "digest-back") + button("确认生成", "digest-start", "", "primary"));

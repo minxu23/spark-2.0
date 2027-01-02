@@ -53,7 +53,7 @@ struct TodayStatus: View {
     /// Without a network nothing else can be done, so that comes first.
     private var line: Line? {
         let guests = connection.guests, name = guests?.name ?? "服务", feeds = session.subscriptions, episodes = session.episodes
-        let last = guests?.last ?? feeds?.lastChecked, since = last.map { "，更新于 " + Self.time($0) } ?? ""
+        let last = guests?.last ?? feeds?.lastChecked, since = last.map { "，更新于" + Self.time($0) } ?? ""
         if session.isOffline { return Line(text: "离线" + since, tone: .warm) }
         let there = guests?.problem != nil ? 0 : guests?.service.tasks.value?.count { ["queued", "running"].contains($0.state) } ?? 0
         // The brief is not a programme, and it has words of its own below.
@@ -105,7 +105,7 @@ struct ResumedRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
-        .accessibilityValue("已读 \(Int((part * 100).rounded()))%")
+        .accessibilityValue("已读\(Int((part * 100).rounded()))%")
     }
 }
 

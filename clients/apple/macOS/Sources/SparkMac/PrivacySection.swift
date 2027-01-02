@@ -122,7 +122,7 @@ struct PrivacySection: View {
                     dismiss()
                     workspace.open(project: VaultPanel.route)
                 } label: {
-                    row("lock", "保险箱", "输入 1.0 的密码后只读查看。排除在索引、备份和导出之外")
+                    row("lock", "保险箱", "输入1.0的密码后只读查看。排除在索引、备份和导出之外")
                 }
                 .buttonStyle(.plain).accessibilityLabel("保险箱").accessibilityIdentifier("privacy.open.vault")
                 Label {
@@ -136,7 +136,7 @@ struct PrivacySection: View {
             Section("服务权限") {
                 navigation(.models, "sparkles", "查看处理位置、发送范围及潜在费用")
                 navigation(.permissions, "person.crop.circle",
-                           workspace.services.isEmpty ? "尚未连接服务" : "已连接 \(workspace.services.count) 个服务")
+                           workspace.services.isEmpty ? "尚未连接服务" : "已连接\(workspace.services.count)个服务")
             }
         }
     }
@@ -246,7 +246,7 @@ struct PrivacySection: View {
                     throw LibraryIssue.changed
                 }
                 workspace.reload(fresh)
-                indexMessage = "全文索引已重建 · \(fresh.articles.count) 篇资料"
+                indexMessage = "全文索引已重建 · \(fresh.articles.count)篇资料"
             } catch is CancellationError {
                 indexMessage = "已取消，保留原索引。"
             } catch {
@@ -270,7 +270,7 @@ struct PrivacySection: View {
                 Text(verbatim: currentLibrary.location.folder.path)
                     .font(.caption).foregroundStyle(Theme.muted)
                     .textSelection(.enabled)
-                Text("\(currentLibrary.articles.count) 篇资料 · \(currentLibrary.assets.count) 个支持的附件")
+                Text("\(currentLibrary.articles.count)篇资料 · \(currentLibrary.assets.count)个支持的附件")
                     .font(.callout)
             }
         }
@@ -283,7 +283,7 @@ struct PrivacySection: View {
         return Section("本机服务与模型") {
             LabeledContent("后台刷新", value: background.rawValue)
             let automatic = jobs.subscriptions.filter(\.automatic).count
-            Text("运行范围限于本库。已开启自动更新的订阅有 \(automatic) 个，按计划访问来源，无需逐次确认。")
+            Text("运行范围限于本库。已开启自动更新的订阅有\(automatic)个，按计划访问来源，无需逐次确认。")
             LabeledContent("本机简报", value: jobs.daily ? "已开启" : "未开启")
             LabeledContent("本机周报", value: jobs.weekly ? "已开启" : "未开启")
             LabeledContent("自动转写", value: jobs.autoTranscribe ? "已开启 · 本机音视频文件" : "未开启")
@@ -322,7 +322,7 @@ struct PrivacySection: View {
 
     private var sending: some View {
         Section("何时发送数据") {
-            Text("云端问答需选择 1 至 8 篇资料并点「发送并问答」。会发送问题、标题、正文和批注节选，接续时还会带上当前分支最近六轮对话节选。")
+            Text("云端问答需选择1至8篇资料并点「发送并问答」。会发送问题、标题、正文和批注节选，接续时还会带上当前分支最近六轮对话节选。")
             Text("用云端模型收录或重试整理播客时，须点「发送并整理」才会分批发送所选节目的字幕或转写正文。模型变更后须重新确认。云端连接测试也需确认，仅发送固定测试短句。这些模型请求可能计费。")
             Text("会议的「大会总结…」用报告模型。选用云端模型时，点「发送并生成」才会发送所选议题的标题和小结节选。")
             Text("节目页的「生成节目总结」「生成专题汇总」用报告模型。点「发送并生成」才会发送节目名、单集标题、小结与要点节选，更新时连同现有总结。")
@@ -424,6 +424,6 @@ struct PrivacyServiceAccess {
         guard ["owner", "member", "guest"].contains(info.role) else { return "远端节目任务权限无法确认。" }
         guard info.episode && info.role != "guest" else { return "当前连接无法提交远端节目任务。" }
         guard info.remaining > 0 else { return "远端节目任务额度已用完，无法提交新任务。" }
-        return "可提交远端节目任务，剩余 \(info.remaining) 次。结果仅本人可见，可手动收录到本机。"
+        return "可提交远端节目任务，剩余\(info.remaining)次。结果仅本人可见，可手动收录到本机。"
     }
 }

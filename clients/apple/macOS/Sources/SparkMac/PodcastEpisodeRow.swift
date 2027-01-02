@@ -66,7 +66,7 @@ struct PodcastEpisodeRow: View {
                 }
             }
             if item.meta.seconds > 0 {
-                Text((name.isEmpty ? "" : "·   ") + "\(item.meta.seconds / 60) 分钟").fixedSize()
+                Text((name.isEmpty ? "" : "·   ") + "\(item.meta.seconds / 60)分钟").fixedSize()
             }
             if elapsed >= 1 {
                 let stamp = ShelfPlayer.stamp(elapsed)
@@ -76,7 +76,7 @@ struct PodcastEpisodeRow: View {
                     audio.toggle(item, library: ws.local, start: audio.elapsed(item))
                 }
                 .foregroundStyle(prefs.accent)
-                .accessibilityLabel("从 \(stamp) 继续收听")
+                .accessibilityLabel("从\(stamp)继续收听")
                 .fixedSize()
             }
         }.font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)

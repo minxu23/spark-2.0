@@ -108,7 +108,7 @@ struct ContentRelations: Sendable {
             try Task.checkCancellation()
             for key in (meetingIDs[item.id] ?? []).sorted() {
                 if let paper = paper(matching: key) {
-                    add(item, paper, "本机建议 · 会议与论文标注相同的 \(key)", priority: 2)
+                    add(item, paper, "本机建议 · 会议与论文标注相同的\(key)", priority: 2)
                 }
             }
             for document in item.documents {
@@ -127,7 +127,7 @@ struct ContentRelations: Sendable {
                     if item.kind == "会议", let key = Self.paperID(link) {
                         skipTitleMatch.insert(item.id)
                         if let paper = paper(matching: key) {
-                            add(item, paper, "本机建议 · 会议正文引用 \(key)", priority: 2)
+                            add(item, paper, "本机建议 · 会议正文引用\(key)", priority: 2)
                         }
                     }
                 }

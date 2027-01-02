@@ -34,8 +34,8 @@ private struct InvestmentInvestigationRow: View {
                 controls(state, running)
                 InvestmentRecordMenu(context: context, record: item)
             }
-            Text(["第 \(min(done + (state == "running" ? 1 : 0), steps.count)) / \(steps.count) 步", "第 \(item.data?["round"]?.integer ?? 1) 轮，最多 \(item.data?["limits"]?["rounds"]?.integer ?? 1) 轮",
-                  "用时 \((item.data?["elapsed"]?.integer ?? 0) / 60) 分钟，最多 \(item.data?["limits"]?["minutes"]?.integer ?? 0) 分钟",
+            Text(["第\(min(done + (state == "running" ? 1 : 0), steps.count)) / \(steps.count)步", "第\(item.data?["round"]?.integer ?? 1)轮，最多\(item.data?["limits"]?["rounds"]?.integer ?? 1)轮",
+                  "用时\((item.data?["elapsed"]?.integer ?? 0) / 60)分钟，最多\(item.data?["limits"]?["minutes"]?.integer ?? 0)分钟",
                   "费用 $\(item.text("cost"))，最多 $\(item.data?["limits"]?.text("cost") ?? "0")", item.text("model")].joined(separator: "　·　"))
                 .font(.caption).foregroundStyle(Theme.muted)
             if let reason = item.data?["reason"]?.string { Text((state == "stopped" ? "已停止：" : "已暂停：") + reason).foregroundStyle(Theme.gold).textSelection(.enabled) }
@@ -183,7 +183,7 @@ struct InvestmentPlanSheet: View {
                 }
                 Text("使用的模型　" + target.description).fontWeight(.medium)
                 if target.model.isEmpty { Text("还没有设置模型。请到「我的」的「助手与模型」里，为「深度研究与报告」选择模型。").foregroundStyle(Theme.gold) }
-                if closed > 0 { Text("有 \(closed) 份材料不允许交给这个模型，没有列出。").font(.caption).foregroundStyle(Theme.muted) }
+                if closed > 0 { Text("有\(closed)份材料不允许交给这个模型，没有列出。").font(.caption).foregroundStyle(Theme.muted) }
                 if sources.isEmpty {
                     Text(entry.project.info.data["external"]?.flag == true ? "项目还没有对应的 SEC 公司，所以只能用项目里的材料。可以先在「指标」里从 SEC 导入一次。"
                          : "只使用项目里的材料。要让调查读取 SEC 的公开数据，请在项目信息里允许外部查询。").font(.caption).foregroundStyle(Theme.muted)
@@ -203,8 +203,8 @@ struct InvestmentPlanSheet: View {
                 Theme.rule.frame(height: 1)
                 Text("上限").font(.headline)
                 HStack(spacing: 18) {
-                    Stepper("最多 \(rounds) 轮", value: $rounds, in: 1...3).fixedSize()
-                    Stepper("最多 \(minutes) 分钟", value: $minutes, in: 5...240, step: 5).fixedSize()
+                    Stepper("最多\(rounds)轮", value: $rounds, in: 1...3).fixedSize()
+                    Stepper("最多\(minutes)分钟", value: $minutes, in: 5...240, step: 5).fixedSize()
                     HStack {
                         Text("最多 $")
                         TextField("费用上限（美元）", text: $cost, prompt: Text("0.5")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 70)
@@ -218,7 +218,7 @@ struct InvestmentPlanSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(String(step.query.prefix { $0 != "#" }))
                             if step.kind == "filing", let cik = entry.project.cik, let form = step.query.split(separator: "#").last {
-                                Text(verbatim: "https://www.sec.gov/Archives/edgar/data/\(Int(cik) ?? 0)/… （上面列出的最近一份 \(form) 原文）")
+                                Text(verbatim: "https://www.sec.gov/Archives/edgar/data/\(Int(cik) ?? 0)/… （上面列出的最近一份\(form)原文）")
                             }
                         }.font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
                     }
@@ -298,7 +298,7 @@ struct InvestmentPlanSheet: View {
                 }
             }
             if let size = size(step.wrappedValue) {
-                Text("最多发送约 \(size.letters) 字。" + InvestmentSuggest.estimate(target, bytes: size.bytes) + "。").font(.caption).foregroundStyle(Theme.muted)
+                Text("最多发送约\(size.letters)字。" + InvestmentSuggest.estimate(target, bytes: size.bytes) + "。").font(.caption).foregroundStyle(Theme.muted)
             }
         }
         .padding(12).background(Theme.soft, in: .rect(cornerRadius: 8))
@@ -325,7 +325,7 @@ struct InvestmentPlanSheet: View {
         guard target.provider != .local else { return "使用本机模型，不产生费用。" }
         let amounts = steps.compactMap(size).map { InvestmentSuggest.worst(target, bytes: $0.bytes) }
         guard !amounts.isEmpty, !amounts.contains(where: { $0 == nil }) else { return "" }
-        return "这些步骤合计最多约 " + InvestmentSuggest.money(amounts.compactMap { $0 }.reduce(0, +)) + "，追问另计，都不超过下面的上限。"
+        return "这些步骤合计最多约" + InvestmentSuggest.money(amounts.compactMap { $0 }.reduce(0, +)) + "，追问另计，都不超过下面的上限。"
     }
 
     private static func step(_ value: InvestmentValue) -> Step {

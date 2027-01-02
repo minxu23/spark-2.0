@@ -227,7 +227,7 @@ struct PublicDirectoryTests {
         model.form?.confirmed = true
         model.submit(link)
         await settle(model)
-        #expect(model.form?.name == " 合成来源 " && model.formError.contains("20 条"))
+        #expect(model.form?.name == " 合成来源 " && model.formError.contains("20条"))
         model.submit(link)
         await settle(model)
         #expect(model.form == nil && model.notice.contains("已有这个来源"))

@@ -205,7 +205,7 @@ struct CatalogListing: View {
             facets?.categories.first { $0.name == list.base.category }?.count
         } else { nil }
         let number = (total ?? count).formatted() + (total == nil && (list.hasMore || list.isCut) ? "+" : "")
-        return words("\(number) 篇", "\(number) materials")
+        return words("\(number)篇", "\(number) materials")
     }
 
     private func formatTallies(_ rows: [ShelfItem]) -> [CatalogPDFScope: String] {
@@ -400,7 +400,7 @@ struct CatalogArticleRow: View {
                         Text(away == .shared ? catalogWords(locale, "与我分享", "Shared with me") : catalogWords(locale, "云端", "Cloud"))
                     }
                     if let source = item.source, !source.isEmpty { Text(verbatim: source).lineLimit(1) }
-                    if let pages { Text(catalogWords(locale, "PDF · \(pages) 页", "PDF · \(pages) pages")).lineLimit(1) }
+                    if let pages { Text(catalogWords(locale, "PDF · \(pages)页", "PDF · \(pages) pages")).lineLimit(1) }
                     else if textOnly { Text(catalogWords(locale, "仅文字", "Text only")).lineLimit(1) }
                     if let timestamp, timestamp > 0 { Text(verbatim: day(timestamp)).monospacedDigit().fixedSize() }
                     Spacer(minLength: 0)
@@ -431,7 +431,7 @@ struct CatalogArticleRow: View {
         if let track = item.track, !track.isEmpty { parts.append(track) }
         if let number = item.number {
             let value = String(format: "%02d", number)
-            parts.append(item.category == "播客" ? catalogWords(locale, "第 \(value) 期", "Episode \(value)") : value)
+            parts.append(item.category == "播客" ? catalogWords(locale, "第\(value)期", "Episode \(value)") : value)
         }
         if item.category != "会议" || parts.isEmpty, let date = dateLabel { parts.append(date) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")

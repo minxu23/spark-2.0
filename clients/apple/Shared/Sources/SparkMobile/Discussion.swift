@@ -148,7 +148,7 @@ import Observation
             let answer = try await complete(FollowUp.prompt(title: entry.title, text: part, question: question, history: history, isPaper: isPaper), 3000, 600)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return Turn(question: question, answer: answer.isEmpty ? FollowUp.nothing : answer, sources: [], cited: [],
-                        remark: part.count < text.count ? "这篇太长，只把前 \(max(1, part.count * 100 / text.count))% 交给了模型。" : isShortened ? "用到的原文里，太长的只把前面一部分交给了模型。" : "",
+                        remark: part.count < text.count ? "这篇太长，只把前\(max(1, part.count * 100 / text.count))% 交给了模型。" : isShortened ? "用到的原文里，太长的只把前面一部分交给了模型。" : "",
                         accounts: accounts, model: client.choice.model, writer: client.choice.title)
         case .library, .tag:
             // Before anything is paid for.

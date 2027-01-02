@@ -132,7 +132,7 @@ struct ReadingPDF: View {
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(verbatim: page.document?.title ?? page.item.title).font(.headline).foregroundStyle(Color.tone(.ink))
-                    Text(label("\(document.pageCount) 页", "\(document.pageCount) pages")).font(.footnote).foregroundStyle(Color.tone(.muted))
+                    Text(label("\(document.pageCount)页", "\(document.pageCount) pages")).font(.footnote).foregroundStyle(Color.tone(.muted))
                     Color.tone(.rule).frame(height: 1)
                 }.padding(.horizontal, 22).padding(.top, 18)
                 ScrollViewReader { proxy in
@@ -140,7 +140,7 @@ struct ReadingPDF: View {
                         LazyVStack(alignment: .leading, spacing: 1) {
                             if contents.isEmpty {
                                 ForEach(0..<document.pageCount, id: \.self) { number in
-                                    row(number, title: label("第 \(number + 1) 页", "Page \(number + 1)"), selected: number == index)
+                                    row(number, title: label("第\(number + 1)页", "Page \(number + 1)"), selected: number == index)
                                         .id(number)
                                 }
                             } else {

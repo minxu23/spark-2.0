@@ -10,8 +10,8 @@ struct MeetingYearSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
-                Text(year.isEmpty ? "年份未知" : year + " 年").font(.system(size: 18, weight: .bold))
-                Text("\(matches.count) 场").font(.caption).foregroundStyle(Theme.muted)
+                Text(year.isEmpty ? "年份未知" : year + "年").font(.system(size: 18, weight: .bold))
+                Text("\(matches.count)场").font(.caption).foregroundStyle(Theme.muted)
             }.padding(.bottom, grid ? 18 : 8)
             if grid {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 138, maximum: 178), spacing: 20)],

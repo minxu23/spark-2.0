@@ -84,9 +84,9 @@ struct ShelfView: View {
     private func status(_ items: [Article]?) -> String {
         guard let items else { return query.isEmpty ? "" : "「\(query)」" }
         let unread = items.lazy.filter { workspace.countsAsUnread($0) }.count
-        let count = "\(items.count) 篇"
+        let count = "\(items.count)篇"
         if !query.isEmpty { return "「\(query)」，" + count }
-        return (hasTabs || Article.sidebarShelves.contains(scope)) && unread > 0 ? count + "，\(unread) 篇未读" : count
+        return (hasTabs || Article.sidebarShelves.contains(scope)) && unread > 0 ? count + "，\(unread)篇未读" : count
     }
 
     @ViewBuilder private var tools: some View {
@@ -181,7 +181,7 @@ struct ShelfView: View {
                     let count = Set(entries.map { podcasts ? $0.showName : $0.edition }).count
                     HStack(spacing: 14) {
                         Text(title).font(.system(size: 27, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                        Text(podcasts ? "\(count) 档  ·  \(entries.count) 期" : "\(count) 场  ·  \(entries.count) 篇演讲")
+                        Text(podcasts ? "\(count)档  ·  \(entries.count)期" : "\(count)场  ·  \(entries.count)篇演讲")
                             .foregroundStyle(Theme.muted).lineLimit(1)
                         Spacer(minLength: 4)
                         tools
@@ -190,7 +190,7 @@ struct ShelfView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         PageTitle(title)
                         if hasTabs { tabs }
-                        PageStatus(text: "\(workspace.categoryItems.count) 篇") { tools }.padding(.bottom, 16)
+                        PageStatus(text: "\(workspace.categoryItems.count)篇") { tools }.padding(.bottom, 16)
                     }
                     .frame(maxWidth: PageShape.text, alignment: .leading)
                 }
@@ -246,13 +246,13 @@ struct ShelfView: View {
         if let local = workspace.local {
             ColumnRule()
             ColumnHeading("本机资料库")
-            Text(local.location.folder.lastPathComponent + "，\(local.articles.count) 篇" + (local.skipped > 0 ? "，已跳过 \(local.skipped) 项" : ""))
+            Text(local.location.folder.lastPathComponent + "，\(local.articles.count)篇" + (local.skipped > 0 ? "，已跳过\(local.skipped)项" : ""))
                 .font(.system(size: 13)).foregroundStyle(Theme.muted).lineSpacing(4)
         }
     }
 
     @ViewBuilder private var materials: some View {
-        ColumnHeading(text: "本次复盘 \(workspace.selection.count)") {
+        ColumnHeading(text: "本次复盘\(workspace.selection.count)") {
             PageLink("开始复盘") { workspace.askAboutSelection() }
         }
         ForEach(workspace.selectedMaterials) { article in
@@ -280,7 +280,7 @@ struct SearchPage: View {
             PageFrame(column: false) { _ in
                 PageTitle("搜索")
                 if case .ready(let matches) = phase {
-                    PageStatus(text: "「\(query)」，\(matches.count) 篇") {
+                    PageStatus(text: "「\(query)」，\(matches.count)篇") {
                         if workspace.isLocal, !workspace.services.isEmpty { PageLink("搜索所有空间…", action: services) }
                     }
                     ForEach(matches) { ArticleLine(workspace: workspace, article: $0).id($0.id) }

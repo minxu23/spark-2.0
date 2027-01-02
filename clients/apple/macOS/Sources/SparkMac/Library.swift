@@ -85,14 +85,14 @@ extension Article {
     var dateLabel: String {
         if let modified { return modified.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN"))) }
         return switch id {
-        case "brief": "12 月 15 日"
+        case "brief": "12月15日"
         case "reason": "09:42"
         case "grid": "08:36"
         case "paper": "07:18"
         case "diffusion", "clip", "training": "昨天"
         case "note": "周日"
-        case "weekly": "12 月 14 日"
-        case "hypothesis": "12 月 8 日"
+        case "weekly": "12月14日"
+        case "hypothesis": "12月8日"
         default: "刚刚"
         }
     }

@@ -130,7 +130,7 @@ import Vision
             visibleElement("选择本机位置…", in: export, role: .button)
         }
         #expect(destination.isAccessibilityEnabled?() == true)
-        try await requireVisibleText("3 份 Markdown · 1 个附件", in: export)
+        try await requireVisibleText("3份 Markdown · 1个附件", in: export)
         let commit = try #require(visibleElement("导出 ZIP", in: export, role: .button))
         #expect(commit.isAccessibilityEnabled?() == false, "未选本机位置时导出应禁用")
         try capture(window, in: folder, name: "本机导出预览", sheet: export)

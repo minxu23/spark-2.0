@@ -100,28 +100,28 @@ enum InvestmentLabel {
 
     static func amount(_ value: String, _ metric: InvestmentRecord?) -> String {
         let unit = metric?.text("unit") ?? ""
-        return value + (unit == "%" || unit.isEmpty ? unit : " " + unit)
+        return value + (unit == "%" || unit.first?.isASCII != true ? unit : " " + unit)
     }
 
     /// 「单季毛利率连续 2 个季度低于 40%」
     static func rule(_ condition: InvestmentRecord, in project: InvestmentProject) -> String {
         guard let rule = condition.data?["rule"] else { return "由责任人判断" }
         if condition.text("kind") == "count" {
-            return "需要 " + String(rule["needed"]?.integer ?? 0) + " " + (rule["unit"]?.string ?? "份") + "有效证据"
+            return "需要" + String(rule["needed"]?.integer ?? 0) + " " + (rule["unit"]?.string ?? "份") + "有效证据"
         }
         let metric = project.record("metric", rule.text("metric"))
         let count = rule["periods"]?.integer ?? 1
-        let span = count == 1 ? "最近一期" : "连续 \(count) " + (["half": "个半年", "month": "个月", "year": "年"][rule.text("period")] ?? "个季度")
+        let span = count == 1 ? "最近一期" : "连续\(count) " + (["half": "个半年", "month": "个月", "year": "年"][rule.text("period")] ?? "个季度")
         let basis = metric.map { value("scope", $0.text("scope")) + value("span", $0.text("span")) } ?? ""
         return (metric.map(project.label) ?? "指标") + "（" + basis + "）" + span + value("op", rule.text("op")) + " " + amount(rule.text("threshold"), metric)
     }
 
     static func position(_ value: InvestmentValue?) -> String {
-        if let page = value?["page"]?.integer { return "第 \(page) 页" }
+        if let page = value?["page"]?.integer { return "第\(page)页" }
         var text = ""
         if let ms = value?["ms"]?.integer { text = String(format: "%d:%02d　", ms / 60_000, ms / 1000 % 60) }
         guard let index = value?["paragraph"]?.integer else { return text }
         let section = value?.text("section") == "summary" ? "小结" : "正文"
-        return text + section + "第 " + String(index + 1) + (value?["through"]?.integer.map { " 至 \($0 + 1)" } ?? "") + " 段"
+        return text + section + "第" + String(index + 1) + (value?["through"]?.integer.map { "至\($0 + 1)" } ?? "") + "段"
     }
 }

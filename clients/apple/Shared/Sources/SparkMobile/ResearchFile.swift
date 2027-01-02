@@ -145,7 +145,7 @@ public struct ResearchContents: Sendable {
         if isLocked(figure) { return "依据的材料你无权查看" }
         if !figure.text("missing").isEmpty { return ResearchWords.missing(figure.text("missing")) }
         let unit = record("metric", figure.text("metric"))?.text("unit") ?? ""
-        return figure.text("value") + (unit.isEmpty || unit == "%" ? unit : " " + unit)
+        return figure.text("value") + (unit == "%" || unit.first?.isASCII != true ? unit : " " + unit)
     }
     public func period(_ figure: InvestmentRecord) -> String { ResearchPeriod(figure.data?["period"])?.title ?? "" }
 

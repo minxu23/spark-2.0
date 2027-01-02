@@ -11,7 +11,7 @@ enum ResearchNavigation {
     if file == "readme.md" {
       // A conventional README can contain original research. Recognise only
       // the generated episode tables or their channel directory.
-      return opening.contains("共 ") && opening.contains(" 期")
+      return opening.contains(/共 ?\d+ ?期/)
         && (opening.contains("| 日期") || (opening.contains("频道") && opening.contains("每期一个文件")))
     }
     let labeled = article.tags.contains { $0.lowercased() == "moc" }

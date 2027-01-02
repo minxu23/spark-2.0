@@ -159,7 +159,7 @@ struct DeepReportScope: Equatable {
             let m = scope.materials[i - 1]
             return "- 资料\(i)　\(m.title)"
         }
-        let method = "调用 \(pipeline.calls) 次，使用已确认的本机资料及 \(scope.references.count) 篇外部摘要。"
+        let method = "调用\(pipeline.calls)次，使用已确认的本机资料及\(scope.references.count)篇外部摘要。"
         let references = "\n\n## 引用资料\n\n" + index.joined(separator: "\n")
         let externalLinks = scope.references.enumerated().filter { report.citedSources.contains(scope.materials.count + $0.offset + 1) }
             .map { "- "+$0.element.title+"　"+$0.element.url.absoluteString }
@@ -439,7 +439,7 @@ struct DeepReportSheet: View {
             if tracking && !archive && approval == nil {
                 Text("如需跟踪新文章和校准判断，请勾选下方的本机保存。").font(.callout).foregroundStyle(.secondary)
             }
-            if missing > 0 { Text("有 \(missing) 份历史材料已改变或无法找到，请核对当前选材。").foregroundStyle(.orange) }
+            if missing > 0 { Text("有\(missing)份历史材料已改变或无法找到，请核对当前选材。").foregroundStyle(.orange) }
             if let approval {
                 confirmation(approval)
             } else {
@@ -471,43 +471,43 @@ struct DeepReportSheet: View {
                     }
                     if let index = retrievalIndex, let scan = scanCoverage, !searching {
                         HStack(spacing: 8) {
-                            Text("上次检索 · 正文 \(index.stats.documents) 篇 · 导航 \(index.guideCount) 页")
+                            Text("上次检索 · 正文\(index.stats.documents)篇 · 导航\(index.guideCount)页")
                                 .foregroundStyle(.secondary)
                             if !index.catalog.questions.isEmpty {
-                                Text("需确认 \(index.catalog.questions.count) 项").foregroundStyle(.orange)
+                                Text("需确认\(index.catalog.questions.count)项").foregroundStyle(.orange)
                                     .help(index.catalog.questions.map { question in
                                         question.reason.rawValue + " · " + question.ids.map { ($0 as NSString).lastPathComponent }.joined(separator:"、")
                                     }.joined(separator:"\n"))
                             }
                             if index.catalog.partialCount > 0 {
-                                Text("\(index.catalog.partialCount) 份部分可读").foregroundStyle(.orange)
+                                Text("\(index.catalog.partialCount)份部分可读").foregroundStyle(.orange)
                             }
                             if index.catalog.blockedCount > 0 {
-                                Text("\(index.catalog.blockedCount) 份暂缓引用").foregroundStyle(.secondary)
+                                Text("\(index.catalog.blockedCount)份暂缓引用").foregroundStyle(.secondary)
                             }
                             if scan.unreadable > 0 {
-                                Text("\(scan.unreadable) 份未读入").foregroundStyle(.orange)
+                                Text("\(scan.unreadable)份未读入").foregroundStyle(.orange)
                             }
                         }.font(.caption)
-                        .help("扫描 \(scan.scanned) 份 Markdown，建立 \(index.stats.passages) 个检索片段。权限排除、历史报告等不计入未读入。导航只辅助定位，附件不单独建立全文索引。")
+                        .help("扫描\(scan.scanned)份 Markdown，建立\(index.stats.passages)个检索片段。权限排除、历史报告等不计入未读入。导航只辅助定位，附件不单独建立全文索引。")
                     }
                     if !gapQuestions.isEmpty {
-                        Text("分解与补查 \(gapQuestions.count) 个问题，建议 \(suggestedCount) 篇").font(.caption)
+                        Text("分解与补查\(gapQuestions.count)个问题，建议\(suggestedCount)篇").font(.caption)
                             .help(gapQuestions.enumerated().map { "Q\($0.offset+1) \($0.element)" }.joined(separator:"\n"))
                         Text(searchSummary).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 HStack {
-                    Text("选材 \(chosen.count) 篇").font(.headline)
+                    Text("选材\(chosen.count)篇").font(.headline)
                     Spacer()
                     if searching { ProgressView().controlSize(.small) }
                     Button("在本机找相关资料") { recommend() }.disabled(searching || question.isEmpty)
                     if !suggestions.isEmpty {
-                        Button("加入全部 \(suggestions.count) 篇") { chosen.formUnion(suggestions) }
+                        Button("加入全部\(suggestions.count)篇") { chosen.formUnion(suggestions) }
                     }
                 }
                 if searching && !earlyPlan.isEmpty {
-                    DisclosureGroup("研究分题 · \(earlyPlan.count) 个问题，初选 \(earlyPicks.count) 篇") {
+                    DisclosureGroup("研究分题 · \(earlyPlan.count)个问题，初选\(earlyPicks.count)篇") {
                         ForEach(earlyPlan.indices,id:\.self) { i in Text(verbatim:earlyPlan[i]) }
                         ForEach(earlyPicks.indices,id:\.self) { i in
                             let row = earlyPicks[i]
@@ -520,7 +520,7 @@ struct DeepReportSheet: View {
                 }
                 if searched && suggestions.isEmpty { Text("没有找到相关正文，请调整关键词。").foregroundStyle(.secondary) }
                 if !suggestions.isEmpty {
-                    Text(tracking ? "建议 \(suggestedCount) 篇，展开查看命中原文。保留已选资料，确认前可调整。" : "按相关性推荐，空选时预选前 5 篇。确认前可调整。").font(.caption).foregroundStyle(.secondary)
+                    Text(tracking ? "建议\(suggestedCount)篇，展开查看命中原文。保留已选资料，确认前可调整。" : "按相关性推荐，空选时预选前5篇。确认前可调整。").font(.caption).foregroundStyle(.secondary)
                 }
                 List(available) { item in
                     let toggle = Toggle(item.title, isOn: Binding(
@@ -535,11 +535,11 @@ struct DeepReportSheet: View {
                 HStack {
                     Toggle("同时使用外部资料",isOn:$external)
                     if external {
-                        Button("查找论文 · 已选 \(references.count) 篇") { picker = true }
+                        Button("查找论文 · 已选\(references.count)篇") { picker = true }
                     }
                 }
                 if tracking {
-                    Toggle("快速立项（2–3 次调用生成 5–10 条可跟踪判断卡）", isOn: $lightweightCards)
+                    Toggle("快速立项（2–3次调用生成5–10条可跟踪判断卡）", isOn: $lightweightCards)
                     Picker("研究审阅",selection:$reviewPolicy) {
                         Text("原子证据与分级交付（推荐）").tag(ResearchPipeline.ReviewPolicy.atomic)
                         Text("收敛分型审阅").tag(ResearchPipeline.ReviewPolicy.convergent)
@@ -556,15 +556,15 @@ struct DeepReportSheet: View {
                     if reviewPolicy == .atomic {
                         Text("先提取句子级原子证据卡与盲读反证卡，写作分离观测与推论，单轮核查后按置信度分级交付，不再删段或循环退修。").font(.caption).foregroundStyle(.secondary)
                     } else if reviewPolicy == .convergent {
-                        Text("允许按句编号对齐与自动裁剪未用引文，同模型团队最多 1 轮退修，降低无限返工。").font(.caption).foregroundStyle(.secondary)
+                        Text("允许按句编号对齐与自动裁剪未用引文，同模型团队最多1轮退修，降低无限返工。").font(.caption).foregroundStyle(.secondary)
                     } else if reviewPolicy == .directed {
                         Text("按事实、观点和假设分别核查，联动复核受改动影响的结论。全库补查时先确定研究方向。").font(.caption).foregroundStyle(.secondary)
                     } else if reviewPolicy == .evidenceSets || reviewPolicy == .evidenceSetsWithCounter {
                         Text("逐句核对联合引文，检查移除同源材料后还有哪些依据。原文不匹配将补核。").font(.caption)
                     } else if reviewPolicy == .groupedCombined {
-                        Text("保留独立反证，逐句核对各自引文，每批最多 4 项。").font(.caption).foregroundStyle(.secondary)
+                        Text("保留独立反证，逐句核对各自引文，每批最多4项。").font(.caption).foregroundStyle(.secondary)
                     } else if reviewPolicy == .groupedPropositions {
-                        Text("每批最多 4 条判断。各条分别核对引文，漏项只补查缺失的分句。").font(.caption).foregroundStyle(.secondary)
+                        Text("每批最多4条判断。各条分别核对引文，漏项只补查缺失的分句。").font(.caption).foregroundStyle(.secondary)
                     } else if reviewPolicy != .baseline {
                         Text("加查会增加调用次数，仍受本次总上限约束。").font(.caption).foregroundStyle(.secondary)
                     }
@@ -594,15 +594,15 @@ struct DeepReportSheet: View {
                         Text("独立批次最多同时发出两次请求。仅适用于未设置备用的 OpenRouter 或 Claude 云端配置。有异议分派的章节依次处理。").font(.caption)
                     }
                 }
-                Stepper("最多 \(chapterLimit) 章，按问题复杂度分配", value: $chapterLimit, in: 2...9)
-                Stepper("最多调用 \(limit) 次（含修订与重试）", value: $limit, in: 8...512, step: 8)
+                Stepper("最多\(chapterLimit)章，按问题复杂度分配", value: $chapterLimit, in: 2...9)
+                Stepper("最多调用\(limit)次（含修订与重试）", value: $limit, in: 8...512, step: 8)
                 if let saved = jobs.review.deepSession, let pipeline = saved.pipeline, pipeline.calls >= limit {
-                    Text("已用 \(pipeline.calls) 次。请提高总上限后继续，已完成的步骤会复用。").foregroundStyle(.orange)
+                    Text("已用\(pipeline.calls)次。请提高总上限后继续，已完成的步骤会复用。").foregroundStyle(.orange)
                 } else if let saved = jobs.review.deepSession {
-                    Text("上次已用 \(saved.pipeline?.calls ?? 0) 次。资料、问题和模型不变时可继续，修改后重新研究。")
+                    Text("上次已用\(saved.pipeline?.calls ?? 0)次。资料、问题和模型不变时可继续，修改后重新研究。")
                 }
                 if chapterLimit >= 7 && limit < 80 {
-                    Button("长报告可能需要多轮退修 · 将总上限调至 80 次") { limit = 80 }.font(.callout)
+                    Button("长报告可能需要多轮退修 · 将总上限调至80次") { limit = 80 }.font(.callout)
                 }
                 HStack {
                     Button("取消") { dismiss() }
@@ -690,7 +690,7 @@ struct DeepReportSheet: View {
         }
         if let spare = scope.standby, scope.primaries.contains(spare) { error = "备用模型须与四个主模型不同。"; return }
         guard scope.configured else { error = "请先配置报告与审阅模型。"; return }
-        guard scope.allowed else { error = "请检查资料权限和问题长度（1 至 1,600 字）。"; return }
+        guard scope.allowed else { error = "请检查资料权限和问题长度（1至1,600字）。"; return }
         if let saved = jobs.review.deepSession, saved.scope == scope, let pipeline = saved.pipeline, pipeline.calls >= limit {
             error = "已用完调用预算，请先提高总上限。"
             return
@@ -714,7 +714,7 @@ struct DeepReportSheet: View {
             Text("备用　"+spare.description+"。仅接替一个角色，会接收该阶段的资料并计入总调用次数。")
         }
         if scope.archive { Text("中断时保存本机断点。重新确认相同问题、选材、章数和模型后自动续研。") }
-        Text("本机 \(scope.materials.count) 篇，最多 \(scope.chapterLimit) 章、\(limit) 次调用。逐项审阅，主编可退回补查与改写，未通过只保留草稿。")
+        Text("本机\(scope.materials.count)篇，最多\(scope.chapterLimit)章、\(limit)次调用。逐项审阅，主编可退回补查与改写，未通过只保留草稿。")
         if scope.tracking {
             Text("章节写完即可阅读。复核后可交付正式报告、能独立成立的阶段报告，或保留待核草稿。")
             if scope.parallelBatches { Text(scope.canBatch ? "可并行选段、分章和审阅，最多两路，逐次计入预算。" : "当前配置采用顺序选段、分章和审阅。") }
@@ -725,11 +725,11 @@ struct DeepReportSheet: View {
         }
         Text(remote ? "所列模型会按阶段接收研究问题、标题、完整正文分片或原文引句、草稿及审阅意见。不会另附批注或历史对话。" :
              "在本机处理以下文章正文，不联网检索。")
-        Text("外部摘要 \(scope.references.count) 篇 · " + (archive ? "保留本机档案" : "不留档"))
+        Text("外部摘要\(scope.references.count)篇 · " + (archive ? "保留本机档案" : "不留档"))
         List {
             ForEach(scope.references) { ref in Link(ref.title,destination:ref.url) }
             ForEach(scope.materials) { m in
-            HStack { Text(m.title); Spacer(); Text("\(m.paragraphs.count) 段").foregroundStyle(.secondary) }
+            HStack { Text(m.title); Spacer(); Text("\(m.paragraphs.count)段").foregroundStyle(.secondary) }
             }
         }
         HStack {

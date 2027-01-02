@@ -32,7 +32,7 @@ public struct TopicEvidenceView<Reading: View, Source: View>: View {
                 ForEach(page.questions,id:\.self) { Text(verbatim:$0).textSelection(.enabled) }
             }
             if !page.impacted.isEmpty {
-                Text(t("新证据或来源变动涉及 \(page.impacted.count) 项判断，需复核。","\(page.impacted.count) claims need review after changes."))
+                Text(t("新证据或来源变动涉及\(page.impacted.count)项判断，需复核。","\(page.impacted.count) claims need review after changes."))
                     .foregroundStyle(.orange)
             }
             if !page.counterpoints.isEmpty {
@@ -52,7 +52,7 @@ public struct TopicEvidenceView<Reading: View, Source: View>: View {
                                 }.padding(.vertical,6)
                             }
                         } label: {
-                            let chapter = row.chapter.map { t("第 \($0) 章","Chapter \($0)") } ?? ""
+                            let chapter = row.chapter.map { t("第\($0)章","Chapter \($0)") } ?? ""
                             Text(verbatim:["E\(row.evidence)",row.claim.isEmpty ? chapter : row.claim,
                                            disposition(row.outcome)].filter { !$0.isEmpty }.joined(separator:" · "))
                         }
@@ -99,7 +99,7 @@ public struct TopicEvidenceView<Reading: View, Source: View>: View {
                 Text(t("主题时间线","Topic timeline")).font(.headline)
                 ForEach(page.timeline) { version in
                     let label = version.date.formatted(date:.abbreviated,time:.shortened)
-                    let state = version.confirmed ? t("跟踪基准","Confirmed baseline") : version.tally.map { t("部分签发 \($0.signed)/\($0.total)","Partly signed \($0.signed)/\($0.total)") } ?? status(version.status)
+                    let state = version.confirmed ? t("跟踪基准","Confirmed baseline") : version.tally.map { t("部分签发\($0.signed)/\($0.total)","Partly signed \($0.signed)/\($0.total)") } ?? status(version.status)
                     Button(label + " · " + state) { visit(version.id) }.disabled(version.id == page.id)
                 }
             }
@@ -175,12 +175,12 @@ public struct TopicEvidenceView<Reading: View, Source: View>: View {
         }
         ForEach(entry.parts,id:\.part) { part in
             let sets = part.alternatives.map(refs).joined(separator:t(" 或 "," or "))
-            Text(t("第 \(part.part) 句的依据","Support for clause \(part.part)")+" · "+sets)
+            Text(t("第\(part.part)句的依据","Support for clause \(part.part)")+" · "+sets)
         }
         if !entry.pivotal.isEmpty {
             Text(t("移除以下任一组，至少一句失去已记录的依据","Removing any of these groups leaves a clause unsupported"))
             ForEach(entry.pivotal,id:\.self) { group in
-                Text(verbatim:refs(group)+" → "+entry.unsupported(removing:Set(group)).map { t("第 \($0) 句","Clause \($0)") }.joined(separator:", "))
+                Text(verbatim:refs(group)+" → "+entry.unsupported(removing:Set(group)).map { t("第\($0)句","Clause \($0)") }.joined(separator:", "))
             }
         }
         if !entry.coverageComplete {

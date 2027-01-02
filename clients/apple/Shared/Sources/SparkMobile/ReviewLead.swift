@@ -28,38 +28,40 @@ enum ReviewLead {
     /// 「2026年11月22日到11月29日（近 7 天）」；跨年两头都写年
     static func period(lo: YMD, hi: YMD, days: Int) -> String {
         let end = lo.y == hi.y ? "\(hi.m)月\(hi.d)日" : zhDate(hi)
-        return "\(zhDate(lo))到\(end)（近 \(days) 天）"
+        return "\(zhDate(lo))到\(end)（近\(days)天）"
     }
 
     static func reading(period: String, readTotal: Int, unreadTotal: Int) -> String {
-        "本复盘回顾 \(period)的阅读：共读 \(readTotal) 篇\(unreadTotal > 0 ? "，另有 \(unreadTotal) 篇新收录的内容未读" : "")。"
+        "本复盘回顾\(period)的阅读：共读\(readTotal)篇\(unreadTotal > 0 ? "，另有\(unreadTotal)篇新收录的内容未读" : "")。"
     }
 
     static func clips(period: String, count: Int) -> String {
-        "本复盘回顾 \(period)收录的剪藏：共 \(count) 篇。"
+        "本复盘回顾\(period)收录的剪藏：共\(count)篇。"
     }
 
     static func tag(_ tag: String, count: Int, written: String, first: String, last: String) -> String {
-        "本综述的主题是「\(tag)」，依据 \(count) 篇材料\(!first.isEmpty && !last.isEmpty ? "（发表于 \(first) 至 \(last)）" : "")，写于 \(written)。"
+        "本综述的主题是「\(tag)」，依据\(count)篇材料\(!first.isEmpty && !last.isEmpty ? "（发表于\(first)至\(last)）" : "")，写于\(written)。"
     }
 
     /// 「2026-06-05 到 2026-10-27」→「2026年6月5日 至 2026年10月27日」；不是这个样子的部分原样留着
     static func zhSpan(_ span: String) -> String {
-        span.components(separatedBy: " 到 ").map { p in
-            p.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil ? zhCompact(p.replacingOccurrences(of: "-", with: "")) : p
-        }.joined(separator: " 至 ")
+        span.components(separatedBy: "到").map { part in
+            // A span written earlier has a space on both sides.
+            let p = part.trimmingCharacters(in: .whitespaces)
+            return p.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil ? zhCompact(p.replacingOccurrences(of: "-", with: "")) : p
+        }.joined(separator: "至")
     }
 
     static func topic(_ topic: String, count: Int, span: String, written: String) -> String {
-        "本复盘的主题是「\(topic)」，依据 \(count) 篇材料（时间跨度 \(zhSpan(span))），写于 \(written)。"
+        "本复盘的主题是「\(topic)」，依据\(count)篇材料（时间跨度\(zhSpan(span))），写于\(written)。"
     }
 
     /// 观点检验。cutoff：「2026年5月30日」这样的写法（zhCompact）
     static func claims(_ topic: String, cutoff: String, old: Int, new: Int, claims: Int, written: String) -> String {
-        "本检验取 \(cutoff)以前\(topic.isEmpty ? "的" : "关于「\(topic)」的") \(old) 篇内容，摘出 \(claims) 条判断，对照此后的 \(new) 篇逐条核对，写于 \(written)。"
+        "本检验取\(cutoff)以前\(topic.isEmpty ? "的" : "关于「\(topic)」的") \(old)篇内容，摘出\(claims)条判断，对照此后的\(new)篇逐条核对，写于\(written)。"
     }
 
     static func picked(count: Int, written: String) -> String {
-        "本复盘针对选定的 \(count) 篇内容，写于 \(written)。"
+        "本复盘针对选定的\(count)篇内容，写于\(written)。"
     }
 }

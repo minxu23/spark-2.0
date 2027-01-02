@@ -89,7 +89,7 @@ function mountEpisodePlayer(model, header) {
     icon.setAttribute('d', playing ? 'M4 3h3v12H4zm7 0h3v12h-3z' : 'M6 3l10 6-10 6z')
     const rate = `${current?.rate ?? 1}×`
     rateButton.textContent = rate
-    rateButton.setAttribute('aria-label', `播放倍率 ${rate}，点击切换`)
+    rateButton.setAttribute('aria-label', `播放倍率${rate}，点击切换`)
     rateButton.title = '切换播放倍率'
     elapsed.hidden = track.hidden = duration.hidden = !available
     slider.disabled = !canSeek

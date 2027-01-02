@@ -971,7 +971,7 @@ import SparkCore
         if !facts.isEmpty { parts.append(EpisodePrompt.contained(facts.joined(separator: "\n\n"))) }
         parts.append(EpisodePrompt.contained(EpisodePrompt.linked(summary.body, video: video)))
         // Nothing after that was sent.
-        let part = count > most ? "的前 \(max(1, most * 100 / count))%" : ""
+        let part = count > most ? "的前\(max(1, most * 100 / count))%" : ""
         parts.append("*由 \(client.choice.model) 根据\(source)\(part)写成，可能有误。*")
         return parts.joined(separator: "\n\n")
     }

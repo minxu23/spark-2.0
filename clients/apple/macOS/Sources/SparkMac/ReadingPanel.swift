@@ -68,7 +68,7 @@ struct ReadingPanel: View {
                         papers
                         segments("阅读布局", $settings.layout.split, [("单栏", false), ("分栏", true)])
                         segments("相关推荐", $settings.layout.related, [("关闭", false), ("显示", true)])
-                        Text("正文宽 \(Int(textWidth)) 点" + (textWidth + 1 < width.wrappedValue ? " · 已适应窗口" : ""))
+                        Text("正文宽\(Int(textWidth))点" + (textWidth + 1 < width.wrappedValue ? " · 已适应窗口" : ""))
                             .padding(.top, 2).font(.system(size: 12)).foregroundStyle(Theme.muted)
                     }
                 }
@@ -185,7 +185,7 @@ struct ReadingPanel: View {
 
     @ViewBuilder private var fontLibrary: some View {
         Text("从文件试用").font(.headline)
-        Text("支持 TTF、OTF、WOFF、WOFF2，文件和声明的解压大小均限 32 MiB。字体仅在本次运行中使用。").foregroundStyle(Theme.muted)
+        Text("支持 TTF、OTF、WOFF、WOFF2，文件和声明的解压大小均限32 MiB。字体仅在本次运行中使用。").foregroundStyle(Theme.muted)
         Button { importing = true } label: {
             Text("选择字体文件…")
                 .frame(maxWidth: .infinity, minHeight: 35)

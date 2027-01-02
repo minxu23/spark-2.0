@@ -211,7 +211,7 @@ extension Connection {
         // Only after the first look, which a paused source does not get.
         if !updates { setPaused(feed.id, true) }
         let staged = pending([feed.id]).count
-        result = !updates ? "已添加「\(feed.title)」，不自动更新。" : staged > 0 ? "新增 \(staged) 期待选。" : Self.summary(new: new.count, left: 0, failed: [], of: 1)
+        result = !updates ? "已添加「\(feed.title)」，不自动更新。" : staged > 0 ? "新增\(staged)期待选。" : Self.summary(new: new.count, left: 0, failed: [], of: 1)
         if new.count > 0 { await finish() }
         return true
     }
@@ -622,7 +622,7 @@ extension Connection {
         result = (Task.isCancelled ? "已停止。" : isOffline ? "没有网络，连上后再检查。" : "")
             + ((isOffline || Task.isCancelled) && new == 0 ? "" : (asked.count == 1 && feeds.count > 1 ? "「\(asked[0].title)」" : "") + Self.summary(new: new, left: left, failed: failed, of: asked.count))
         let added = pending(ids).count - prior
-        if added > 0 { result = "新增 \(added) 期待选。" + (new == 0 && failed.isEmpty ? "" : result ?? "") }
+        if added > 0 { result = "新增\(added)期待选。" + (new == 0 && failed.isEmpty ? "" : result ?? "") }
         if new > 0 { await finish() }
     }
 

@@ -124,7 +124,7 @@ public struct InvestmentProblem: Error, Equatable, LocalizedError, Sendable {
         case "not_found": "项目或资料已不可用，或者你已不在这个项目里。"
         case "source_not_found": "没有找到这个订阅来源。"
         case "unknown_member": "这位参与人已不在团队里，请重新选择。"
-        case "export_too_large": "导出内容超过 8 MB，无法打包。"
+        case "export_too_large": "导出内容超过8 MB，无法打包。"
         default: "无法完成这次操作（\(reason)）。"
         }
     }

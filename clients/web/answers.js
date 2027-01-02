@@ -61,7 +61,7 @@ globalThis.createAnswers = host => {
   }
 
   // The same on the page that lists every article which would be sent.
-  const scopes = { "": "全部资料", recent: "近 30 天", noted: "有笔记的文章" };
+  const scopes = { "": "全部资料", recent: "近30天", noted: "有笔记的文章" };
   function askForm(count) {
     if (asking) return form(count);
     const talk = host.review().messages.length > 0;
@@ -75,7 +75,7 @@ globalThis.createAnswers = host => {
     if (!available()) return '<p class="muted">这个服务没有开启模型提问。可以把选材存为摘录。</p>';
     if (!model()) return `<div class="send-line"><span>选一个自己的模型后，可以发送。费用由服务商向你收取。</span>${button("选择模型", "answer-model")}</div>`;
     const told = history(host.review().messages), size = [...told.map(turn => turn.text), ...host.picks().map(pick => pick.text)].reduce((sum, text) => sum + [...text].length, 0);
-    return `<div class="send-line"><span>发送给 ${esc(providers[host.capabilities().episodeTerms.provider] ?? "")} 的 ${esc(model())}，约 ${size} 字${told.length ? `，包括最近 ${told.length} 条问答` : ""}。费用由服务商向你收取。</span>
+    return `<div class="send-line"><span>发送给 ${esc(providers[host.capabilities().episodeTerms.provider] ?? "")} 的 ${esc(model())}，约${size}字${told.length ? `，包括最近${told.length}条问答` : ""}。费用由服务商向你收取。</span>
       <div class="actions"><label class="link-choice"><span class="unseen">方式</span><select id="review-kind">${Object.entries(kinds).map(([value, name]) =>
         `<option value="${value}"${value === kind ? " selected" : ""}>${name}</option>`).join("")}</select></label>${button("发送", "answer-ask", "", "primary", gathering)}</div></div>`;
   }
@@ -116,7 +116,7 @@ globalThis.createAnswers = host => {
           const link = document.createElement("button");
           Object.assign(link, { type: "button", className: "citation", textContent: piece });
           Object.assign(link.dataset, { action: "review-cite", value: String(number - 1) });
-          link.setAttribute("aria-label", `查看原段 ${number}`);
+          link.setAttribute("aria-label", `查看原段${number}`);
           return link;
         });
         node.replaceWith(...pieces);
@@ -148,7 +148,7 @@ globalThis.createAnswers = host => {
     if (host.expiring()) return notify("接力来的会话几分钟后就会清除，来不及等回答。请先清空选材，再点「恢复」打开同一次复盘。", true);
     if (!words) return notify("请先写下问题。", true);
     if (host.size(words) > 400 * 1024) return notify("这次复盘的内容太多，再加一个回答就存不下了。请先存为报告，再新建一次复盘。", true);
-    if ([...words].length > 4800) return notify("问题最多 4800 字。", true);
+    if ([...words].length > 4800) return notify("问题最多4800字。", true);
     if (review.messages.length > 198) return notify("这次复盘的问答已达上限，请新建一次。", true);
     const body = { id: crypto.randomUUID(), kind, question: words, history: history(review.messages), sources, choice: choice() };
     proposed = { body, review, model: model() };
@@ -157,9 +157,9 @@ globalThis.createAnswers = host => {
     const size = [words, ...body.history.map(turn => turn.text), ...sources.map(source => source.quote)].reduce((sum, text) => sum + [...text].length, 0);
     modal("发送给模型", `<p>以下内容会发给 ${esc(providers[host.capabilities().episodeTerms.provider] ?? "")} 的 <strong>${esc(model())}</strong>，费用由服务商向你收取。</p>
       <dl class="answer-check"><dt>${kinds[kind]}</dt><dd>${esc(words)}</dd>
-        <dt>选材 ${sources.length} 段</dt><dd><ul>${host.picks().map(pick => `<li>${esc(pick.title || "原段")} · ${esc([...pick.text].slice(0, 40).join(""))}${[...pick.text].length > 40 ? "…" : ""}</li>`).join("")}</ul></dd>
-        ${body.history.length ? `<dt>之前的问答</dt><dd>最近 ${body.history.length} 条</dd>` : ""}
-        <dt>合计</dt><dd>约 ${size} 字</dd></dl>`,
+        <dt>选材${sources.length}段</dt><dd><ul>${host.picks().map(pick => `<li>${esc(pick.title || "原段")} · ${esc([...pick.text].slice(0, 40).join(""))}${[...pick.text].length > 40 ? "…" : ""}</li>`).join("")}</ul></dd>
+        ${body.history.length ? `<dt>之前的问答</dt><dd>最近${body.history.length}条</dd>` : ""}
+        <dt>合计</dt><dd>约${size}字</dd></dl>`,
       button("取消", "close") + button("发送", "answer-send", "", "primary"));
   }
 
@@ -310,7 +310,7 @@ globalThis.createAnswers = host => {
     return made ? `${made[2] === "来龙去脉" ? "主题来龙去脉" : made[2]}：${short(made[1])}` : `讨论：${short(question)}`;
   }
 
-  const place = pick => `${pick.section === "summary" ? "摘要" : "正文"}第 ${pick.index + 1} 段`;
+  const place = pick => `${pick.section === "summary" ? "摘要" : "正文"}第${pick.index + 1}段`;
   const quoted = text => text.split(/\r\n?|\n/)
     // A line such as [1]: … would redefine the numbers of the report.
     .map(line => "> " + line.replace(/^(\s*)\[(?=[^\]]*\]:)/, "$1\\[")).join("\n");
@@ -469,7 +469,7 @@ globalThis.createAnswers = host => {
       $("dialog").close();
       ($("review-question") ?? $("workspace-title")).focus();
     }
-    if (added) notify(added < rows.length ? `选材最多 ${host.most()} 段，加入了 ${added} 段。` : `已加入 ${added} 段。`);
+    if (added) notify(added < rows.length ? `选材最多${host.most()}段，加入了${added}段。` : `已加入${added}段。`);
   }
 
   // ---- Files

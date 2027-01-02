@@ -121,7 +121,7 @@ struct InvestmentListSheet: View {
                     Picker("保存在", selection: $place) { ForEach(store.places) { Text($0.name).tag($0.id) } }.secondaryPicker().labelsHidden().fixedSize().disabled(work != nil)
                 }
             }
-            Toggle("加入常用指标（\(InvestmentStarters.metrics.count) 个，不含数值）", isOn: $metrics)
+            Toggle("加入常用指标（\(InvestmentStarters.metrics.count)个，不含数值）", isOn: $metrics)
             Toggle("加入公司研究的核心问题", isOn: $questions)
             ForEach(list.problems, id: \.self) { Text($0).foregroundStyle(Theme.gold) }
             ForEach(companies, id: \.line) { item in
@@ -138,7 +138,7 @@ struct InvestmentListSheet: View {
             }
             if !progress.isEmpty { ProgressView(progress).controlSize(.small) }
         } actions: {
-            Button("建立 \(open.count) 个项目") { make(open) }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
+            Button("建立\(open.count)个项目") { make(open) }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
                 .disabled(work != nil || open.isEmpty)
         }
         .onAppear { if !store.places.contains(where: { $0.id == place }) { place = store.places.first?.id ?? "" } }
@@ -154,7 +154,7 @@ struct InvestmentListSheet: View {
             var last = "", incomplete: [String] = []
             for (index, item) in companies.enumerated() {
                 guard !Task.isCancelled else { return }
-                progress = "正在建立 \(index + 1) / \(companies.count)：" + item.name
+                progress = "正在建立\(index + 1) / \(companies.count)：" + item.name
                 // Trying again after a lost answer must not make the project twice.
                 let request = requests[key(item)] ?? UUID().uuidString
                 requests[key(item)] = request
@@ -163,7 +163,7 @@ struct InvestmentListSheet: View {
                                                                            "subjects": [item.subject]], in: place, request: request)
                     made[key(item)] = last
                 } catch {
-                    self.error = "已建立 \(index) 个，「\(item.name)」没有建立：" + InvestmentMessage.text(error, nil) + "可以再试一次，已建立的不会重复。"
+                    self.error = "已建立\(index)个，「\(item.name)」没有建立：" + InvestmentMessage.text(error, nil) + "可以再试一次，已建立的不会重复。"
                     return
                 }
                 do {

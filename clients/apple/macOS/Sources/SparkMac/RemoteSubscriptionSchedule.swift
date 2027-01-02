@@ -7,7 +7,7 @@ struct RemoteScheduleDraft: Identifiable, Equatable {
     var autoCollect: Bool
 
     static let intervals = [0, 60, 360, 1440]
-    static let intervalLabels = [0: "仅手动", 60: "每小时", 360: "每 6 小时", 1440: "每天"]
+    static let intervalLabels = [0: "仅手动", 60: "每小时", 360: "每6小时", 1440: "每天"]
 
     init?(_ source: RemoteSubscription.Source) {
         guard source.isFormal, let revision = source.automationRevision,
@@ -96,15 +96,15 @@ struct RemoteScheduleStatus: View {
                 Text(interval > 0 ? label + (source.autoCollect == true ? " · 字幕自动加工" : " · 发现后待选") : label)
                 if interval > 0 {
                     if let next = source.nextCheck, next > 0 {
-                        Text("下次检查 \(Date(timeIntervalSince1970: Double(next)), format: .dateTime)")
+                        Text("下次检查\(Date(timeIntervalSince1970: Double(next)), format: .dateTime)")
                     } else { Text("下次检查尚未排定") }
                 }
             }
             DisclosureGroup("最近运行记录 · " + status) {
                 if source.checked > 0 {
-                    Text("上次检查 \(Date(timeIntervalSince1970: Double(source.checked)), format: .dateTime)")
+                    Text("上次检查\(Date(timeIntervalSince1970: Double(source.checked)), format: .dateTime)")
                 }
-                if let queued = source.lastQueued, queued > 0 { Text("最近入队 \(queued) 项") }
+                if let queued = source.lastQueued, queued > 0 { Text("最近入队\(queued)项") }
                 if !source.error.isEmpty { Text(verbatim: source.error).foregroundStyle(Theme.gold) }
             }
         }

@@ -31,7 +31,7 @@ struct ArticleTrashTests {
         #expect(workspace.trashNotes(try #require(workspace.articles.first { $0.title == "移走" })) == "")
         try LibraryWriter.write(location, path: "Spark/剪藏/划过.md", text: "# 划过\n\n这里有==重要==的话。\n\n## 读后感\n\n记一笔。\n")
         let again = Workspace(local: try await LocalLibrary.load(LocalLibrary.scan(location)), defaults: nil)
-        #expect(again.trashNotes(try #require(again.articles.first { $0.title == "划过" })) == "1 处划线或批注和笔记")
+        #expect(again.trashNotes(try #require(again.articles.first { $0.title == "划过" })) == "1处划线或批注和笔记")
     }
 
     @Test func aFileThatCannotBeMovedStays() async throws {

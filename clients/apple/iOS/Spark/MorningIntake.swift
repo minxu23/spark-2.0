@@ -31,7 +31,7 @@ struct MorningIntake: View {
                 Text("可以粘贴链接、添加正文或选择文件。已在书架中的研究资料无需重复收录。")
                     .font(.callout).lineSpacing(8)
             } else {
-                StudyTitle(text: complete ? "已核对 \(Set(receipts.values).count) 份入库资料" : "有 \(remaining.count) 份资料待收录")
+                StudyTitle(text: complete ? "已核对\(Set(receipts.values).count)份入库资料" : "有\(remaining.count)份资料待收录")
                 Text(complete ? "已按资料 ID 核对入库结果。是否属于同一观测，还需核对引用依据。" : "核对下方内容后，再确认收录到本机资料库。")
                     .font(.callout).foregroundStyle(Color.tone(.muted)).lineSpacing(8)
                 ForEach(batch) { item in
@@ -46,7 +46,7 @@ struct MorningIntake: View {
             if failed { FormWords("部分资料尚未确认入库。已收到回执的资料不会再次提交，请到待提交列表核对其余内容。") }
             StudyActions {
                 if !remaining.isEmpty && !failed {
-                    Button(saving ? "正在收录…" : "收录这 \(remaining.count) 份") {
+                    Button(saving ? "正在收录…" : "收录这\(remaining.count)份") {
                         service = session.connection?.id
                         sync = session.librarySync?.isOn == true
                         confirming = true

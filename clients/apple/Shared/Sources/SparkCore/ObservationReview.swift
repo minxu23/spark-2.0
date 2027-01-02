@@ -37,7 +37,7 @@ public struct ObservationReview: Codable, Equatable, Sendable {
         if let disclosure {
             let fields = [disclosure.author,disclosure.role,disclosure.methods,disclosure.data,disclosure.interests]
             guard fields.allSatisfy({ ($0?.count ?? 0) <= 500 }) else {
-                throw ResearchFailure("请将每项来源披露信息控制在 500 字以内。")
+                throw ResearchFailure("请将每项来源披露信息控制在500字以内。")
             }
         }
         self.disclosure = disclosure

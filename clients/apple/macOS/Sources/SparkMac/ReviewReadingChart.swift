@@ -12,7 +12,7 @@ struct ReviewReadingChart: View {
             ForEach(activity.days) { day in
                 let weekday = weekdays[calendar.component(.weekday, from: day.id) - 1]
                 let today = day.id == activity.days.last?.id
-                let label = "\(calendar.component(.month, from: day.id)) 月 \(calendar.component(.day, from: day.id)) 日，星期\(weekday)"
+                let label = "\(calendar.component(.month, from: day.id))月\(calendar.component(.day, from: day.id))日，星期\(weekday)"
                 VStack(spacing: 4) {
                     UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)
                         .fill(prefs.signal.opacity(today ? 1 : 0.45))
@@ -25,10 +25,10 @@ struct ReviewReadingChart: View {
                 }
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
-                .help("\(label) · \(day.count) 篇")
+                .help("\(label) · \(day.count)篇")
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(label)
-                .accessibilityValue("\(day.count) 篇")
+                .accessibilityValue("\(day.count)篇")
             }
         }
         .frame(maxWidth: 260)

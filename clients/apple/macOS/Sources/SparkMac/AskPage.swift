@@ -43,7 +43,7 @@ struct AskBox: View {
     }
 
     private func name(_ scope: ReviewAsk.Scope) -> String {
-        scope == .chosen ? "本次复盘，\(workspace.selection.count) 篇" : scope.rawValue
+        scope == .chosen ? "本次复盘，\(workspace.selection.count)篇" : scope.rawValue
     }
 
     private func choose(_ scope: ReviewAsk.Scope) {
@@ -92,7 +92,7 @@ struct AskPage: View {
             ProgressView("正在查找资料").controlSize(.small).padding(.top, 24)
         } else if !materials.isEmpty || !ask.question.isEmpty {
             PageHeading(text: "将发送的资料") {
-                Text("\(workspace.askSelection.count) 篇").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Text("\(workspace.askSelection.count)篇").font(.system(size: 13)).foregroundStyle(Theme.muted)
             }
             ForEach(materials) { article in
                 AskMaterial(workspace: workspace, article: article, reason: ask.reasons[article.id],
@@ -146,7 +146,7 @@ struct AskPage: View {
     private func model(_ route: ReviewScope.Targets) -> String {
         guard route.isConfigured else { return "还没有设置模型" }
         let names = orderedUnique([route.planner?.description ?? "", route.response.description])
-        return "发送给\(names.joined(separator: "、"))，最多调用 3 次" + (route.usesCloud ? "，可能产生费用" : "")
+        return "发送给\(names.joined(separator: "、"))，最多调用3次" + (route.usesCloud ? "，可能产生费用" : "")
     }
 
     private func send(_ route: ReviewScope.Targets, deep: Bool = false) {
@@ -188,7 +188,7 @@ struct AskPage: View {
         }) { _, last in last }
         Text(dialogue.question ?? "提问").font(.system(size: 28, weight: .bold)).lineSpacing(6).textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true).padding(.top, 6).accessibilityAddTraits(.isHeader)
-        Text("\(ids.count) 篇资料").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 8).padding(.bottom, 24)
+        Text("\(ids.count)篇资料").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 8).padding(.bottom, 24)
         CitedText(dialogue.answer, numbers: Set(places.keys)) { number in
             if let place = places[number] { open(place.0, place.1) }
         }
@@ -218,7 +218,7 @@ struct AskPage: View {
         if jobs.turns.isEmpty { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
         if jobs.answer.isEmpty {
             ColumnRule()
-            Toggle("自动补充关联资料", isOn: $jobs.discoversRelated).font(.system(size: 13)).disabled(review.pending).help("查找时最多补充 2 篇有关联的资料")
+            Toggle("自动补充关联资料", isOn: $jobs.discoversRelated).font(.system(size: 13)).disabled(review.pending).help("查找时最多补充2篇有关联的资料")
         }
     }
 
@@ -259,7 +259,7 @@ struct SourceLine: View {
             }
             .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).onHover { hovered = $0 }.accessibilityLabel("出处 \(number)，\(title)")
+        .buttonStyle(.plain).onHover { hovered = $0 }.accessibilityLabel("出处\(number)，\(title)")
     }
 }
 
@@ -282,7 +282,7 @@ private struct AskMaterial: View {
                         if !material.summary.isEmpty { Text(material.summary) }
                         if let first = material.paragraphs.first(where: { !$0.isEmpty && Article.localHeading($0) == nil }) { Text(String(first.prefix(380))).textSelection(.enabled) }
                         if !material.notes.isEmpty { Text("批注节选：" + material.notes).textSelection(.enabled) }
-                        Text("从正文挑选与问题有关的段落，每篇最多约 1,850 字。").foregroundStyle(Theme.muted)
+                        Text("从正文挑选与问题有关的段落，每篇最多约1,850字。").foregroundStyle(Theme.muted)
                         PageLink("打开原文") { workspace.open(article) }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
                 }.font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.leading, 26)
@@ -342,7 +342,7 @@ struct SampleAskPage: View {
             if let answer {
                 Text(answer.question).font(.system(size: 28, weight: .bold)).lineSpacing(6).fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6).accessibilityAddTraits(.isHeader)
-                Text("\(answer.sources.count) 篇资料，示例回答").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 8).padding(.bottom, 24)
+                Text("\(answer.sources.count)篇资料，示例回答").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 8).padding(.bottom, 24)
                 CitedText(answer.text, numbers: Set(answer.sources.indices.map { String($0 + 1) })) { number in
                     if let index = Int(number), answer.sources.indices.contains(index - 1) { workspace.open(answer.sources[index - 1]) }
                 }
@@ -362,10 +362,10 @@ struct SampleAskPage: View {
         let chosen = materials.filter { !excluded.contains($0.id) }
         PageTitle("提问")
         if workspace.continuing, let original = workspace.articles.first(where: { $0.id == "hypothesis" }) {
-            PageStatus(text: "接续 12 月 8 日的复盘") { PageLink(original.title) { workspace.open(original) } }
+            PageStatus(text: "接续12月8日的复盘") { PageLink(original.title) { workspace.open(original) } }
         }
         SampleAskBox(workspace: workspace).padding(.top, 10)
-        PageHeading(text: "将发送的资料") { Text("\(chosen.count) 篇").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+        PageHeading(text: "将发送的资料") { Text("\(chosen.count)篇").font(.system(size: 13)).foregroundStyle(Theme.muted) }
         ForEach(materials) { article in
             MaterialToggle(article: article, note: ReviewPermission.forArticle(article, localLibrary: false) == .localOnly ? "只能在本机使用" : nil,
                            isOn: Binding { !excluded.contains(article.id) } set: { if $0 { excluded.remove(article.id) } else { excluded.insert(article.id) } })

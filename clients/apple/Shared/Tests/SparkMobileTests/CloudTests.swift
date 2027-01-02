@@ -61,7 +61,7 @@ import Testing
         #expect(shelf.count(nil) == 4 && shelf.count(.meeting) == 3 && shelf.count(.show) == 1 && shelf.count(.article) == 0)
         #expect(shelf.rows(.article).earlier.first?.items.first?.title == "单篇")
         #expect(shelf.new[1].items.compactMap(\.size) == [1000, 1000, 1000])
-        #expect(local.guests?.since == 100 && local.cloudWords == "4 篇新")
+        #expect(local.guests?.since == 100 && local.cloudWords == "4篇新")
         // A search in this part finds nothing of others.
         let list = local.list(ShelfFilter(list: .cloud))
         await list.reload()
@@ -73,7 +73,7 @@ import Testing
         await fill()
         let (local, _, _) = try await connect(visits: false), shelf = try #require(try await local.cloud())
         #expect(await !service.operations.contains("visit"))
-        #expect(shelf.new.isEmpty && shelf.count(nil) == 6 && local.cloudWords == "6 篇")
+        #expect(shelf.new.isEmpty && shelf.count(nil) == 6 && local.cloudWords == "6篇")
     }
 
     @Test func whatThisPhoneBroughtThereIsNotNew() async throws {

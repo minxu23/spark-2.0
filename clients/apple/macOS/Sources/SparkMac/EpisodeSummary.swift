@@ -173,7 +173,7 @@ extension LibraryJobs {
                 if running.isCancelled {break}
                 if !results.values.contains(where:{ $0.contains { $0.id==row.id && $0.needsSummary==true } }) {done+=1}
             }
-            importSummary="继续整理 \(rows.count) 期 · 补齐 \(done) · 未完成 \(rows.count-done)"
+            importSummary="继续整理\(rows.count)期 · 补齐\(done) · 未完成\(rows.count-done)"
         }
     }
 

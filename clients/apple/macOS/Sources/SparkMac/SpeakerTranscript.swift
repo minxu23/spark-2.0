@@ -36,7 +36,7 @@ struct SpeakerTranscript: Decodable {
             if last != speaker {
                 last = speaker
                 if labels[speaker] == nil {labels[speaker] = labels.count+1}
-                lines.append("发言人 " + String(labels[speaker] ?? 0) + "　")
+                lines.append("发言人" + String(labels[speaker] ?? 0) + "　")
             }
             lines[lines.count-1] += content + " "
         }

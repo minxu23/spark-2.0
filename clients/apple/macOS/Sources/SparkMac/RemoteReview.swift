@@ -356,7 +356,7 @@ struct RemoteReview: View {
                                 ScrollView(.horizontal) {
                                     HStack {
                                         ForEach(message.sourceIndices, id: \.self) { index in
-                                            reviewLink("查看原段 \(index + 1) ↗", id: "review.locate.\(index)") {
+                                            reviewLink("查看原段\(index + 1) ↗", id: "review.locate.\(index)") {
                                                 locate(entry, index)
                                             }
                                         }
@@ -369,7 +369,7 @@ struct RemoteReview: View {
                     ForEach(session.sources.indices, id: \.self) { i in
                         let source = session.sources[i]
                         VStack(alignment: .leading, spacing: 6) {
-                            Button("来源 \(i + 1) · \(source.section == "body" ? "正文" : "小结") 第 \(source.paragraph + 1) 段") { locate(entry, i) }
+                            Button("来源\(i + 1) · \(source.section == "body" ? "正文" : "小结") 第\(source.paragraph + 1)段") { locate(entry, i) }
                                 .buttonStyle(.plain).foregroundStyle(.secondary).font(.callout)
                             Text(verbatim: source.quote).lineSpacing(4).textSelection(.enabled)
                         }.padding(.leading, 12).overlay(alignment:.leading) {

@@ -140,7 +140,7 @@ struct StudySelectionBar: View {
     var body: some View {
         HStack {
             Button { desk.showingBasket = true } label: {
-                Label(t("已选 \(desk.picks.count) 篇", "\(desk.picks.count) selected"), systemImage: "arrow.up")
+                Label(t("已选\(desk.picks.count)篇", "\(desk.picks.count) selected"), systemImage: "arrow.up")
             }.buttonStyle(RoomyButton())
             Spacer()
             StudyAcceptSelection(desk: desk)

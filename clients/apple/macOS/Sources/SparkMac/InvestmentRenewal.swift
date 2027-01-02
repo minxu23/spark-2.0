@@ -113,7 +113,7 @@ struct InvestmentRenewForm: View {
     static func problem(_ text: String) -> String? {
         if !SparkText.hasVisibleText(text) { return "请先写自己的看法。" }
         let count = SparkText.trimECMAScriptWhitespace(text).unicodeScalars.count
-        return count > 4000 ? "最多 4000 字，现在有 \(count) 字。" : nil
+        return count > 4000 ? "最多4000字，现在有\(count)字。" : nil
     }
 
     static func request(_ decision: InvestmentRecord, _ afresh: String) -> InvestmentForm.Request {
@@ -178,7 +178,7 @@ struct InvestmentPassedList: View {
 
     /// When to look back, or that nobody set a day.
     static func schedule(_ item: InvestmentStore.Passed) -> String {
-        let text = item.next.isEmpty ? (item.outcome == nil ? "没有定回看日期" : "已回看，没有定下次日期") : (item.due ? "应在 " : "下次在 ") + item.next + " 回看"
+        let text = item.next.isEmpty ? (item.outcome == nil ? "没有定回看日期" : "已回看，没有定下次日期") : (item.due ? "应在" : "下次在") + item.next + "回看"
         return text + (item.due && item.archived ? "。项目已归档，先恢复才能记录" : "")
     }
 

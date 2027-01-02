@@ -77,7 +77,7 @@ enum PhoneBrief {
         /// How the lists of the model name it.
         var head: String {
             func day(_ moment: Int) -> String { LibraryText.day(Date(timeIntervalSince1970: Double(moment))) }
-            return "\(category.isEmpty ? "文章" : category)　《\(title)》（\(source.isEmpty ? "来源不详" : source)，\(published.map { day($0) + " 发表，" } ?? "")\(day(moment)) 收到）"
+            return "\(category.isEmpty ? "文章" : category)　《\(title)》（\(source.isEmpty ? "来源不详" : source)，\(published.map { day($0) + "发表，" } ?? "")\(day(moment))收到）"
         }
     }
 
@@ -686,7 +686,7 @@ extension Episodes {
             guard self.job(id)?.wish == job.wish else { throw Gone() }
             let sources = used.map { items[$0 - 1].news }
             let list = "## 出处\n\n" + sources.enumerated().map { "\($0 + 1). " + PhoneBrief.line($1) }.joined(separator: "\n")
-            let facts = "- 生成时间：\(Review.stamp(client.choice.model))\n- 看了 \(items.count) 篇新内容" + (news.count > items.count ? "，一共有 \(news.count) 篇" : "")
+            let facts = "- 生成时间：\(Review.stamp(client.choice.model))\n- 看了\(items.count)篇新内容" + (news.count > items.count ? "，一共有\(news.count)篇" : "")
             written = try await library.report(id, title: job.title, body: [lead, rest, list, facts].filter { !$0.isEmpty }.map(EpisodePrompt.contained).joined(separator: "\n\n"),
                                                summary: card, writer: client.choice.title, sources: sources.map(\.key).filter { !$0.isAway }.map(\.id), accounts: accounts,
                                                category: "简报", source: PhoneBrief.source)

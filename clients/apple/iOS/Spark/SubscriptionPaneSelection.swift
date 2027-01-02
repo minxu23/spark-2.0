@@ -138,7 +138,7 @@ struct SubscriptionPaneSelection: View {
                     .buttonStyle(RoomyButton())
                     .disabled(loading)
                 }
-                Button(t("查看整理计划 · \(wanted.count) 项", "Review plan · \(wanted.count) items")) { reviewing = true }
+                Button(t("查看整理计划 · \(wanted.count)项", "Review plan · \(wanted.count) items")) { reviewing = true }
                     .buttonStyle(PrimaryButton())
                     .disabled(wanted.isEmpty || session.current !== connection)
                     .padding(.top, 10)
@@ -337,7 +337,7 @@ private struct SubscriptionPanePlan: View {
         let limit = session.spending.limit
         return VStack(alignment: .leading, spacing: 8) {
             if BatchLimit.isLarge(count, on: batchDevice) {
-                Note(text: t("一次超过 \(BatchLimit.own(batchDevice)) 项，这台设备不自己做。", "This device does not process more than \(BatchLimit.own(batchDevice)) items at once."))
+                Note(text: t("一次超过\(BatchLimit.own(batchDevice))项，这台设备不自己做。", "This device does not process more than \(BatchLimit.own(batchDevice)) items at once."))
                 Button(t("交给别处处理 · \(count)", "Hand over \(count) items")) {
                     Task {
                         let found = await session.batchItems(of: reviewed.review.articles.map(\.id))
@@ -351,9 +351,9 @@ private struct SubscriptionPanePlan: View {
             } else if let choice = episodes.assistant.choice {
                 let service = choice.provider == .compatible ? choice.base : choice.provider.title
                 let cost = Spending.dollars(limit)
-                FormWords(t("所选正文或已有文字稿将发给 \(service) 的 \(choice.model) 生成小结、整理稿或补译，可能产生费用。计入每日上限 \(cost)，跨日或重启应用后需重新确认。", "Selected text or saved transcripts will be sent to \(choice.model) at \(service) for summaries, editing or missing translations. Charges count toward the daily limit of \(cost). Confirm again on a new day or after an app restart."))
+                FormWords(t("所选正文或已有文字稿将发给 \(service) 的 \(choice.model) 生成小结、整理稿或补译，可能产生费用。计入每日上限\(cost)，跨日或重启应用后需重新确认。", "Selected text or saved transcripts will be sent to \(choice.model) at \(service) for summaries, editing or missing translations. Charges count toward the daily limit of \(cost). Confirm again on a new day or after an app restart."))
                     .font(.footnote)
-                Button(starting ? t("正在提交…", "Submitting…") : t("确认整理 \(count) 项", "Process \(count) items")) {
+                Button(starting ? t("正在提交…", "Submitting…") : t("确认整理\(count)项", "Process \(count) items")) {
                     start(reviewed, choice: choice, limit: limit)
                 }
                 .buttonStyle(PrimaryButton())
@@ -576,7 +576,7 @@ struct SubscriptionPanePending: View {
         }
         .batchHandoff($handoff) { message = $0; plan = nil }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button(collecting ? t("正在收录…", "Collecting…") : t("确认收录 \(amount(draft.items.count))", "Collect \(draft.items.count)")) {
+            Button(collecting ? t("正在收录…", "Collecting…") : t("确认收录\(amount(draft.items.count))", "Collect \(draft.items.count)")) {
                 confirm(draft)
             }
             .buttonStyle(SubscriptionAction())
@@ -618,7 +618,7 @@ struct SubscriptionPanePending: View {
                     completed = draft
                     message = nil
                 } else {
-                    message = subscriptions.problem ?? t("已收录 \(amount(count))，请核对仍待选的内容。", "Collected \(count). Check which items remain pending.")
+                    message = subscriptions.problem ?? t("已收录\(amount(count))，请核对仍待选的内容。", "Collected \(count). Check which items remain pending.")
                 }
             }
             plan = nil
@@ -630,7 +630,7 @@ struct SubscriptionPanePending: View {
         completed = nil
     }
 
-    private func amount(_ count: Int) -> String { kind == "播客" ? "\(count) 期" : "\(count) 篇" }
+    private func amount(_ count: Int) -> String { kind == "播客" ? "\(count)期" : "\(count)篇" }
 }
 
 

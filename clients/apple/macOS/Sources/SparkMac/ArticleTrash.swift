@@ -19,7 +19,7 @@ extension Workspace {
         guard let local else { return "" }
         let notes = journal.flatMap { PersonalNotes.all([article], in: $0)[article.id] } ?? .init()
         let state = PersonalLook(article, in: local, notes: notes).state
-        let marks = state.marks.isEmpty ? "" : "\(state.marks.count) 处划线或批注"
+        let marks = state.marks.isEmpty ? "" : "\(state.marks.count)处划线或批注"
         let thoughts = state.reflection.isEmpty && !article.hasNotes ? "" : "笔记"
         return [marks, thoughts].filter { !$0.isEmpty }.joined(separator: "和")
     }
@@ -77,7 +77,7 @@ struct TrashQuestion: ViewModifier {
             } message: { article in
                 let count = workspace.trashFiles(article).count, notes = workspace.trashNotes(article)
                 Text((notes.isEmpty ? "" : "这一篇带有\(notes)，会一起从书架上消失。")
-                     + "「\(article.title)」" + (count > 1 ? "的 \(count) 个文件" : "") + "会移到这台 Mac 的废纸篓，可以在访达里放回原处。Spark 1.0 里也会没有这一篇。同步过它的手机和平板，稍后也会把它移进那边的废纸篓；那边改过正文的会保留。")
+                     + "「\(article.title)」" + (count > 1 ? "的\(count)个文件" : "") + "会移到这台 Mac 的废纸篓，可以在访达里放回原处。Spark 1.0里也会没有这一篇。同步过它的手机和平板，稍后也会把它移进那边的废纸篓；那边改过正文的会保留。")
             }
             .alert("没有移到废纸篓", isPresented: Binding(get: { workspace.trashProblem != nil }, set: { if !$0 { workspace.trashProblem = nil } })) {
                 Button("好") { workspace.trashProblem = nil }

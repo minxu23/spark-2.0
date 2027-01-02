@@ -43,8 +43,8 @@ private struct BatchHandoffSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text(simplified: "已选 \(request.items.count + request.unable) 项。一次超过 \(BatchLimit.own(batchDevice)) 项，这台设备不自己做。")
-                    if request.unable > 0 { Text(simplified: "其中 \(request.unable) 项没有可以交出的网址，不包括在内。") }
+                    Text(simplified: "已选\(request.items.count + request.unable)项。一次超过\(BatchLimit.own(batchDevice))项，这台设备不自己做。")
+                    if request.unable > 0 { Text(simplified: "其中\(request.unable)项没有可以交出的网址，不包括在内。") }
                 }
                 if mac != nil, let service {
                     Picker("交给", selection: $toService) {
@@ -88,7 +88,7 @@ private struct BatchHandoffSheet: View {
         let left = request.items.count - videos.count
         Section("处理位置") {
             Text(simplified: connection.service.title)
-            if left > 0 { Text(simplified: "这台服务只接收 YouTube 视频。\(left) 项文章或纯声音节目不会交出。") }
+            if left > 0 { Text(simplified: "这台服务只接收 YouTube 视频。\(left)项文章或纯声音节目不会交出。") }
             if videos.isEmpty {
                 EmptyView()
             } else if let offer {
@@ -104,7 +104,7 @@ private struct BatchHandoffSheet: View {
                     }
                 }
                 if let remaining = offer.remaining, remaining < videos.count {
-                    Text(simplified: "现在还能提交 \(remaining) 次，其余在这台设备上排队。").foregroundStyle(Color.tone(.warm))
+                    Text(simplified: "现在还能提交\(remaining)次，其余在这台设备上排队。").foregroundStyle(Color.tone(.warm))
                 }
                 if let problem = offer.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
                 else if !offer.isCurrent {
@@ -126,8 +126,8 @@ private struct BatchHandoffSheet: View {
         do {
             let added = try queue.add(videos, request.action, over: connection, agreed: offer?.terms)
             let skipped = videos.count - added
-            let note = skipped > 0 ? "\(skipped) 项之前交过，没有重复交；缺小结的可以在任务中心补写。" : ""
-            handed(added == 0 ? note : "\(added) 项已排队交给\(connection.service.title)，进度在「任务中心」。" + note)
+            let note = skipped > 0 ? "\(skipped)项之前交过，没有重复交；缺小结的可以在任务中心补写。" : ""
+            handed(added == 0 ? note : "\(added)项已排队交给\(connection.service.title)，进度在「任务中心」。" + note)
         } catch {
             problem = "没有存下，请检查储存空间后重试。"
             return
@@ -179,7 +179,7 @@ struct BatchQueueSection: View {
                 if let note = mac.batches.problem ?? problem { Text(simplified: note).foregroundStyle(Color.tone(.warm)) }
                 ForEach(mac.batches.outbox.entries.reversed()) { entry in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(simplified: "\(entry.submit.items.count) 项 · \(entry.submit.action == .process ? "收录并整理" : "收录")")
+                        Text(simplified: "\(entry.submit.items.count)项 · \(entry.submit.action == .process ? "收录并整理" : "收录")")
                         Text(simplified: state(entry)).font(.footnote).foregroundStyle(Color.tone(.muted))
                         if let note = entry.note { Text(simplified: note).font(.footnote).foregroundStyle(Color.tone(.warm)) }
                         HStack {
@@ -222,9 +222,9 @@ struct BatchQueueSection: View {
         if entry.retrying == true { return "等待连上 Mac 后重试" }
         return switch entry.state {
         case .queued: "等待连上 Mac 后交出"
-        case .sent: "Mac 在做：完成 \(entry.done)，未完成 \(entry.failed)，共 \(entry.submit.items.count)"
+        case .sent: "Mac 在做：完成\(entry.done)，未完成\(entry.failed)，共\(entry.submit.items.count)"
         case .held: "暂停，等你确认"
-        case .done: "已结束：完成 \(entry.done)，未完成 \(entry.failed)"
+        case .done: "已结束：完成\(entry.done)，未完成\(entry.failed)"
         }
     }
 
@@ -255,7 +255,7 @@ struct ServiceBatchSection: View {
         if !waiting.isEmpty || !held.isEmpty || !failed.isEmpty || elsewhere > 0 {
             VStack(alignment: .leading, spacing: 8) {
                 if !waiting.isEmpty {
-                    Text(simplified: "\(waiting.count) 项在这台设备上等待交出")
+                    Text(simplified: "\(waiting.count)项在这台设备上等待交出")
                     if waiting.contains(where: { $0.state == .asked }) {
                         Text("其中有的发出后没收到答复，服务可能已经收下。移除后不再核对。").foregroundStyle(Color.tone(.muted))
                     }
@@ -272,17 +272,17 @@ struct ServiceBatchSection: View {
                     }
                 }
                 if !held.isEmpty {
-                    Text(simplified: "\(held.count) 项暂停。\(held.first?.note ?? "")")
+                    Text(simplified: "\(held.count)项暂停。\(held.first?.note ?? "")")
                     HStack(spacing: 24) {
                         Button("核对并重新交") { review(held[0].video) }
                         Button("移除", role: .destructive) { try? queue.remove(connection, [.held]) }
                     }
                 }
                 if !failed.isEmpty {
-                    Text(simplified: "\(failed.count) 项没有交成：\(failed.prefix(3).map(\.title).joined(separator: "、"))。\(failed.last?.note ?? "")")
+                    Text(simplified: "\(failed.count)项没有交成：\(failed.prefix(3).map(\.title).joined(separator: "、"))。\(failed.last?.note ?? "")")
                     Button("知道了") { try? queue.remove(connection, [.failed]) }
                 }
-                if elsewhere > 0 { Text(simplified: "另有 \(elsewhere) 项是交给别的服务或账号的，重新连上那一个后继续。") }
+                if elsewhere > 0 { Text(simplified: "另有\(elsewhere)项是交给别的服务或账号的，重新连上那一个后继续。") }
                 if queue.isSending { ProgressView() }
                 if let note = queue.problem ?? problem { Text(simplified: note).foregroundStyle(Color.tone(.warm)) }
             }

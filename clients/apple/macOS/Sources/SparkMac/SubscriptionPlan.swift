@@ -143,22 +143,22 @@ struct SubscriptionPlan:Equatable {
             if !feed.isYouTube, feed.kind=="播客", mode == .subtitles, captions>0 {
                 let model=target.provider == .local ? target.model : "请切换到本机模型"
                 let hosts=([feed.url.host].compactMap{$0}+feed.mediaHosts).joined(separator:"、")
-                return "\(feed.title) · \(items.count) 篇 · 下载 \(captions) 份 VTT（仅 \(hosts)）· 本机分段小结 \(model) · 不下载音频 · 忽略 \(skipped.count) · 恢复 \(restored.count)"
+                return "\(feed.title) · \(items.count)篇 · 下载\(captions)份 VTT（仅\(hosts)）· 本机分段小结 \(model) · 不下载音频 · 忽略\(skipped.count) · 恢复\(restored.count)"
             }
             if !feed.isYouTube, feed.kind=="播客" {
-                return "\(feed.title) · \(items.count) 期 · 保存节目简介和链接，不下载音频 · 忽略 \(skipped.count) · 恢复 \(restored.count)"
+                return "\(feed.title) · \(items.count)期 · 保存节目简介和链接，不下载音频 · 忽略\(skipped.count) · 恢复\(restored.count)"
             }
             let missing=feed.isYouTube ? items.count:0
             if feed.isYouTube, !feed.usesEpisodeModel, mode != .link, let dailyTarget {
                 let summary = dailyTarget.provider == .local ? "日常摘要 · " + dailyTarget.description :
                     "只保存原稿，日常摘要需在「继续整理」中确认发送至 " + dailyTarget.description
-                return "\(feed.title) · \(items.count) 篇 · \(summary) · 忽略 \(skipped.count) · 恢复 \(restored.count)"
+                return "\(feed.title) · \(items.count)篇 · \(summary) · 忽略\(skipped.count) · 恢复\(restored.count)"
             }
             let calls=mode == .link ? 0:items.filter{feed.isYouTube && !(feed.kind=="播客" && $0.short==true)}.count
             let model=calls==0 ? "无需模型":!feed.usesEpisodeModel && target.provider != .local ? "本机整理":target.provider.rawValue+" "+target.model
             let asked = calls > 0 && feed.usesEpisodeModel && target.provider != .local
-                ? CallBudget.notice(episodes: calls, target: target) : "预计模型调用约 \(calls) 次"
-            return "\(feed.title) · 本机 · \(items.count) 篇 · 视频缺稿 \(missing) · \(model) · \(asked) · 保存时忽略 \(skipped.count) · 恢复 \(restored.count)"
+                ? CallBudget.notice(episodes: calls, target: target) : "预计模型调用约\(calls)次"
+            return "\(feed.title) · 本机 · \(items.count)篇 · 视频缺稿\(missing) · \(model) · \(asked) · 保存时忽略\(skipped.count) · 恢复\(restored.count)"
         }.joined(separator:"\n")
     }
 }
@@ -237,7 +237,7 @@ extension LibraryJobs {
                                 fresh=try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:fresh)
                                 index=EpisodeIndex(fresh)
                             }
-                            finish(feed,message:incomplete ?? "新增 \(max(added,shelf.stored)) · 收进书架 \(shelf.stored) · 待选 \(shelf.rows.pendingIDs.count) · 已收录 \(shelf.rows.savedCount)",failed:incomplete != nil)
+                            finish(feed,message:incomplete ?? "新增\(max(added,shelf.stored)) · 收进书架\(shelf.stored) · 待选\(shelf.rows.pendingIDs.count) · 已收录\(shelf.rows.savedCount)",failed:incomplete != nil)
                         } catch {
                             guard service.permits(library.location),workspace.jobs === self,!Task.isCancelled else {return}
                             finish(feed,message:"检查失败，已保留上次结果",failed:true)

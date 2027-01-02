@@ -8,8 +8,8 @@ struct MeetingMergedTrackTests {
         }
         let index = MeetingIndex(talks, all: talks)
         #expect(index.editions.count == 1)
-        #expect(index.subject(talks[0]) == "2 个分会场")
-        #expect(index.topics["Mistral AI Now"] == "2 个分会场")
+        #expect(index.subject(talks[0]) == "2个分会场")
+        #expect(index.topics["Mistral AI Now"] == "2个分会场")
         #expect(index.counts["Mistral AI Now"]?["2026"] == 2)
         #expect(Set(index.recent.map(\.shelfSubject)) == ["Vision Track", "Main Stage"])
     }

@@ -184,7 +184,7 @@ test("101 个来源、待选优先、跨组草稿、确认一次就开始、部�
   assert.equal(app.$("main-list").querySelector(".bucket").dataset.source, "s100");
   const history = app.$("main-list").querySelector('[data-history="s100"]');
   assert.equal(history.hasAttribute("open"), false);
-  assert.match(history.textContent, /已收录 1 条/);
+  assert.match(history.textContent, /已收录1条/);
   assert.equal(history.querySelector("[data-select]"), null);
   assert.equal(app.$("main-list").querySelector('[data-action="detail"]').dataset.value, "news");
   assert.equal(app.document.querySelectorAll("[data-select]").length, 2);
@@ -194,24 +194,24 @@ test("101 个来源、待选优先、跨组草稿、确认一次就开始、部�
   await app.change("group", "group:甲组");
   await app.click("select-visible");
   await app.change("group", "group:乙组");
-  assert.match(app.$("selection").textContent, /筛选外 1/);
+  assert.match(app.$("selection").textContent, /筛选外1/);
   await app.click("select-visible");
   await app.click("preview");
   assert.deepEqual(planned, ["news", "backlog"]);
   assert.equal(app.calls.some(call => ["subscription_confirm", "subscription_start"].includes(call.operation)), false);
   await app.click("close");
-  assert.match(app.$("selection").textContent, /已选 2[\s\S]*收录选中的 2 条/);
+  assert.match(app.$("selection").textContent, /已选2[\s\S]*收录选中的2条/);
   await app.click("preview");
-  assert.match(app.$("dialog").textContent, /开始收录 2 条/);
+  assert.match(app.$("dialog").textContent, /开始收录2条/);
   await app.click("start");
   assert.deepEqual(app.calls.find(call => call.operation === "subscription_start").body, { plan: "preview" });
-  assert.match(app.$("feedback").textContent, /1 条收录失败/);
+  assert.match(app.$("feedback").textContent, /1条收录失败/);
   await app.click("document", "doc");
   assert.equal(app.$("dialog").querySelector("script"), null);
   assert.equal(app.$("dialog").querySelector("pre").textContent, "<script>escape</script>");
   await app.click("close");
   await app.click("failed-items");
-  assert.match(app.$("selection").textContent, /已选 1/);
+  assert.match(app.$("selection").textContent, /已选1/);
   assert.equal(app.$("state").value, "failed");
   await app.click("preview");
   assert.deepEqual(planned, ["news"]);
@@ -244,7 +244,7 @@ test("检查未完成的来源转入后台时提示刷新", async () => {
   const app = page(snapshot, operation => operation === "subscription_check" ? { ...snapshot, checking } : undefined);
   await app.connect();
   await app.click("check");
-  assert.match(app.$("feedback").textContent, /1 个来源仍在后台检查/);
+  assert.match(app.$("feedback").textContent, /1个来源仍在后台检查/);
   checking = [];
   await app.click("check");
   assert.match(app.$("feedback").textContent, /检查完成/);
@@ -264,7 +264,7 @@ test("批量导入跳过正文抓不到的来源，常被拦截的来源有提�
   app.$("source-import-form").querySelector('[name="urls"]').value = "https://skyfall.dev/rss.xml\nhttps://example.org/rss";
   await app.fire(app.$("source-import-form"), "submit");
   assert.equal(app.calls.filter(call => call.operation === "subscription_save").length, 2);
-  assert.match(app.$("feedback").textContent, /已导入 1 个来源。skyfall\.dev 的内容抓不到/);
+  assert.match(app.$("feedback").textContent, /已导入1个来源。skyfall\.dev 的内容抓不到/);
 });
 
 test("服务认得会议时，新增和编辑来源可以选会议", async () => {
@@ -303,7 +303,7 @@ test("来源多时按分组收起，手工展开后刷新仍保持，搜索时�
   const sections = () => Array.from(app.$("main-list").querySelectorAll(".group-section"));
   const heading = section => section.querySelector("summary").textContent;
   await app.click("view", "sources");
-  assert.deepEqual(sections().map(heading), ["甲组51 个来源 · 1 个自动更新", "乙组50 个来源"]);
+  assert.deepEqual(sections().map(heading), ["甲组51个来源 · 1个自动更新", "乙组50个来源"]);
   assert.ok(sections().every(section => !section.hasAttribute("open")));
   assert.equal(app.$("main-list").querySelectorAll(".source-row").length, 101);
 
@@ -331,7 +331,7 @@ test("待处理按分组分段，有待选内容的分组在前", async () => {
   await app.connect();
   const sections = Array.from(app.$("main-list").querySelectorAll(".group-section"));
   assert.ok(sections.length === 2 && sections.every(section => section.hasAttribute("open")));
-  assert.match(sections[0].querySelector("summary").textContent, /个来源 · 新增 1 · 待选 1$/);
+  assert.match(sections[0].querySelector("summary").textContent, /个来源 · 新增1 · 待选1$/);
 });
 
 test("来源编辑携带版本，选择与忽略互斥，陈旧计划保留仍有效的草稿", async () => {
@@ -358,7 +358,7 @@ test("来源编辑携带版本，选择与忽略互斥，陈旧计划保留仍�
   await app.click("preview");
   assert.deepEqual(app.calls.find(call => call.operation === "subscription_plan").body,
     { version: "v1", selected: ["backlog"], ignore: ["news"], restore: ["ignored"], allowAudio: false, podcasts: true });
-  assert.match(app.$("selection").textContent, /已选 1[\s\S]*待忽略 1[\s\S]*待恢复 1/);
+  assert.match(app.$("selection").textContent, /已选1[\s\S]*待忽略1[\s\S]*待恢复1/);
   assert.match(app.$("feedback").textContent, /重新读取清单/);
 });
 
@@ -484,7 +484,7 @@ test("失败原因安全显示，重试须确认额度，快速连点只发一�
   await app.click("job", "job0");
   remaining = 3;
   await app.click("prepare-retry");
-  assert.match(app.$("dialog").textContent, /当前剩余额度 3 次/);
+  assert.match(app.$("dialog").textContent, /当前剩余额度3次/);
   assert.equal(app.calls.some(call => call.operation === "retry"), false);
   const confirm = app.$("dialog").querySelector('[data-action="retry"]');
   await Promise.all([app.fire(confirm, "click"), app.fire(confirm, "click")]);
@@ -507,7 +507,7 @@ test("字幕语言不对时可以重新取，先说明后果和费用", async ()
   await app.click("view", "jobs");
   await app.click("job", "job0");
   await app.click("prepare-recollect");
-  assert.match(app.$("dialog").textContent, /替换现在的整理稿和小结[^]*没有取到时，旧稿会恢复[^]*由 some\/model 翻译和写小结[^]*重新取字幕会消耗 1 次额度/);
+  assert.match(app.$("dialog").textContent, /替换现在的整理稿和小结[^]*没有取到时，旧稿会恢复[^]*由 some\/model 翻译和写小结[^]*重新取字幕会消耗1次额度/);
   assert.equal(app.calls.some(call => call.operation === "recollect"), false);
   await app.click("recollect");
   assert.deepEqual(app.calls.filter(call => call.operation === "recollect"), [{ operation: "recollect", body: { id: "job0", model: "some/model" } }]);
@@ -530,7 +530,7 @@ test("从阅读页重新取字幕，没有取到时说明旧稿已恢复", async
   await app.click("job-reader", "job0");
   await app.click("reader-recollect");
   await app.settle();
-  assert.match(app.$("dialog").textContent, /重新取字幕会消耗 1 次额度/);
+  assert.match(app.$("dialog").textContent, /重新取字幕会消耗1次额度/);
   assert.match(app.$("dialog").textContent, /现在没有选模型，取到新字幕后只有文字稿，旧的小结和译文会去掉/);
 });
 
@@ -573,15 +573,15 @@ test("有原任务的失败视频退出选择并重试原任务，仍可忽略�
   const selectVideo = () => app.$("main-list").querySelector('[data-select="video"]');
   selectVideo().checked = true;
   await app.fire(selectVideo(), "change");
-  assert.match(app.$("selection").textContent, /已选 1/);
+  assert.match(app.$("selection").textContent, /已选1/);
   Object.assign(video, { state: "failed", job: job.id });
   await app.click("reload");
-  assert.match(app.$("selection").textContent, /已选 0/);
+  assert.match(app.$("selection").textContent, /已选0/);
   assert.equal(selectVideo(), null);
 
   await app.change("state", "failed");
   await app.click("select-visible");
-  assert.match(app.$("selection").textContent, /已选 1/);
+  assert.match(app.$("selection").textContent, /已选1/);
   await app.click("preview");
   assert.deepEqual(app.calls.at(-1).body.selected, ["news"]);
   await app.click("close");
@@ -649,7 +649,7 @@ for (const [error, stage, message] of [
     assert.ok(app.calls.some(call => call.operation === "subscription_check"));
     assert.match(app.$("main-list").textContent, /样例 video[\s\S]*失败[\s\S]*查看原任务/);
     assert.equal(app.$("main-list").querySelector('[data-select="video"]'), null);
-    assert.match(app.$("selection").textContent, /已选 0/);
+    assert.match(app.$("selection").textContent, /已选0/);
     await app.click("job", job.id);
     assert.match(app.$("dialog").textContent, message);
     const stageLabel = stage === "collect" ? "采集" : "整理";
@@ -704,7 +704,7 @@ test("切换任务筛选清空选择，批量暂停、恢复和取消仅提交�
   await app.change("job-state", "queued");
   await app.click("select-jobs");
   await app.change("job-state", "running");
-  assert.match(app.$("main-list").textContent, /已选 0 条/);
+  assert.match(app.$("main-list").textContent, /已选0条/);
   assert.equal(app.$("main-list").querySelector('[data-action="prepare-batch"]'), null);
   const checkbox = app.$("main-list").querySelector('[data-job-select="job1"]');
   checkbox.checked = true;
@@ -712,7 +712,7 @@ test("切换任务筛选清空选择，批量暂停、恢复和取消仅提交�
   await app.click("prepare-batch", "pause");
   assert.deepEqual(app.calls.at(-1), { operation: "job_batch",
     body: { action: "pause", items: [{ id: "job1", revision: 7 }] } });
-  assert.match(app.$("main-list").textContent, /已选 0 条/);
+  assert.match(app.$("main-list").textContent, /已选0条/);
   await app.change("job-state", "paused");
   await app.click("select-jobs");
   await app.click("prepare-batch", "resume");
@@ -773,7 +773,7 @@ test("批量重试显示额度与 100 条边界，409 只刷新任务并清除�
   await app.click("view", "jobs");
   await app.click("select-jobs");
   await app.click("prepare-batch", "retry");
-  assert.match(app.$("dialog").textContent, /剩余额度 99 次，本批重试需要 100 次/);
+  assert.match(app.$("dialog").textContent, /剩余额度99次，本批重试需要100次/);
   assert.ok(app.$("dialog").querySelector('[data-action="confirm-batch"]').disabled);
   await app.click("close");
   remaining = 100;
@@ -782,7 +782,7 @@ test("批量重试显示额度与 100 条边界，409 只刷新任务并清除�
   assert.deepEqual(app.calls.slice(-2).map(call => call.operation), ["job_batch", "jobs"]);
   assert.equal(app.calls.filter(call => call.operation === "job_batch").length, 1);
   assert.match(app.$("feedback").textContent, /已刷新任务/);
-  assert.match(app.$("main-list").textContent, /已选 0 条[\s\S]*排队中/);
+  assert.match(app.$("main-list").textContent, /已选0条[\s\S]*排队中/);
 });
 
 test("没写成小结的任务可以和失败任务一起批量重试，并加起来说最多发多少次", async () => {
@@ -799,7 +799,7 @@ test("没写成小结的任务可以和失败任务一起批量重试，并加�
   await app.click("view", "jobs");
   await app.click("select-jobs");
   await app.click("prepare-batch", "retry");
-  assert.match(app.$("dialog").textContent, /已有文稿的 2 条最多发 42 次模型请求/);
+  assert.match(app.$("dialog").textContent, /已有文稿的2条最多发42次模型请求/);
   await app.click("confirm-batch");
   assert.equal(callsFor(app, "job_batch")[0].model, "some/model");
 });
@@ -819,7 +819,7 @@ test("节目计划先说模型请求次数和费用", async () => {
   box.checked = true;
   await app.fire(box, "change");
   await app.click("preview");
-  assert.match(app.$("dialog").textContent, /请求约 28 次，最多 62 次，到了就停；约 \$0\.12，最多约 \$2\.5。文章整理另计。 1 期不知道时长/);
+  assert.match(app.$("dialog").textContent, /请求约28次，最多62次，到了就停；约 \$0\.12，最多约 \$2\.5。文章整理另计。 ?1期不知道时长/);
   await app.click("close");
   priced = false;
   await app.click("preview");
@@ -852,7 +852,7 @@ test("来源自动检查、单独确认开启字幕加工、运行记录和规�
   assert.equal(app.$("main-list").querySelector('[data-value="single-0"]'), null);
   await app.click("source-more", "s1");
   await app.click("schedule", "s1");
-  assert.match(app.$("dialog").textContent, /下次[\s\S]*额度不足[\s\S]*最近入队 · 2 条/);
+  assert.match(app.$("dialog").textContent, /下次[\s\S]*额度不足[\s\S]*最近入队 · 2条/);
   assert.equal(app.$("dialog").querySelector("[name=autoCollect]"), null);
   app.$("schedule-form").querySelector("select").value = "1440";
   await app.fire(app.$("schedule-form"), "submit");
@@ -932,7 +932,7 @@ test("整组改频率先说明影响，只发有变化的来源，自动加工�
   await app.click("view", "sources");
   await pick(app, groupInterval(app, "甲组"), "1440");
   assert.equal(callsFor(app, "subscription_schedule").length, 0);
-  assert.match(app.$("dialog").textContent, /把 3 个来源改为每天[\s\S]*仅手动 2 个，每小时 1 个[\s\S]*1 个开着自动加工，会保持打开/);
+  assert.match(app.$("dialog").textContent, /把3个来源改为每天[\s\S]*仅手动2个，每小时1个[\s\S]*1个开着自动加工，会保持打开/);
   await app.click("close");
   assert.equal(callsFor(app, "subscription_schedule").length, 0);
   await pick(app, groupInterval(app, "甲组"), "1440");
@@ -940,7 +940,7 @@ test("整组改频率先说明影响，只发有变化的来源，自动加工�
   assert.deepEqual(callsFor(app, "subscription_schedule"), [
     { ids: ["off", "page"], revisions: [1, 3], interval: 1440, autoCollect: false },
     { ids: ["auto"], revisions: [7], interval: 1440, autoCollect: true }]);
-  assert.match(app.$("feedback").textContent, /3 个来源已改为每天检查/);
+  assert.match(app.$("feedback").textContent, /3个来源已改为每天检查/);
   await pick(app, groupInterval(app, "甲组"), "1440");
   assert.match(app.$("feedback").textContent, /已经是每天/);
   assert.equal(callsFor(app, "subscription_schedule").length, 2);
@@ -964,7 +964,7 @@ test("检查更新只查设了自动更新的来源，其余按组检查，范�
   const app = automatedPage(automated());
   const checked = () => callsFor(app, "subscription_check").at(-1).ids;
   await app.connect();
-  assert.match(app.$("check-actions").textContent, /检查更新 · 2 个来源/);
+  assert.match(app.$("check-actions").textContent, /检查更新 · 2个来源/);
   await app.click("check");
   assert.deepEqual(checked(), ["daily", "auto"]);
   await app.click("view", "sources");
@@ -972,7 +972,7 @@ test("检查更新只查设了自动更新的来源，其余按组检查，范�
   assert.deepEqual(checked(), ["off", "daily", "auto", "page"]);
   app.$("search").value = "来源 o";
   await app.fire(app.$("search"), "input");
-  assert.match(app.$("check-actions").textContent, /检查更新 · 2 个来源/);
+  assert.match(app.$("check-actions").textContent, /检查更新 · 2个来源/);
   await app.click("check");
   assert.deepEqual(checked(), ["off", "other"]);
   app.$("search").value = "来源 a";
@@ -1009,7 +1009,7 @@ test("一条节目单独允许转写，不带到别的条目；停用节目处�
   await app.fire(app.document, "visibilitychange");
   await app.click("view", "sources");
   await pick(app, groupInterval(app, "甲组"), "1440");
-  assert.match(app.$("dialog").textContent, /把 2 个来源改为每天[\s\S]*另有 1 个开着自动加工/);
+  assert.match(app.$("dialog").textContent, /把2个来源改为每天[\s\S]*另有1个开着自动加工/);
   await app.click("confirm-schedule");
   assert.deepEqual(callsFor(app, "subscription_schedule").map(body => body.ids), [["off", "page"]]);
 });
@@ -1036,7 +1036,7 @@ test("一篇网页点一下就收录，已选的条目不受影响，启动失�
     assert.deepEqual(callsFor(app, "subscription_start"), [{ plan: "p" }]);
     assert.equal(app.$("dialog").open, false);
     assert.equal(app.calls.at(-1).operation, "subscription_inbox");
-    assert.match(app.$("selection").textContent, /已选 1/);
+    assert.match(app.$("selection").textContent, /已选1/);
     assert.match(app.$("feedback").textContent, fails ? /已重新读取清单/ : /已收录到书架/);
   }
 });
@@ -1123,7 +1123,7 @@ test("今天本地零时，书架服务端搜索、双向分页，过期及失�
   assert.equal(app.$("main-list").querySelector("script"), null);
   await app.click("shelf-next");
   assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "正文 匹配", after: "opaque&next", today: 0 });
-  assert.match(app.$("main-list").textContent, /下一页[\s\S]*第 2 页/);
+  assert.match(app.$("main-list").textContent, /下一页[\s\S]*第2页/);
   assert.equal(app.$("main-list").querySelector('[data-action="shelf-next"]').disabled, true);
   await app.click("shelf-prev");
   assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "正文 匹配", after: "", today: 0 });
@@ -1162,12 +1162,12 @@ test("成果和书架统一打开，窄窗四主题、节目切稿和阅读进�
   await app.click("close");
   assert.equal(app.focus().dataset.value, "doc");
   await app.click("episode-reader", "job0");
-  assert.equal(app.$("reader-progress").textContent, "第 2 段，共 2 段");
+  assert.equal(app.$("reader-progress").textContent, "第2段，共2段");
   assert.equal(app.$("reader-p-1").querySelector(".reader-text").textContent, "小结第二段");
   for (const theme of ["cloud", "pine", "ocean", "forest"]) {
     await app.change("theme", theme);
     assert.equal(app.document.documentElement.dataset.theme, theme);
-    assert.equal(app.$("reader-progress").textContent, "第 2 段，共 2 段");
+    assert.equal(app.$("reader-progress").textContent, "第2段，共2段");
   }
   await app.click("reader-section", "body");
   assert.equal(app.$("reader-p-1").querySelector("script"), null);
@@ -1184,7 +1184,7 @@ test("成果和书架统一打开，窄窗四主题、节目切稿和阅读进�
   assert.equal(app.focus().dataset.action, "episode-reader");
   await app.click("view", "shelf");
   await app.click("episode-reader", "job0");
-  assert.equal(app.$("reader-progress").textContent, "第 3 段，共 3 段");
+  assert.equal(app.$("reader-progress").textContent, "第3段，共3段");
   await app.click("close");
   assert.equal(app.focus().dataset.value, "job0");
   await app.click("document", "doc");
@@ -1236,7 +1236,7 @@ test("切稿和返回保留未提交批注，保存与移除使用同段唯一�
   assert.equal(app.$("reader-note").value, "小结草稿");
   await typeNote(app, "字".repeat(2001));
   await app.fire(app.$("reader-note-form"), "submit");
-  assert.match(app.$("dialog").textContent, /最多 2000 字/);
+  assert.match(app.$("dialog").textContent, /最多2000字/);
   await typeNote(app, "𠮷".repeat(2000));
   await app.fire(app.$("reader-note-form"), "submit");
   assert.equal(episode.marks[0].note, "𠮷".repeat(2000));
@@ -1341,7 +1341,7 @@ test("阅读器跳过仅有 BOM 的空段，并把 CR 和 CRLF 规范为 LF", as
   for (const [id, expected] of [["bom", ["甲", "乙"]], ["lines", ["甲\n乙\n丙", "丁"]]]) {
     await app.click("document", id);
     assert.deepEqual([...app.$("reader-scroll").querySelectorAll(".reader-text")].map(el => el.textContent), expected);
-    assert.match(app.$("reader-progress").textContent, /共 2 段/);
+    assert.match(app.$("reader-progress").textContent, /共2段/);
     await app.click("close");
   }
 });
@@ -1608,7 +1608,7 @@ test("100 条后仍能编辑现有批注，异常清单响应不会触发旧文�
   await app.click("view", "shelf");
   await app.click("document", "doc");
   await app.click("reader-mark", "100");
-  assert.match(app.$("dialog").textContent, /最多保留 100 条/);
+  assert.match(app.$("dialog").textContent, /最多保留100条/);
   assert.equal(callsFor(app, "reading_save").length, 0);
   await app.click("reader-note", "99");
   await typeNote(app, "修改已有标记");
@@ -1719,7 +1719,7 @@ test("权限轮询期间换页，先发出的分页响应无法重新展示已�
   finishNext({ items: [doc, shelfItem("doc", "visible", "下一页保留标题")], next: null });
   await app.settle();
   assert.doesNotMatch(app.$("main-list").textContent, /过期共享标题/);
-  assert.match(app.$("main-list").textContent, /下一页保留标题[\s\S]*第 2 页/);
+  assert.match(app.$("main-list").textContent, /下一页保留标题[\s\S]*第2页/);
 });
 
 test("旧会话的权限轮询结果不会影响重连后打开的同编号文档", async () => {
@@ -1850,7 +1850,7 @@ test("阅读器可切换选材，复盘先重验权限，报告引用回跳原�
   assert.deepEqual(reviewControls(app, "review-cite").map(button => button.dataset.value), ["0"]);
   await app.click("review-cite", "0");
   assert.equal(app.$("dialog").open, true);
-  assert.equal(app.$("reader-progress").textContent, "第 3 段，共 3 段");
+  assert.equal(app.$("reader-progress").textContent, "第3段，共3段");
   assert.equal(app.$("reader-p-2").querySelector(".reader-text").textContent, "用于报告的第三段");
   await app.click("close");
 
@@ -1959,10 +1959,10 @@ test("我的 · 不显示完整标识、权限可刷新、换空间立即清空"
   assert.match(content(), /所有者/);
   assert.match(content(), /…123456/);
   assert.doesNotMatch(content(), /private-/);
-  assert.match(content(), /剩余 3 次/);
+  assert.match(content(), /剩余3次/);
   caps.remaining = 0;
   await app.click("profile-refresh");
-  assert.match(content(), /剩余 0 次/);
+  assert.match(content(), /剩余0次/);
   assert.equal(app.focus().dataset.action, "profile-refresh");
   caps.workspace = "B";
   await app.fire(app.document, "visibilitychange");
@@ -2036,7 +2036,7 @@ test("普通播客：允许转写才成为节目任务，自带文字稿的总�
       await app.fire(listen, "change");
     }
     assert.ok(app.$("dialog").open);
-    assert.match(app.$("dialog").textContent, new RegExp(`节目任务 ${calls} 个`));
+    assert.match(app.$("dialog").textContent, new RegExp(`节目任务${calls}个`));
     assert.equal(/服务器下载音频并转写/.test(app.$("dialog").textContent), allowed);
   }
 });
@@ -2044,7 +2044,7 @@ test("普通播客：允许转写才成为节目任务，自带文字稿的总�
 test("一次确认后先保存再启动，两步之前都核对收费条件，免费任务只启动一次", async () => {
   for (const step of ["save","start","free"]) {
     const {app,caps} = await episodePlan();
-    assert.match(app.$("dialog").textContent,/模型费用 0/);
+    assert.match(app.$("dialog").textContent,/模型费用0/);
     const changed = {...freeTerms,paidModel:true};
     if (step === "save") caps.episodeTerms = changed;
     // The terms change after the plan is saved and before it starts.
@@ -2551,7 +2551,7 @@ test("复盘可恢复 NFC 引文并定位仍使用组合字符的原段", async 
   await app.click("review-save");
   assert.equal(callsFor(app,"review_save")[0].sources[0].quote,composed);
   await app.click("review-build");
-  assert.match(reviewText(app),/摘录报告 · 1 段/);
+  assert.match(reviewText(app),/摘录报告 · 1段/);
   await app.click("review-clear");
   await app.click("review-open");
   assert.ok(reviewText(app).includes(composed));
@@ -3347,7 +3347,7 @@ test("推荐剪藏先预览再公开，回执丢失后沿用同一请求，可�
   assert.equal(app.$("dialog").querySelectorAll('[data-action="compose-choose"]').length, 1);
   await app.click("compose-choose", "d1");
   const form = () => app.$("compose-form");
-  assert.match(app.$("dialog").textContent, /已去掉 2 处私人批注[\s\S]*1 处图片引用也已去掉/);
+  assert.match(app.$("dialog").textContent, /已去掉2处私人批注[\s\S]*1处图片引用也已去掉/);
   form().querySelector('[name="nickname"]').value = "昵称";
   await app.fire(form(), "submit");
   assert.match(app.$("dialog").textContent, /先确认有权/);
@@ -3475,7 +3475,7 @@ test("图片默认随正文公开，可以取消勾选，并预览处理后的�
   form.querySelector('[name="nickname"]').value = "昵称";
   form.querySelector('[name="rights"]').checked = true;
   await app.fire(form, "submit");
-  assert.match(app.$("dialog").textContent, /含下面 1 张图片/);
+  assert.match(app.$("dialog").textContent, /含下面1张图片/);
   assert.equal(app.$("dialog").querySelectorAll(".public-pictures img").length, 1);
   await app.click("compose-publish");
   const [body] = sent(app, "publication_publish");
@@ -3602,7 +3602,7 @@ test("公开划线：人数默认不参与，批注显示在对应段落，公�
   await app.click("view", "shelf");
   await app.click("document", "d1");
   const beside = app.$("dialog").querySelector('[data-beside="1"]');
-  assert.match(beside.textContent, /3 人划过[\s\S]*看法[\s\S]*甲/);
+  assert.match(beside.textContent, /3人划过[\s\S]*看法[\s\S]*甲/);
   assert.doesNotMatch(beside.textContent, /> 第一段/);
   assert.equal(beside.querySelector("img"), null);
   assert.match(app.$("reader-public").textContent, /我未参与人数统计[\s\S]*未能对应到段落的公开批注 · 1[\s\S]*旧段落/);
@@ -3808,7 +3808,7 @@ test("研究项目：材料按分类筛选，可以修改分类，旧服务不�
     await app.click("inv-open", "p1");
     await app.click("inv-tab", "judgement");
     const shown = () => app.$("main-list").textContent;
-    assert.match(shown(), /公告与财报 1[^]*未分类 1/);
+    assert.match(shown(), /公告与财报1[^]*未分类1/);
     await app.click("inv-category", "disclosure");
     assert.match(shown(), /三季报/);
     assert.doesNotMatch(shown(), /随手记/);
@@ -3834,7 +3834,7 @@ test("研究项目：撤回前列出保留的段落，可以选择不保留", as
   for (const keep of [true, false]) {
     await app.click("inv-tab", "judgement");
     await app.click("inv-withdraw", "m1");
-    assert.match(app.$("dialog").textContent, /假设降价持续。[^]*有 1 条证据没有可以保留的段落/);
+    assert.match(app.$("dialog").textContent, /假设降价持续。[^]*有1条证据没有可以保留的段落/);
     app.document.querySelector('#inv-form [name="excerpts"]').checked = keep;
     await app.fire(app.$("inv-form"), "submit");
     assert.equal(app.calls.filter(call => call.operation === "investment_material_withdraw").at(-1).body.excerpts, keep);
@@ -3919,7 +3919,7 @@ test("评审：开启前只显示人数，可以先存草稿再提交", async ()
   const app = await reviewPage();
   await app.click("inv-open", "p1");
   await app.click("inv-tab", "review");
-  assert.match(content(app), /已提交 1 \/ 2/);
+  assert.match(content(app), /已提交1 \/ 2/);
   assert.match(content(app), /存在你无权查看的材料/);
   assert.equal(app.$("main-list").querySelector("b"), null);
   await app.click("inv-opinion", "r1");
@@ -3948,8 +3948,8 @@ test("评审：开启后显示统计和意见，回应必须引用证据", async
   const app = await reviewPage(op => op === "investment_get" ? { ...reviewProject({ reviews: { r1: { state: "open", submitted: 2, total: 2, tally } } }), records: [sampleRound, cited, objection, model] } : null);
   await app.click("inv-open", "p1");
   await app.click("inv-tab", "review");
-  assert.match(content(app), /评审人 2 \/ 2 支持 1 反对 1/);
-  assert.match(content(app), /模型 1 反对 1/);
+  assert.match(content(app), /评审人2 \/ 2\s支持1\s反对1/);
+  assert.match(content(app), /模型1\s反对1/);
   assert.match(content(app), /产线会<i>闲置<\/i>/);
   assert.doesNotMatch(content(app), /38\.66/);
   await app.click("inv-reply", "o2|1");
@@ -4003,7 +4003,7 @@ test("对象对照：只列已确认的数值，期间不同时注明，不排�
   await app.click("inv-tab", "metrics");
   const table = [...app.document.querySelectorAll(".inv-scroll table")].find(item => item.textContent.includes("对比项"));
   const rows = Object.fromEntries([...table.querySelectorAll("tbody tr")].map(row => [row.querySelector("th").textContent, [...row.querySelectorAll("td")].map(cell => cell.textContent)]));
-  assert.deepEqual(rows["毛利率期间不同，不能直接比较"], ["42%2026 年第 3 季度", "38%2026 年第 2 季度"]);
+  assert.deepEqual(rows["毛利率期间不同，不能直接比较"], ["42%2026年第3季度", "38%2026年第2季度"]);
   assert.deepEqual(rows["进展"], ["重点", "—"]);
   assert.deepEqual(rows["最突出的强项"], ["迁移成本高", "没有写"]);
   assert.equal(table.querySelector("b"), null);
@@ -4020,7 +4020,7 @@ test("对象对照：优先取各方都有的最近一期，截止日不同时�
   const app = await pairedPage([margin("m1", "s1"), margin("m2", "s2"), reading("o1", "m1", 2, "40"), reading("o2", "m1", 3, "42"), reading("o3", "m2", 1, "36"),
     reading("o4", "m2", 2, "38", { period: { type: "quarter", year: 2026, n: 2, end: "2026-08-31" } })]);
   await app.click("inv-tab", "metrics");
-  assert.match(content(app), /毛利率截止日不同，不能直接比较 ?40%2026 年第 2 季度 · 截至 2026-06-30 · 更新的一期：2026 年第 3 季度 ?38%2026 年第 2 季度 · 截至 2026-08-31/);
+  assert.match(content(app), /毛利率截止日不同，不能直接比较 ?40%2026年第2季度 · 截至2026-06-30 · 更新的一期：2026年第3季度 ?38%2026年第2季度 · 截至2026-08-31/);
 });
 
 test("对象对照：按对象找共同的一期，未披露不盖住能比的数值，同名同口径的指标会提示", async () => {
@@ -4029,9 +4029,9 @@ test("对象对照：按对象找共同的一期，未披露不盖住能比的�
   const app = await pairedPage([margin("m1", "s1"), margin("m2", "s1", { span: "cumulative" }), margin("m3", "s2"), strong, later,
     reading("o1", "m1", 1, "40"), reading("o2", "m1", 2, "41"), reading("o3", "m2", 1, "39", year), reading("o4", "m3", 1, "36"), reading("o5", "m3", 3, undefined, { missing: "undisclosed" })]);
   await app.click("inv-tab", "metrics");
-  assert.match(content(app), /40%2026 年第 1 季度 · 单期 · 更新的一期：2026 年第 2 季度/);
-  assert.match(content(app), /36%2026 年第 1 季度 · 单期 · 更新的一期：2026 年第 3 季度未披露/);
-  assert.match(content(app), /认证最全 ?取自最近写了这一项的一份「较早」，共 2 份/);
+  assert.match(content(app), /40%2026年第1季度 · 单期 · 更新的一期：2026年第2季度/);
+  assert.match(content(app), /36%2026年第1季度 · 单期 · 更新的一期：2026年第3季度未披露/);
+  assert.match(content(app), /认证最全 ?取自最近写了这一项的一份「较早」，共2份/);
   assert.doesNotMatch(content(app), /请核对/);
   const twins = await pairedPage([margin("m1", "s1"), margin("m2", "s1"), margin("m3", "s2"), reading("o1", "m1", 1, "40"), reading("o2", "m2", 1, "44"), reading("o3", "m3", 1, "36")]);
   await twins.click("inv-tab", "metrics");
@@ -4100,7 +4100,7 @@ test("访谈来源：同一次访谈的几段只算一次，缺的来源显示�
   const app = await pairedPage([from("e1", { informant: "customer" }), from("e2", { informant: "customer" }), from("e3", { informant: "customer", subject: "客户乙" }), from("e4", { material: "m2" }),
     from("e5", { material: "gone", informant: "former" })], { materials: [base, { ...base, id: "m2", title: "访谈", category: "interview" }] });
   await app.click("inv-tab", "judgement");
-  assert.match(content(app), /已买的客户 2 · 没买的客户 0 · 前员工 0 · 同行 0 · 专家 0 · 公司自己 0 · 未注明 1/);
+  assert.match(content(app), /已买的客户2 · 没买的客户0 · 前员工0 · 同行0 · 专家0 · 公司自己0 · 未注明1/);
 });
 
 test("新增指标时提示容易混淆的口径，旧服务不出现新内容", async () => {
@@ -4145,7 +4145,7 @@ test("评审：显示引用时的证据，注明后来的改动和开启后补�
   await app.click("inv-tab", "review");
   assert.match(content(app), /公告 （引用后改过） （不在本轮材料内）/);
   assert.match(content(app), /开启后补充/);
-  assert.match(content(app), /另有 1 份模型意见在开启后补充，没有计入/);
+  assert.match(content(app), /另有1份模型意见在开启后补充，没有计入/);
   assert.equal(app.$("main-list").querySelector('[data-action="inv-cited"]').dataset.value, "e1|1");
 });
 
@@ -4178,8 +4178,8 @@ test("投委会材料：列出依据和取消的评审，确认后才存为文�
   await app.click("inv-tab", "review");
   await app.click("inv-memo", "b1");
   assert.match(app.$("dialog").textContent, /依据：《公告》/);
-  assert.match(app.$("dialog").textContent, /另一轮：范围变了。取消前有 1 人提交过意见，内容没有公开/);
-  assert.match(app.$("dialog").textContent, /引用的材料[\s\S]*版本 01234567/);
+  assert.match(app.$("dialog").textContent, /另一轮：范围变了。取消前有1人提交过意见，内容没有公开/);
+  assert.match(app.$("dialog").textContent, /引用的材料[\s\S]*版本01234567/);
   await app.click("inv-memo-save", "b1");
   assert.equal(app.saved.length, 0);
   await app.fire(app.$("inv-form"), "submit");
@@ -4293,7 +4293,7 @@ test("指定反方：不写结论，不计入人数，决策材料里单独列�
   const app = await renewalPage([], { records: [...sampleProject().records, round, objected, memo], reviews: { r1: { state: "open", submitted: 2, total: 2, tally } },
     memos: { w1: { dissent: [["opinion", "o1", 1]] } } });
   await app.click("inv-tab", "review");
-  assert.match(content(app), /评审人 1 \/ 1 支持 1反方 1 \/ 1/);
+  assert.match(content(app), /评审人1 \/ 1\s?支持1反方1 \/ 1/);
   assert.doesNotMatch(content(app), /没有在截止前提交/);
   await app.click("inv-memo", "w1");
   assert.match(app.$("dialog").textContent, /没有收到反对意见[\s\S]*指定反方的意见[\s\S]*反方　我\n失败路径：客户可能不续约/);
@@ -4322,7 +4322,7 @@ test("重新论证：先写自己的看法，再看上次的理由和变化", as
   const text = app.$("dialog").textContent;
   assert.match(text, /如果今天第一次看：会，但先做一期[\s\S]*2026-06-30　否决\n当时的理由：客户<b>太少<\/b>[\s\S]*有三家客户 → 有五家客户/);
   assert.doesNotMatch(text, /补贴不变/);
-  assert.match(text, /后来新增：[^\n]*数值 1/);
+  assert.match(text, /后来新增：[^\n]*数值1/);
   fill(app, "conclusion", "conditional");
   fill(app, "reason", "客户多了");
   await app.fire(app.$("inv-form"), "submit");
@@ -4375,7 +4375,7 @@ test("投入计划：分期、条件和合计，投出前条件没有满足要�
   const more = { funding: [{ currency: "CNY", planned: "30000000", reserved: "0", committed: "0", paid: "1200.5" }], conditions: { k1: { outcome: null, window: [], subjects: [], fulfilled: false } } };
   const app = await renewalPage([condition, stage("i1", { conditions: ["k1"], due: "2027-03-31" }), stage("i2", { name: "定金", amount: "1200.5", status: "paid", paidOn: "2026-12-01" })], more, undefined, funding);
   await app.click("inv-tab", "judgement");
-  assert.match(content(app), /投入计划[\s\S]*CNY ?30,000,000 ?0 ?0 ?1,200\.5[\s\S]*定金[\s\S]*第一期 ?30,000,000 CNY ?计划中 ?还有 1 项条件没有满足[\s\S]*设备<b>验收<\/b>（未确认满足）[\s\S]*不会付款/);
+  assert.match(content(app), /投入计划[\s\S]*CNY ?30,000,000 ?0 ?0 ?1,200\.5[\s\S]*定金[\s\S]*第一期 ?30,000,000 CNY ?计划中 ?还有1项条件没有满足[\s\S]*设备<b>验收<\/b>（未确认满足）[\s\S]*不会付款/);
   const shown = name => app.document.querySelector(`#inv-form [name="${name}"]`)?.closest("[data-field]").hidden === false;
   await app.click("inv-edit", "tranche:i1");
   assert.deepEqual(["paidOn", "override"].map(shown), [false, false]);
@@ -4460,11 +4460,11 @@ test("研究分析：对照、计划、估值和调查按服务的结果显示�
   await app.click("inv-tab", "metrics");
   const text = content(app);
   assert.match(text, /第三季度<b>财报<\/b>/);
-  assert.match(text, /39 到 41% ?实际低于指引/);
-  assert.match(text, /公司后来更新为 41\.5%/);
-  assert.match(text, /−2 个百分点/);
-  assert.match(text, /批准时 40%/);
-  assert.match(text, /企业价值 ?1,234,567\.9 亿元/);
+  assert.match(text, /39到41% ?实际低于指引/);
+  assert.match(text, /公司后来更新为41\.5%/);
+  assert.match(text, /−2个百分点/);
+  assert.match(text, /批准时40%/);
+  assert.match(text, /企业价值 ?1,234,567\.9亿元/);
   assert.match(text, /缺少永续增长率，没有当作零/);
   assert.match(text, /SEC 10-Q，2026-10-30/);
   assert.doesNotMatch(text, /没有出处|777/);
@@ -4472,7 +4472,7 @@ test("研究分析：对照、计划、估值和调查按服务的结果显示�
   assert.equal(app.document.querySelector('[data-action="inv-edit"][data-value="preview:p1"]'), null);
   await app.click("inv-tab", "judgement");
   assert.match(content(app), /已达到时间上限/);
-  assert.match(content(app), /SEC 最近一份 10-K/);
+  assert.match(content(app), /SEC 最近一份10-K/);
   assert.match(content(app), /降价幅度未披露/);
   assert.doesNotMatch(content(app), /38\.66/);
   await app.click("inv-history", "");
@@ -4575,11 +4575,11 @@ test("研究分析：批量建项目跳过已有的，中断后不重复建立",
   for (const name of ["metrics", "questions"]) app.document.querySelector(`#inv-form [name="${name}"]`).checked = true;
   list.value = "名称,代码,市场\n云川，688000，A股\nAlpha\tALP\t美股\n海成,00001,香港\nMeta, Inc.,META,美股\n云川，688000，A股";
   await app.fire(list, "input");
-  assert.match(app.$("inv-preview").textContent, /将建立 2 个项目/);
+  assert.match(app.$("inv-preview").textContent, /将建立2个项目/);
   assert.match(app.$("inv-preview").textContent, /已有项目「海成」/);
-  assert.match(app.$("inv-preview").textContent, /第 5 行的币种不是三个字母/);
+  assert.match(app.$("inv-preview").textContent, /第5行的币种不是三个字母/);
   await app.fire(app.$("inv-form"), "submit");
-  assert.match(app.$("dialog").textContent, /已建立 1 个/);
+  assert.match(app.$("dialog").textContent, /已建立1个/);
   await app.fire(app.$("inv-form"), "submit");
   await new Promise(resolve => setTimeout(resolve, 20));
   const created = app.calls.filter(call => call.operation === "investment_create").map(call => call.body);
@@ -4728,7 +4728,7 @@ test("双语资料可切换中文、英文和双语，隐藏的段落仍保留�
   assert.deepEqual(hidden(), [3]);
   assert.ok(app.$("reader-p-1").querySelector("p").classList.contains("reader-other"));
   assert.match(app.$("reader-p-1").textContent, /我的批注/);
-  assert.equal(app.$("reader-progress").textContent, "第 4 段，共 5 段");
+  assert.equal(app.$("reader-progress").textContent, "第4段，共5段");
   await app.click("reader-language", "en");
   assert.deepEqual(hidden(), [2, 4]);
   await app.click("reader-language", "both");
@@ -4752,7 +4752,7 @@ test("版式即时生效并可恢复默认，超出范围的值取最近的可�
   size.value = "99";
   await app.fire(size, "input");
   assert.equal(style("size"), "32px");
-  assert.match(app.$("reader-layout").querySelector('[data-layout-value="size"]').textContent, /32 点/);
+  assert.match(app.$("reader-layout").querySelector('[data-layout-value="size"]').textContent, /32点/);
   await app.click("reader-layout-reset");
   assert.equal(style("size"), "19px");
   // Escape closes the panel, then the reader.
@@ -4981,7 +4981,7 @@ test("所有者在网页邀请、撤回、移除和恢复成员，普通成员�
   await app.connect();
   await app.click("view", "members");
   const text = () => app.$("main-list").textContent;
-  assert.match(text(), /当前成员 · 3 人/);
+  assert.match(text(), /当前成员 · 3人/);
   assert.equal(app.$("main-list").querySelector('[data-action="access-revoke"][data-value="owner"]'), null);
   const form = app.$("invite-form");
   form.querySelector('[name="role"]').value = "guest";
@@ -4999,7 +4999,7 @@ test("所有者在网页邀请、撤回、移除和恢复成员，普通成员�
   await app.click("access-withdraw", "i1");
   assert.deepEqual(callsFor(app, "withdraw"), [{ id: "i1" }]);
   await app.click("access-granted", guestC);
-  assert.match(text(), /给访客的文章[\s\S]*另外共享了 2 篇/);
+  assert.match(text(), /给访客的文章[\s\S]*另外共享了2篇/);
   await app.click("access-revoke", personA);
   assert.deepEqual(callsFor(app, "revoke"), [{ id: personA, rev: 3 }]);
   assert.match(text(), /已移除的成员/);
@@ -5082,13 +5082,13 @@ test("所有者在阅读页共享给指定的人、整个团队，再收回，�
   let asked = "";
   app.confirmWith(message => { asked = message; return false; });
   await submit();
-  assert.match(asked, /共享给 2 人，1 天后失效/);
+  assert.match(asked, /共享给2人，1天后失效/);
   assert.equal(callsFor(app, "share").length, 0);
   app.confirmWith(() => true);
   await submit();
   assert.deepEqual(callsFor(app, "share").at(-1), { id: "mine", rev: 4, scope: "member", members: [personA, guestC], seconds: 86400 });
-  assert.match(app.$("share-state").textContent, /共享给 2 人/);
-  assert.match(app.$("reader-progress").textContent, /第 2 段/);
+  assert.match(app.$("share-state").textContent, /共享给2人/);
+  assert.match(app.$("reader-progress").textContent, /第2段/);
   await app.click("reader-mark", "0");
   assert.equal(callsFor(app, "reading_save").at(-1).rev, 5);
   choose("team");
@@ -5131,7 +5131,7 @@ test("收件人申请注销后，更改共享时不再带上，并说明原因",
   app.confirmWith(() => true);
   elsewhere({ scope: "member", members: [{ id: personB, expires: 1900000000, suspended: true }, { id: "owner", expires: 1900000000 }] });
   await open();
-  assert.match(app.$("share-state").textContent, /共享给 2 人[\s\S]*1 人申请了注销/);
+  assert.match(app.$("share-state").textContent, /共享给2人[\s\S]*1人申请了注销/);
   choose("member");
   await submit();
   assert.deepEqual(callsFor(app, "share").at(-1).members, ["owner"]);
@@ -5330,7 +5330,7 @@ test("精确划线：显示手机的划线和笔记，列表能定位", async ()
   assert.equal(painted("m1"), "两项安排");
   // The column holds the words. The text shows the colour only.
   assert.equal(app.$("reader-side").contains(app.$("reader-marks")), true);
-  assert.match(app.$("reader-marks").textContent, /笔记 1\s*两项安排批注手机上写的\s*改笔记/);
+  assert.match(app.$("reader-marks").textContent, /笔记1\s*两项安排批注手机上写的\s*改笔记/);
   assert.equal(app.$("reader-p-0").querySelector("[data-exact-notes]").textContent, "");
   assert.equal(app.$("reader-marks-toggle").hidden, true);
   // Without the column they stand after the text, and beside the paragraph.
@@ -5339,7 +5339,7 @@ test("精确划线：显示手机的划线和笔记，列表能定位", async ()
   assert.equal(app.$("reader-notes").contains(app.$("reader-marks")), true);
   assert.match(app.$("reader-p-0").querySelector("[data-exact-notes]").textContent, /两项安排批注手机上写的/);
   assert.equal(painted("m1"), "两项安排");
-  assert.equal(app.$("reader-marks-toggle").textContent, "划线 1");
+  assert.equal(app.$("reader-marks-toggle").textContent, "划线1");
   await app.fire(app.$("reader-side-toggle"), "click");
   assert.equal(app.$("reader-side").contains(app.$("reader-marks")), true);
   await app.click("exact-go", "m1");
@@ -5368,7 +5368,7 @@ test("精确划线：选中的文字换算成 Markdown 原文的位置，跨段�
     { paragraph: 2, start: 0, end: 10, quote: "Café 今天开门。", note: "" },
     { paragraph: 3, start: 0, end: 4, quote: "最后一段", note: "" }
   ]);
-  assert.equal(app.$("reader-marks-toggle").textContent, "划线 5");
+  assert.equal(app.$("reader-marks-toggle").textContent, "划线5");
 });
 
 test("精确划线：写笔记、改笔记和删除都写回服务，与个人状态共用版本", async () => {
@@ -5424,7 +5424,7 @@ test("精确划线：没有保存的内容留着，关闭后再打开会补发�
   state.error = 503;
   await select("值得", 3);
   await app.click("exact-mark");
-  assert.match(app.$("reader-marks-toggle").textContent, /划线 1 · 未保存/);
+  assert.match(app.$("reader-marks-toggle").textContent, /划线1 · 未保存/);
   assert.deepEqual(state.marks, {});
   await app.click("close");
   assert.equal(app.$("dialog").open, false);
@@ -5435,7 +5435,7 @@ test("精确划线：没有保存的内容留着，关闭后再打开会补发�
   assert.match(app.$("reader-marks-toggle").textContent, /未保存/);
   state.lose = false;
   await app.click("exact-retry");
-  assert.equal(app.$("reader-marks-toggle").textContent, "划线 1");
+  assert.equal(app.$("reader-marks-toggle").textContent, "划线1");
   assert.equal(Object.keys(state.marks).length, 1);
   assert.equal(patches().at(-1).request, patches().at(-2).request);
   assert.equal(painted(Object.keys(state.marks)[0]), "值得");
@@ -5446,11 +5446,11 @@ test("精确划线：原文改过的位置由本人确认，找不到的列为�
     m1: { ...phoneMark, state: "moved" }, gone: { section: "body", state: "changed", quote: "删掉的话", note: "旧笔记", updatedAt: 1 }
   } });
   await open();
-  assert.equal(app.$("reader-marks-toggle").textContent, "划线 2 · 待核对 2");
+  assert.equal(app.$("reader-marks-toggle").textContent, "划线2 · 待核对2");
   assert.equal(painted("m1"), "两项安排");
   await app.click("exact-confirm", "m1");
   assert.deepEqual(patches().at(-1).set.marksByID.m1, { section: "body", paragraph: 0, start: 9, end: 17, quote: "两项**安排**", note: "手机上写的" });
-  assert.equal(app.$("reader-marks-toggle").textContent, "划线 2 · 待核对 1");
+  assert.equal(app.$("reader-marks-toggle").textContent, "划线2 · 待核对1");
   await app.click("exact-edit", "gone");
   await write("改过的旧笔记");
   await save();
@@ -5533,7 +5533,7 @@ test("精确划线：打开末尾有空行的笔记不算改动", async () => {
   const { app, open, save, patches } = markedReader({ marks: { m1: { ...phoneMark, note: "手机上写的\n" } } });
   await open();
   await app.click("exact-edit", "m1");
-  assert.equal(app.$("reader-marks-toggle").textContent, "划线 1");
+  assert.equal(app.$("reader-marks-toggle").textContent, "划线1");
   await save();
   assert.equal(patches().length, 0);
 });
@@ -5577,7 +5577,7 @@ test("Cloud 所有者看到用量和昵称，能更改上限、判定昵称归�
   await app.connect();
   await app.click("view", "members");
   const list = app.$("main-list");
-  assert.match(list.textContent, /每位成员最多存 2 GB[\s\S]*广场昵称 <b>小云 · 已存 1.5 GB，上限 2 GB/);
+  assert.match(list.textContent, /每位成员最多存2 GB[\s\S]*广场昵称 <b>小云 · 已存1.5 GB，上限2 GB/);
   assert.equal(list.querySelector("b"), null);
   assert.equal(list.querySelector(`[data-action="access-limit"][data-value="${guestC}"]`), null);
   const save = async value => {
@@ -5604,7 +5604,7 @@ test("Cloud 所有者看到用量和昵称，能更改上限、判定昵称归�
   const team = open(false);
   await team.connect();
   await team.click("view", "members");
-  assert.match(team.$("main-list").textContent, /当前成员 · 3 人/);
+  assert.match(team.$("main-list").textContent, /当前成员 · 3人/);
   assert.doesNotMatch(team.$("main-list").textContent, /存储上限|昵称归属|已存/);
 });
 
@@ -5618,7 +5618,7 @@ test("Cloud 成员能查看已用空间，空间已满和昵称被占用时说�
   await app.connect();
   await app.click("view", "profile");
   await app.click("account-storage");
-  assert.match(app.$("feedback").textContent, /已用 5 MB，上限 2 GB/);
+  assert.match(app.$("feedback").textContent, /已用5 MB，上限2 GB/);
 
   const state = publicFixture();
   await state.app.connect();
@@ -5698,7 +5698,7 @@ test("成员选择自己的模型，写小结前说明由谁收费，并带上�
   job.mostCalls = 44;
   await app.click("prepare-retry", "job1");
   assert.match(app.$("dialog").textContent, /由 some\/model 翻译和写小结，费用由模型服务商向你收取/);
-  assert.match(app.$("dialog").textContent, /最多发 44 次模型请求/);
+  assert.match(app.$("dialog").textContent, /最多发44次模型请求/);
   await app.click("retry", "job1");
   assert.deepEqual(callsFor(app, "retry"), [{ id: "job1", model: "some/model" }]);
 });
@@ -5720,7 +5720,7 @@ test("添加代取字幕的电脑时密钥只显示一次，离开或撤销后�
   await app.fire(app.$("relay-form"), "submit");
   assert.deepEqual(callsFor(app, "relay_add"), [{ label: "<b>书房" }]);
   assert.equal(app.$("relay-key").textContent, "relay-secret");
-  assert.match(app.$("main-list").textContent, /<b>书房\s+还没有连上[\s\S]*有 1 期节目在等代取/);
+  assert.match(app.$("main-list").textContent, /<b>书房\s+还没有连上[\s\S]*有1期节目在等代取/);
   await app.click("relay-copy");
   assert.deepEqual(app.copied, ["relay-secret"]);
   await app.click("view", "jobs");
@@ -5750,7 +5750,7 @@ test("书架显示摘要、分类和来源，侧栏的收藏按服务的筛选�
   await app.connect({ stay: true });
   await app.click("view", "shelf");
   assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "", after: "", today: 0 });
-  assert.match(app.$("main-list").textContent, /摘要 a[\s\S]*arXiv[\s\S]*2 条笔记[\s\S]*读过/);
+  assert.match(app.$("main-list").textContent, /摘要 a[\s\S]*arXiv[\s\S]*2条笔记[\s\S]*读过/);
   assert.equal(app.$("main-list").querySelector("h3 b"), null);
   await app.click("shelf-category", "论文");
   await app.fire(app.$("main-list").querySelector('[data-action="shelf-unread"]'), "click");
@@ -5814,11 +5814,11 @@ test("今天先继续阅读，再按天列出最新，推荐和分类在右栏�
   const { app, text } = firstPages();
   await app.connect({ stay: true });
   await app.settle();
-  assert.match(text("main-list"), /\d+ 月 \d+ 日，4 篇未读[\s\S]*今日简报[\s\S]*继续阅读\s*标题 left[\s\S]*最新\s*标题 new[\s\S]*昨天\s*标题 old/);
+  assert.match(text("main-list"), /\d+月\d+日，4篇未读[\s\S]*今日简报[\s\S]*继续阅读\s*标题 left[\s\S]*最新\s*标题 new[\s\S]*昨天\s*标题 old/);
   assert.equal(app.$("main-list").querySelector("progress").getAttribute("value"), "0.4");
   // Neither what stands elsewhere on the page nor the person's own reports.
   assert.doesNotMatch(text("main-list"), /标题 (p1|mine)/);
-  assert.match(text("page-side"), /推荐\s*换一批\s*标题 p1[\s\S]*标题 p3[\s\S]*分类[\s\S]*论文\s*2 篇未读/);
+  assert.match(text("page-side"), /推荐\s*换一批\s*标题 p1[\s\S]*标题 p3[\s\S]*分类[\s\S]*论文\s*2篇未读/);
   await app.click("shelf-others");
   assert.deepEqual(callsFor(app, "home").at(-1).passed.map(item => item.id), ["p1", "p2", "p3"]);
   assert.match(text("main-list"), /标题 p1/);
@@ -5860,10 +5860,10 @@ test("书架写明篇数和未读，可以换顺序，侧栏的每一项是单�
   await app.click("view", "shelf");
   await app.settle();
   const status = () => app.document.querySelector(".page-status span").textContent;
-  assert.equal(status(), "6 篇，5 篇未读");
+  assert.equal(status(), "6篇，5篇未读");
   assert.match(text("page-side"), /最近打开\s*标题 seen[\s\S]*推荐/);
   await app.click("shelf-category", "论文");
-  assert.equal(status(), "3 篇，2 篇未读");
+  assert.equal(status(), "3篇，2篇未读");
   const change = async (name, value) => {
     const select = app.document.querySelector(`[data-shelf-filter="${name}"]`);
     select.value = value;
@@ -5874,7 +5874,7 @@ test("书架写明篇数和未读，可以换顺序，侧栏的每一项是单�
   assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "", after: "", today: 0, category: "论文", sort: "title" });
   await app.click("shelf-shared");
   assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "", after: "", today: 0, owned: "others" });
-  assert.deepEqual([app.$("workspace-title").textContent, status()], ["与我共享", "1 篇"]);
+  assert.deepEqual([app.$("workspace-title").textContent, status()], ["与我共享", "1篇"]);
   assert.equal(app.document.querySelector(".shelf-tabs"), null);
   // Narrowed by a category it stays the same page.
   await change("category", "论文");
@@ -5904,14 +5904,14 @@ test("在任何页面都能搜索；今日简报是单独一页；服务没有�
   broken = false;
   await app.click("shelf-brief");
   assert.deepEqual(Object.keys(callsFor(app, "brief")[0]), ["today"]);
-  assert.match(text("main-list"), /今天更新了 3 篇[\s\S]*2 篇没读[\s\S]*标题 lead/);
+  assert.match(text("main-list"), /今天更新了3篇[\s\S]*2篇没读[\s\S]*标题 lead/);
   assert.equal(app.$("navigation").querySelector('[aria-current="page"]').dataset.value, "today");
   await app.click("view", "jobs");
   app.$("shelf-query").value = "电力";
   await app.fire(app.$("shelf-form"), "submit");
   assert.equal(app.$("workspace-title").textContent, "书架");
   assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "电力", after: "", today: 0 });
-  assert.match(app.document.querySelector(".page-status").textContent, /「电力」，6 篇/);
+  assert.match(app.document.querySelector(".page-status").textContent, /「电力」，6篇/);
 });
 
 test("书架空着时给三个入口，写随手记可以直接开始", async () => {
@@ -6290,7 +6290,7 @@ test("收录网页链接一步完成，含节目时先看计划", async () => {
   await settle();
   assert.deepEqual(callsFor(app, "subscription_plan")[0].selected, ["c0", "c1"]);
   assert.deepEqual(callsFor(app, "subscription_start"), [{ plan: "p1" }]);
-  assert.match(app.$("feedback").textContent, /已收录 1 篇。1 个链接没有抓到/);
+  assert.match(app.$("feedback").textContent, /已收录1篇。1个链接没有抓到/);
   await app.fire(app.$("capture"), "click");
   app.$("clip-form").querySelector('[name="urls"]').value = "https://www.youtube.com/watch?v=abcdefghijk";
   await app.fire(app.$("clip-form"), "submit");
@@ -6317,7 +6317,7 @@ test("文章收录后由自己选的模型整理，先说明费用，也可以�
   await app.fire(box, "change");
   await app.click("preview");
   assert.equal(callsFor(app, "subscription_plan")[0].organize, true);
-  assert.match(app.$("dialog").textContent, /1 篇文章收录后由 some\/model 写小结，外文同时翻译，费用由模型服务商向你收取/);
+  assert.match(app.$("dialog").textContent, /1篇文章收录后由 some\/model 写小结，外文同时翻译，费用由模型服务商向你收取/);
   const wish = app.$("organize-articles");
   wish.checked = false;
   await app.fire(wish, "change");
@@ -6558,7 +6558,7 @@ test("收录没有回音时，再点一次沿用同一计划", async () => {
   await settle();
   assert.deepEqual(callsFor(app, "subscription_clip").map(call => call.urls), [["https://a.invalid/x%7Cy", "https://a.invalid/2"]]);
   assert.equal(callsFor(app, "subscription_start").length, 2);
-  assert.match(app.$("feedback").textContent, /已收录 1 篇/);
+  assert.match(app.$("feedback").textContent, /已收录1篇/);
 });
 
 test("只显示一次的邀请码还在页面上时，后退先确认", async () => {
@@ -6638,7 +6638,7 @@ test("复盘提问：先核对内容和模型才发送，回答带原段编号�
   await selectReview(app);
   await ask();
   assert.equal(callsFor(app, "review_ask").length, 0);
-  assert.match(app.$("dialog").textContent, /some\/model.*费用由服务商向你收取.*成本怎么变？.*选材 1 段/s);
+  assert.match(app.$("dialog").textContent, /some\/model.*费用由服务商向你收取.*成本怎么变？.*选材1段/s);
   await app.click("answer-send");
   await settle();
   const [sent] = callsFor(app, "review_ask");
@@ -6744,7 +6744,7 @@ test("回答存为报告：回复丢失后重试不重复，书架里能回到�
   assert.equal(state.reports.length, 2);
   assert.deepEqual(state.reports[0], state.reports[1]);
   const [{ id, body, sources }] = state.reports;
-  assert.match(body, /单价会下降\[1\]。[^]*## 依据[^]*\[1\] [^]*第 2 段[^]*> 完整引用/);
+  assert.match(body, /单价会下降\[1\]。[^]*## 依据[^]*\[1\] [^]*第2段[^]*> 完整引用/);
   assert.equal(sources.length, 1);
   state.sources = [{ state: "current", kind: "doc", id: "example", title: "甲", rev: 3, section: "body", paragraph: 1, quote: "完整引用" }, { state: "unavailable" }];
   await app.click("report-open");
@@ -6783,7 +6783,7 @@ test("按关键词找段落并加入，整篇加入复盘", async () => {
   await app.click("reader-pick-all");
   await app.click("close");
   await openReview(app);
-  assert.match(reviewText(app), /本次选材 · 3 段/);
+  assert.match(reviewText(app), /本次选材 · 3段/);
 });
 
 test("回答自动保存时丢了回执，改动后仍能接着保存", async () => {
@@ -7023,10 +7023,10 @@ test("播客和会议先列节目，点开只看这一档，再回到全部", as
   await app.click("view", "shelf");
   assert.equal(app.document.querySelector(".series"), null);
   await app.click("shelf-category", "播客");
-  assert.match(app.document.querySelector(".series").textContent, /节目 1 档.*节目甲.*12 期/s);
+  assert.match(app.document.querySelector(".series").textContent, /节目 1档.*节目甲.*12期/s);
   await app.click("shelf-series", "节目甲");
   assert.deepEqual([callsFor(app, "shelf").at(-1).category, callsFor(app, "shelf").at(-1).source], ["播客", "节目甲"]);
-  assert.match(app.document.querySelector(".series-head").textContent, /节目甲 共 12 期/);
+  assert.match(app.document.querySelector(".series-head").textContent, /节目甲 共12期/);
   await app.click("shelf-series", "");
   assert.equal(callsFor(app, "shelf").at(-1).source, undefined);
   await app.click("shelf-series", "节目甲");
@@ -7247,7 +7247,7 @@ test("本周复盘摘录自己的资料，每周一篇，原文里的符号不�
   assert.notEqual(puts[0].id, puts[1].id);
   assert.match(title, /^周复盘：\d{4}年\d{1,2}月\d{1,2}日$/);
   assert.equal(category, "报告");
-  assert.match(body, /本周共收录或修改 2 篇[\s\S]*## 信息 · 1 篇\n\n### \\# \[标题\]\n\n1\\. &lt;b>摘要[\s\S]*## 播客 · 1 篇\n\n### 第二篇/);
+  assert.match(body, /本周共收录或修改2篇[\s\S]*## 信息 · 1篇\n\n### \\# \[标题\]\n\n1\\. &lt;b>摘要[\s\S]*## 播客 · 1篇\n\n### 第二篇/);
   assert.doesNotMatch(body, /旧报告/);
   await app.click("close");
   written = [labelled("w", { category: "报告", title })];
@@ -7298,7 +7298,7 @@ test("PDF 的文字按段落合起来，不当作 Markdown，读不了时说明�
   const read = context.createPdfText({ load: async () => ({ GlobalWorkerOptions: {}, getDocument: () => ({ promise: fail ? Promise.reject(fail) : Promise.resolve(file()), destroy: () => destroyed++ }) }) });
   const seen = [];
   const found = await read(new Uint8Array(), (...step) => seen.push(step.join("/")));
-  assert.equal(found.body, "## 第 1 页\n\n标题\n\n数据中心正在争夺稳定的电力。\n\nThe supply of \\*power\\* grows\n\n\\# 1\n\n见 <https://a.invalid/b_c.html>，d\\_e\n\n## 第 3 页\n\n第二栏接着\n\n上一栏继续\n");
+  assert.equal(found.body, "## 第1页\n\n标题\n\n数据中心正在争夺稳定的电力。\n\nThe supply of \\*power\\* grows\n\n\\# 1\n\n见 <https://a.invalid/b_c.html>，d\\_e\n\n## 第3页\n\n第二栏接着\n\n上一栏继续\n");
   assert.deepEqual([found.title, found.pages, found.read, found.empty, seen.at(-1)], ["", 3, 3, 1, "3/3"]);
   assert.equal(await read(new Uint8Array(), undefined, () => true), null);
   pages = [[]];
@@ -7327,7 +7327,7 @@ test("PDF 转过的页面、表格、列表和断开的词都分得清，载入�
   const asked = [];
   const read = context.createPdfText({ load: async again => { asked.push(again); return { GlobalWorkerOptions: {}, getDocument: () => ({ destroy() {}, promise: worker ?
     Promise.reject(new Error('Setting up fake worker failed: "x".')) : Promise.resolve({ numPages: 1, getPage: async () => ({ getTextContent: async () => ({ items }), cleanup() {} }), getMetadata: async () => ({ info: { Title: title } }) }) }) }; } });
-  const body = async () => (await read(new Uint8Array())).body.replace("## 第 1 页\n\n", "").trim();
+  const body = async () => (await read(new Uint8Array())).body.replace("## 第1页\n\n", "").trim();
   items = [at("full line one", 50, 700, 400, true, true), at("goes on", 50, 688, 400, true, true), at("Another paragraph", 50, 640, 400, true, true)];
   assert.equal(await body(), "full line one goes on\n\nAnother paragraph");
   items = [at("Year", 50, 700, 30), at("Cost", 400, 700, 50, true), at("2023", 50, 688, 30), at("300", 400, 688, 50, true)];
@@ -7390,7 +7390,7 @@ test("阅读页：笔记超过 4 条先列 3 条，整段批注也列出，窄�
   assert.equal(rows(), 5);
   await app.click("exact-all");
   await app.click("reader-mark", "2");
-  assert.match(app.$("reader-remarks").textContent, /整段批注 1/);
+  assert.match(app.$("reader-remarks").textContent, /整段批注1/);
   await app.fire(app.$("reader-side-toggle"), "click");
   assert.equal(app.$("reader-notes").contains(app.$("reader-remarks")), true);
   assert.equal(rows(), 5);
@@ -7495,13 +7495,13 @@ function lookingBack(state = {}) {
 test("复盘四页：概览、读书笔记、复盘报告和主题，划线能回到原文", async () => {
   const { app, open, list, settle } = lookingBack();
   await open();
-  assert.match(list(), /近 7 天，阅读 2 篇，划线 5 处.*电网.*共 4 处.*往期划线换一条第一句划线/);
+  assert.match(list(), /近7天，阅读2篇，划线5处.*电网.*共4处.*往期划线换一条第一句划线/);
   await app.click("lookback-next");
   assert.match(list(), /第二句 划线|第二句 <b>划线<\/b>/);
   assert.equal(app.$("main-list").querySelector(".old-quote b"), null);
   await app.click("lookback-tab", "notes");
   await settle();
-  assert.match(list(), /2 篇，2 处划线.*文章d1.*第一句划线批注我的批注/);
+  assert.match(list(), /2篇，2处划线.*文章d1.*第一句划线批注我的批注/);
   await app.click("lookback-more");
   await settle();
   assert.match(list(), /文章d1.*文章d2.*整篇备注/);
@@ -7547,7 +7547,7 @@ test("主题：合并后能撤销，不是同一个和分类只改自己的偏�
   await settle();
   const [merge] = callsFor(app, "topic_merge");
   assert.deepEqual([merge.gone, merge.into], ["电网技术", "电网"]);
-  assert.match(list(), /已把「电网技术」合并到「电网」，改动 1 篇/);
+  assert.match(list(), /已把「电网技术」合并到「电网」，改动1篇/);
   await app.click("lookback-undo");
   await settle();
   assert.deepEqual(callsFor(app, "topic_restore")[0].items, [{ kind: "doc", id: "d1", tags: ["电网技术"] }]);
@@ -7561,11 +7561,11 @@ test("提问：先列出资料，去掉的不发送，点发送才交给模型�
   assert.equal(app.$("workspace-title").textContent, "提问");
   assert.equal(callsFor(app, "review_find")[0].question, "电网为什么重要？");
   assert.equal(callsFor(app, "review_ask").length, 0);
-  assert.match(list(), /将发送的资料.*2 篇，2 段.*发送给 OpenRouter 的 some\/model/);
+  assert.match(list(), /将发送的资料.*2篇，2段.*发送给 OpenRouter 的 some\/model/);
   await material(0, false);
-  assert.match(list(), /1 篇，1 段/);
+  assert.match(list(), /1篇，1段/);
   await material(app.document.querySelectorAll("[data-material]").length - 1, true);
-  assert.match(list(), /2 篇，2 段/);
+  assert.match(list(), /2篇，2段/);
   const shown = [...app.document.querySelectorAll(".material b")].map(el => el.textContent);
   await app.click("answer-ask");
   await settle();
@@ -7628,7 +7628,7 @@ test("提问：新问题重新找资料，打开别的提问不带来去掉的�
   await settle();
   await ask("第二个问题");
   assert.deepEqual(callsFor(app, "review_find").map(call => call.question), ["第一个问题", "第二个问题"]);
-  assert.match(list(), /2 篇，2 段/);
+  assert.match(list(), /2篇，2段/);
   assert.equal(app.document.querySelectorAll("[data-material]").length, 2);
 });
 
@@ -7719,7 +7719,7 @@ test("节目开头的信息：标题下面说过的不再显示，其余放到�
   const of = (list, episode = true) => { const found = view.opening(list, { updated, source: "某节目", episode }); return JSON.parse(JSON.stringify([[...found.told], found.after])); };
   assert.deepEqual(of(["发表于：2026-12-02", "> 介绍", "原网页：https://a.example/1", "正文。"]), [[0], [1, 2]]);
   assert.deepEqual(of(["发表于：2026-12-02 · 时长：1:00:00", "正文。"]), [[], [0]]);
-  assert.deepEqual(of(["- 时长：约 0:00\n- 播出时间：2026-12-02", "- 说明：本文由 AI 整理", "## 小结", "正文。"]), [[0], [1]]);
+  assert.deepEqual(of(["- 时长：约0:00\n- 播出时间：2026-12-02", "- 说明：本文由 AI 整理", "## 小结", "正文。"]), [[0], [1]]);
   for (const list of [["> 一句引语", "正文。"], ["- 第一点\n- 第二点", "正文。"], ["正文。", "发表于：2026-12-02"]]) assert.deepEqual(of(list), [[], []]);
   assert.deepEqual(of(["- 作者：小林", "正文。"], false), [[], []]);
 });
@@ -7727,7 +7727,7 @@ test("节目开头的信息：标题下面说过的不再显示，其余放到�
 test("划线排版：文章开头的来源和时间并进标题下面的一行", () => {
   const view = layoutView();
   assert.deepEqual({ ...view.sourceLines("- 来源：示例来源\n- 发布时间：2026年11月30日，19:14（UTC+1）\n- 收录时间：2025-12-02", 2026) },
-    { source: "示例来源", address: "", published: "11 月 30 日", collected: "2025 年 12 月 2 日" });
+    { source: "示例来源", address: "", published: "11月30日", collected: "2025年12月2日" });
   assert.equal(view.sourceLines("- 来源：[示例](https://example.com/a)", 2026).address, "https://example.com/a");
   assert.equal(view.sourceLines("- 来源：样例\n- 作者：某人", 2026), null);
   assert.deepEqual([view.sourceLines("- 来源：https://example.com/a", 2026).source, view.sourceLines("- 来源：某站 [原文](https://example.com/a)", 2026)], ["example.com", null]);
@@ -7754,7 +7754,7 @@ test("节目页写总结：先给出模型、次数和费用，确认后才开�
   await app.click("digest-plan", JSON.stringify(["topic", false]));
   assert.equal(callsFor(app, "digest_plan").length, 0);
   await app.click("digest-plan", JSON.stringify(["show", false]));
-  assert.match(app.$("dialog").textContent, /claude-sonnet-5-5.*调用 1 次.*\$0\.0724.*旧稿进废纸篓/s);
+  assert.match(app.$("dialog").textContent, /claude-sonnet-5-5.*调用1次.*\$0\.0724.*旧稿进废纸篓/s);
   assert.equal(callsFor(app, "digest_start").length, 0);
   await app.click("digest-start");
   assert.deepEqual(callsFor(app, "digest_start"), [{ category: "播客", source: "节目甲", kind: "show", plan: "mark" }]);

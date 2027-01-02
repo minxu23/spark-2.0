@@ -134,7 +134,7 @@ struct InformationCompatibilityTests {
             #expect(part.contains("SAMPLE COUNT 42"))
             return "样本数为 42。"
         }
-        #expect(requestCount == 1 && result == "样本数为 42。")
+        #expect(requestCount == 1 && result == "样本数为42。")
     }
 
     private func rss(_ body: String, article: URL) -> Data {

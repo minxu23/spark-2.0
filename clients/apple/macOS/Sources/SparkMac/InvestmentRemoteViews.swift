@@ -13,7 +13,7 @@ struct InvestmentDrafts: View {
         let drafts = store.drafts(entry.id)
         if !drafts.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                Text("\(drafts.count) 份草稿还没有提交").fontWeight(.semibold)
+                Text("\(drafts.count)份草稿还没有提交").fontWeight(.semibold)
                 Text("提交时会重新核对版本。草稿不写入磁盘，退出 Spark 后不再保留。").font(.caption).foregroundStyle(Theme.muted)
                 ForEach(drafts) { draft in
                     VStack(alignment: .leading, spacing: 5) {
@@ -26,7 +26,7 @@ struct InvestmentDrafts: View {
                                 let mine = InvestmentRecord(type: change.type, id: change.id, rev: change.base + 1, at: 0, author: entry.me, seq: 0, data: data)
                                 ForEach(InvestmentHistory.differences(mine, current, in: entry), id: \.self) { Text($0).font(.callout).textSelection(.enabled) }
                                 if draft.conflict, let current, current.rev != change.base {
-                                    Text(entry.name(current.author) + "在 " + InvestmentLabel.date(current.at, in: entry.project.info.zone) + " 改过这一条，现在是：")
+                                    Text(entry.name(current.author) + "在" + InvestmentLabel.date(current.at, in: entry.project.info.zone) + "改过这一条，现在是：")
                                         .font(.callout).foregroundStyle(Theme.gold)
                                     ForEach(InvestmentHistory.differences(current, mine, in: entry), id: \.self) { Text($0).font(.callout).textSelection(.enabled) }
                                 }
@@ -82,7 +82,7 @@ struct InvestmentTrackingLine: View {
     let zone: TimeZone
     var body: some View {
         Text([item.track.keywords.isEmpty ? "全部条目" : "关键词：" + item.track.keywords.joined(separator: "、"),
-              item.checked == 0 ? "尚未成功检查" : "最后成功检查 " + InvestmentLabel.date(item.checked, in: zone),
+              item.checked == 0 ? "尚未成功检查" : "最后成功检查" + InvestmentLabel.date(item.checked, in: zone),
               item.interval == 0 ? "仅手动检查" : nil].compactMap { $0 }.joined(separator: "　·　"))
             .font(.caption).foregroundStyle(Theme.muted)
     }
@@ -132,7 +132,7 @@ struct InvestmentTrackForm: View {
     private func save() {
         var words: [String] = []
         for word in keywords.split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }) where !word.isEmpty && !words.contains(word) { words.append(word) }
-        guard words.count <= 20, words.allSatisfy({ $0.count <= 60 }) else { error = "最多 20 个关键词，每个不超过 60 字。"; return }
+        guard words.count <= 20, words.allSatisfy({ $0.count <= 60 }) else { error = "最多20个关键词，每个不超过60字。"; return }
         let id = track?.source ?? source
         let name = track?.name ?? sources?.first { $0.id == id }?.name ?? ""
         saving = true
@@ -206,7 +206,7 @@ struct InvestmentMembersForm: View {
         let chosen = (people ?? []).filter { !$0.access.isEmpty }
         guard chosen.filter({ $0.access == "lead" }).count == 1 else { error = "请指定一位负责人。"; return }
         guard !chosen.contains(where: { $0.access == "read" && $0.duties.contains("recorder") }) else { error = "只读的参与人不能担任决议记录人。"; return }
-        guard chosen.allSatisfy({ $0.name.unicodeScalars.count <= 40 }) else { error = "姓名不能超过 40 字。"; return }
+        guard chosen.allSatisfy({ $0.name.unicodeScalars.count <= 40 }) else { error = "姓名不能超过40字。"; return }
         saving = true
         error = ""
         Task {
@@ -237,7 +237,7 @@ struct InvestmentExportSheet: View {
         InvestmentFrame("导出项目", error: error) {
             Text("会生成一个压缩包。解压后把里面的文件夹放进资料库的「研究项目」目录，就能在 Mac 本机打开。")
             if let preview {
-                Text("包含 \(preview.records ?? 0) 条记录和 \(preview.materials ?? 0) 份材料的正文。")
+                Text("包含\(preview.records ?? 0)条记录和\(preview.materials ?? 0)份材料的正文。")
                 if !preview.excluded.isEmpty {
                     Text("以下材料不会带上正文：").fontWeight(.medium)
                     ForEach(Array(preview.excluded.enumerated()), id: \.offset) { _, item in
@@ -306,10 +306,10 @@ struct InvestmentProfile: View {
             Text("只影响以后放入个人项目的材料。Team 里可以加入参与人的项目默认不允许。").font(.caption).foregroundStyle(Theme.muted)
             if !orphans.isEmpty {
                 Text("缺少负责人的研究项目").font(.headline).padding(.top, 14)
-                Text("有 \(orphans.count) 个项目的负责人已离开。为保护内容，这里不显示项目名称。").foregroundStyle(Theme.muted)
+                Text("有\(orphans.count)个项目的负责人已离开。为保护内容，这里不显示项目名称。").foregroundStyle(Theme.muted)
                 ForEach(orphans, id: \.item.id) { row in
                     HStack {
-                        Text("项目 " + row.item.project.prefix(8) + "，\(row.item.participants.count) 位参与人")
+                        Text("项目 " + row.item.project.prefix(8) + "，\(row.item.participants.count)位参与人")
                         Spacer()
                         if !row.item.participants.isEmpty {
                             Picker("新的负责人", selection: Binding(get: { chosen[row.item.id] ?? "" }, set: { chosen[row.item.id] = $0 })) {

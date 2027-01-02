@@ -130,7 +130,7 @@ extension ShelfPage {
                 Text(hasMeetingFilters ? "演讲" : "最近收录").font(.system(size: 18, weight: .bold))
                 Spacer()
                 if hasMeetingFilters {
-                    Text("\(rows.count) 篇").foregroundStyle(Theme.muted)
+                    Text("\(rows.count)篇").foregroundStyle(Theme.muted)
                 } else {
                     link("全部演讲") { change { $0.mode = "演讲" } }
                 }
@@ -142,7 +142,7 @@ extension ShelfPage {
             HStack {
                 Text("近期会议").font(.system(size: 18, weight: .bold))
                 Spacer()
-                link("全部 \(index.editions.count) 场") { change { $0.mode = "封面" } }
+                link("全部\(index.editions.count)场") { change { $0.mode = "封面" } }
             }.padding(.bottom, 16)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 92, maximum: 150), spacing: 16)], spacing: 18) {
                 ForEach(index.editions.prefix(4)) { meetingTile($0, index) }

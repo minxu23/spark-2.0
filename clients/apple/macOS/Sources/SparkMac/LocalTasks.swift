@@ -471,7 +471,7 @@ enum LocalTasks {
             record?(reported)
         }
         if failures==1,let conflict {throw conflict}
-        if failures>0 {throw LibraryWriter.Failure("有 \(failures) 期音频未下载，可重新刷新。"+(reason ?? ""))}
+        if failures>0 {throw LibraryWriter.Failure("有\(failures)期音频未下载，可重新刷新。"+(reason ?? ""))}
         return count
     }
 
@@ -1094,7 +1094,7 @@ enum LocalTasks {
                         currentLibrary=try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:currentLibrary)
                         index=EpisodeIndex(currentLibrary)
                     }
-                    message="自动检查 · 新增 \(max(added,shelf.stored)) · 收进书架 \(shelf.stored) · 待选 \(shelf.rows.pendingIDs.count) · 字幕收录 \(stored)"
+                    message="自动检查 · 新增\(max(added,shelf.stored)) · 收进书架\(shelf.stored) · 待选\(shelf.rows.pendingIDs.count) · 字幕收录\(stored)"
                 } else if feed.isYouTube && update==nil {
                     let items: [FeedParser.Entry]
                     if let videoEntries {
@@ -1115,7 +1115,7 @@ enum LocalTasks {
                         currentLibrary=try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:currentLibrary)
                         index=EpisodeIndex(currentLibrary)
                     }
-                    message=shelf.stored==0 ? list.summary : "新发现 \(list.added) · 收进书架 \(shelf.stored) · 待选 \(shelf.rows.pendingIDs.count) · 已收录 \(list.existing)"
+                    message=shelf.stored==0 ? list.summary : "新发现\(list.added) · 收进书架\(shelf.stored) · 待选\(shelf.rows.pendingIDs.count) · 已收录\(list.existing)"
                 } else {
                     let n:Int
                     let priorRows=(results[feed.id] ?? []).filter {
@@ -1141,10 +1141,10 @@ enum LocalTasks {
                     }
                     let unresolved=results[feed.id]?.filter{$0.error != nil}.count ?? 0
                     if unresolved > 0 {
-                        let prefix=n > 0 ? "新增 "+String(n)+" 篇，":""
-                        message=prefix+"仍有 "+String(unresolved)+" 期音频未保存，可继续重试。"
+                        let prefix=n > 0 ? "新增"+String(n)+"篇，":""
+                        message=prefix+"仍有"+String(unresolved)+"期音频未保存，可继续重试。"
                     } else {
-                        message=n==0 ? "已是最新":"新增 "+String(n)+" 篇"
+                        message=n==0 ? "已是最新":"新增"+String(n)+"篇"
                     }
                 }
                 guard authorized() else {return}
@@ -1179,7 +1179,7 @@ enum LocalTasks {
                     guard authorized() else {return}
                     let count = try await Transcription.scan(updated,mode:plan.speakerMode,authorized:authorized)
                     guard authorized() else {return}
-                    log.insert("新增 \(count) 份文字记录",at:0)
+                    log.insert("新增\(count)份文字记录",at:0)
                 }
             } catch {
                 guard authorized() else {return}

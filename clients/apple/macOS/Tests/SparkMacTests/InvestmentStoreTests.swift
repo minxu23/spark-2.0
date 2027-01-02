@@ -341,7 +341,7 @@ struct InvestmentStoreTests {
         try await f.store.write(id, Self.basics)
         try await f.store.write(id, [
             figure(2, "39"), figure(3, "38"),
-            .init("evidence", "e1", ["material": "m1", "position": #require(InvestmentPassage.locate("上年同期为 41%", in: material.text)), "nature": "disclosed"]),
+            .init("evidence", "e1", ["material": "m1", "position": #require(InvestmentPassage.locate("上年同期为41%", in: material.text)), "nature": "disclosed"]),
             .init("link", "l1", ["evidence": "e1", "target": ["type": "observation", "id": "q3"], "relation": "supports"]),
             .init("link", "l2", ["evidence": "e1", "target": ["type": "thesis", "id": "t1"], "relation": "opposes"]),
             .init("event", "v1", ["title": "第四季度财报", "date": "2027-02-20", "status": "expected"]),
@@ -367,7 +367,7 @@ struct InvestmentStoreTests {
         try await f.store.track(id, source: "gone", name: "行业新闻", keywords: ["云川"], enabled: true)
         try await f.store.write(id, [.init("suggestion", "g1", [
             "proposal": ["type": "thesis", "statement": "降价会持续压低毛利率"], "material": "m1", "state": "pending", "model": "模拟模型", "cost": "$0.002",
-            "position": #require(InvestmentPassage.locate("上年同期为 41%", in: material.text))
+            "position": #require(InvestmentPassage.locate("上年同期为41%", in: material.text))
         ])])
         for choice in AppPalette.allCases {
             PaletteSelection.app.value = choice
@@ -450,7 +450,7 @@ struct InvestmentStoreTests {
         try await f.store.write(id, [.init("investigation", "i1", base: 1, plan.setting("state", "approved"))])
         try await f.store.write(id, [.init("investigation", "i1", base: 2, plan.setting("state", "running"))])
         let done = [steps[0].setting("state", "done"), steps[1].setting("state", "failed").setting("note", "SEC 暂时无法访问（HTTP 503）。"), steps[2]]
-        let position = try #require(InvestmentPassage.locate("上年同期为 41%", in: text))
+        let position = try #require(InvestmentPassage.locate("上年同期为41%", in: text))
         try await f.store.write(id, [
             .init("investigation", "i1", base: 3, plan.setting("state", "paused").setting("steps", .list(done)).setting("elapsed", 95).setting("cost", "0.0123")
                 .setting("reason", "第 2 步没有完成：SEC 暂时无法访问（HTTP 503）。")),
@@ -463,7 +463,7 @@ struct InvestmentStoreTests {
         let answer = #"{"filings":{"recent":{"accessionNumber":["0000320193-26-000002"],"filingDate":["2026-10-30"],"reportDate":["2026-09-26"],"form":["10-K"],"primaryDocument":["a.htm"]}}}"#
         f.store.setWatch(id, true)
         await f.store.checkFilings(id, sec: InvestmentSEC { _ in (Data(answer.utf8), 200) })
-        #expect(try f.store.newFiling(#require(f.store.entry(id))) == "公司在 2026-10-30 向 SEC 申报了新的 10-K。")
+        #expect(try f.store.newFiling(#require(f.store.entry(id))) == "公司在2026-10-30向 SEC 申报了新的10-K。")
         for choice in AppPalette.allCases {
             PaletteSelection.app.value = choice
             for dark in [false, true] {

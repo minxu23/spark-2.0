@@ -72,7 +72,7 @@ extension LibraryJobs {
                 for (index, topic) in topics.enumerated() {
                     if Task.isCancelled || !service.permits(fresh.location) || workspace.jobs !== self { break }
                     if paused { failures[topic.id] = "YouTube 已暂停，没有处理"; continue }
-                    guard let row = rows[topic.id] else { failures[topic.id] = "1.0 已把它记为没有内容"; continue }
+                    guard let row = rows[topic.id] else { failures[topic.id] = "1.0已把它记为没有内容"; continue }
                     guard row.selectable else { skipped += 1; collected.insert(topic.id); continue }
                     let suffix = " \(index + 1) / \(topics.count)　" + topic.title
                     importProgress = "正在收录" + suffix
@@ -100,7 +100,7 @@ extension LibraryJobs {
                         }
                     }
                 }
-                importSummary = (Task.isCancelled ? "已停止 · " : "") + "\(name)：已收录 \(collected.count - skipped) · 原来就有 \(skipped) · 未完成 \(failures.count)"
+                importSummary = (Task.isCancelled ? "已停止 · " : "") + "\(name)：已收录\(collected.count - skipped) · 原来就有\(skipped) · 未完成\(failures.count)"
                 log.insert(importSummary, at: 0)
                 saveStatus()
                 // Shows what was saved, also after stopping.
@@ -224,7 +224,7 @@ struct MeetingSummary: Sendable {
         blocks.append("## 分主题看点")
         for theme in themes { blocks += ["### " + line(theme.name), line(theme.text), links(theme.topics).map { "- " + $0 }.joined(separator: "\n")] }
         let day = date.formatted(.iso8601.year().month().day())
-        blocks.append("> 依据 \(topics.count) 个议题的小结生成，模型 \(model)，\(day)。没有逐字核对原文。")
+        blocks.append("> 依据\(topics.count)个议题的小结生成，模型 \(model)，\(day)。没有逐字核对原文。")
         return blocks.joined(separator: "\n\n")
     }
 
@@ -314,7 +314,7 @@ extension LibraryJobs {
         guard (target.provider == .local ? nil : target) == approval else { importSummary = "模型已变化，请重新确认。"; return }
         guard !target.model.isEmpty else { importSummary = "请在「我的 → 助手与模型」填写深度研究与报告的模型名称。"; return }
         guard summary.topics.count >= 2, summary.topics.count <= room.topics, let folder = MeetingSummary.folder(summary.topics) else {
-            importSummary = "请选 2 至 \(room.topics) 个有小结的议题。"
+            importSummary = "请选2至\(room.topics)个有小结的议题。"
             return
         }
         busy = true

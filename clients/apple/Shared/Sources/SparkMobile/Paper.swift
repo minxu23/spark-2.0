@@ -47,7 +47,7 @@ enum Paper {
     static func line(_ authors: [String]) -> String? {
         let names = authors.compactMap(ArticleFacts.name)
         for count in stride(from: min(5, names.count), to: 0, by: -1) {
-            let line = names.prefix(count).joined(separator: "、") + (count < names.count ? " 等 \(names.count) 人" : "")
+            let line = names.prefix(count).joined(separator: "、") + (count < names.count ? " 等\(names.count)人" : "")
             if let line = ArticleFacts.name(line) { return line }
         }
         return nil
@@ -303,7 +303,7 @@ enum Paper {
 
     private static let mostKept = 8 * 1024 * 1024
     /// The same words as on Android.
-    private static func unkept(_ data: Data, keepLargePDF: Bool) -> String { !keepLargePDF && isPDF(data) && data.count > mostKept ? "\n\n> PDF 超过 8 MB，没有存为附件。" : "" }
+    private static func unkept(_ data: Data, keepLargePDF: Bool) -> String { !keepLargePDF && isPDF(data) && data.count > mostKept ? "\n\n> PDF 超过8 MB，没有存为附件。" : "" }
 
     /// The file itself stays beside its text when a service would take it as well.
     private static func kept(_ data: Data, name: String, keepLargePDF: Bool) -> [(name: String, data: Data)] {

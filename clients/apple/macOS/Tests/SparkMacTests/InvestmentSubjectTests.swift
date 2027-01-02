@@ -238,7 +238,7 @@ struct InvestmentSubjectTests {
         try await f.write(from("e0", "m1"))
         #expect(try f.project.interviews == nil)
         try await f.write(from("e1", "m1", ["informant": "customer"]), from("e2", "m1", ["informant": "customer"]), from("e3", "m1", ["informant": "customer", "subject": "客户乙"]), from("e4", "m2"))
-        #expect(try f.project.interviews == "访谈来源　已买的客户 2 · 没买的客户 0 · 前员工 0 · 同行 0 · 专家 0 · 公司自己 0 · 未注明 1")
+        #expect(try f.project.interviews == "访谈来源　已买的客户2 · 没买的客户0 · 前员工0 · 同行0 · 专家0 · 公司自己0 · 未注明1")
     }
 
     /// A Mac from before this batch can delete what an outlook names, or the only subject. What is left has to stay readable.

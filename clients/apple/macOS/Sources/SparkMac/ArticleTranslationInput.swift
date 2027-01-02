@@ -98,7 +98,7 @@ struct ArticleTranslationInput {
             for (batchIndex,batch) in batches.enumerated() {
                 try Task.checkCancellation()
                 try await check()
-                await progress("正在补中文翻译 \(batchIndex + 1) / \(batches.count)")
+                await progress("正在补中文翻译\(batchIndex + 1) / \(batches.count)")
                 let prompt = "{" + batch.replacingOccurrences(of:"\n",with:",") + "}"
                 let key = TranslationRetries.Key(scope:scope, prompt:Data(SHA256.hash(data:Data(prompt.utf8))))
                 let cached = await TranslationRetries.shared.lookup(key)

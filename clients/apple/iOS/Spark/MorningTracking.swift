@@ -50,7 +50,7 @@ struct MorningTracking: View {
         let latest = rows.compactMap(\.checked).max()
         StudyLabel(text: latest.map { "上次成功检查 · " + $0.dayWords + " " + $0.clockWords } ?? "来源检查")
         StudyTitle(text: rows.isEmpty ? "尚未添加订阅来源" :
-            complete == rows.count ? "\(complete) 个来源已检查" : "今天已检查 \(complete) / \(rows.count) 个来源")
+            complete == rows.count ? "\(complete)个来源已检查" : "今天已检查\(complete) / \(rows.count)个来源")
         Text("同一观测的转载合并计数。个人偏好不会隐藏研究中的重要反证。")
             .font(.callout).foregroundStyle(Color.tone(.muted)).lineSpacing(8)
         if !desk.blocked.isEmpty {

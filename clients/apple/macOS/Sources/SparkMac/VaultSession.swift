@@ -67,7 +67,7 @@ final class VaultSession {
     func choose(_ folder: URL) {
         lock()
         guard let found = VaultBox(near: folder) else {
-            message = "所选文件夹里没有 1.0 的保险箱。请选包含「Spark」的资料库文件夹。"
+            message = "所选文件夹里没有1.0的保险箱。请选包含「Spark」的资料库文件夹。"
             return
         }
         message = ""
@@ -80,7 +80,7 @@ final class VaultSession {
         let place = box.folder.path
         let delay = Self.throttles[place]?.wait(at: now()) ?? 0
         guard delay == 0 else {
-            message = "输错次数太多，请 \(delay) 秒后再试。"
+            message = "输错次数太多，请\(delay)秒后再试。"
             return
         }
         message = ""
@@ -115,7 +115,7 @@ final class VaultSession {
                     throttle.fail(at: now())
                     Self.throttles[place] = throttle
                     let delay = throttle.wait(at: now())
-                    message = delay > 0 ? "密码不对。输错次数太多，请 \(delay) 秒后再试。" : "密码不对。可以点眼睛图标，看看输入的是什么。"
+                    message = delay > 0 ? "密码不对。输错次数太多，请\(delay)秒后再试。" : "密码不对。可以点眼睛图标，看看输入的是什么。"
                 } else { message = error.localizedDescription }
             }
         }
@@ -154,11 +154,11 @@ final class VaultSession {
     /// ones may hold other characters, so these are only pointed out.
     static func describe(_ password: String) -> String {
         let marks = password.unicodeScalars
-        var parts = ["已输入 \(marks.count) 个字符"]
+        var parts = ["已输入\(marks.count)个字符"]
         if let first = marks.first, let last = marks.last,
            [first, last].contains(where: CharacterSet.whitespacesAndNewlines.contains) { parts.append("开头或结尾有空格") }
         let foreign = Self.foreign(password)
-        if foreign > 0 { parts.append("有 \(foreign) 个不是英文键盘的字符。如果不是有意输入的，请切到英文输入法") }
+        if foreign > 0 { parts.append("有\(foreign)个不是英文键盘的字符。如果不是有意输入的，请切到英文输入法") }
         return parts.joined(separator: "，")
     }
 
@@ -169,7 +169,7 @@ final class VaultSession {
     func lockIfIdle() {
         guard unlocked, now() - used >= Self.idle else { return }
         lock()
-        message = "10 分钟没有操作，已自动锁定。"
+        message = "10分钟没有操作，已自动锁定。"
     }
 
     func lock() {

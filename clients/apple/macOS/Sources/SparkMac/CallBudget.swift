@@ -24,7 +24,7 @@ final class CallBudget: @unchecked Sendable {
 
     /// For the sheet that asks before anything is sent.
     static func notice(episodes: Int, target: ModelConnection) -> String {
-        var text = "模型请求约 \(episodes * usual.calls) 次（按每期一小时估），最多 \(episodes * perEpisode) 次（每期 \(perEpisode) 次），到了就停"
+        var text = "模型请求约\(episodes * usual.calls)次（按每期一小时估），最多\(episodes * perEpisode)次（每期\(perEpisode)次），到了就停"
         if let rate = ModelUsage.rate(target) {
             var sum = rate.charge(usual.input, usual.output) * Decimal(episodes), rounded = Decimal()
             NSDecimalRound(&rounded, &sum, 2, .up)

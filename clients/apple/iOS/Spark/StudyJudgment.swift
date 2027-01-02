@@ -58,7 +58,7 @@ struct StudyJudgment: View {
         let toggled: Set<Int> = draft?.archive == archive.id && draft?.claim == claim.id && draft?.revision == edits.last?.id
             ? draft?.toggled ?? [] : []
         let selected = StudyDecision.revisionCitations(original: claim.citations, current: citations, toggled: toggled)
-        let edition = t("第 \(number) 版", "Version \(number)")
+        let edition = t("第\(number)版", "Version \(number)")
         switch desk.reviewStep {
         case .review:
             Menu {
@@ -71,7 +71,7 @@ struct StudyJudgment: View {
                 }
             } label: {
                 let index = (archive.claims.firstIndex { $0.id == claim.id } ?? 0) + 1
-                Label(t("判断 \(index) · \(edition)", "Claim \(index) · \(edition)"), systemImage: "chevron.down")
+                Label(t("判断\(index) · \(edition)", "Claim \(index) · \(edition)"), systemImage: "chevron.down")
                     .font(.footnote.weight(.semibold)).foregroundStyle(Color.sparkPurple)
             }
             StudyTitle(text: claim.chapter.isEmpty ? archive.studyTitle : claim.chapter)
@@ -111,7 +111,7 @@ struct StudyJudgment: View {
                 StudyField(title: t("拟修订", "Proposed text"), value: $desk.proposed, lines: 3)
                 StudyField(title: t("修订理由", "Reason"), value: $desk.reason)
             } else {
-                StudyQuote(label: t("拟修订 · 第 \(number + 1) 版", "Proposed · Version \(number + 1)"), text: desk.proposed, tone: .signal)
+                StudyQuote(label: t("拟修订 · 第\(number + 1)版", "Proposed · Version \(number + 1)"), text: desk.proposed, tone: .signal)
                 FormWords(t("修订理由　", "Reason · ") + desk.reason)
             }
             Button(editing ? t("完成编辑", "Done") : t("编辑文字与理由", "Edit text and reason")) { editing.toggle() }.buttonStyle(RoomyButton())
@@ -123,7 +123,7 @@ struct StudyJudgment: View {
             }
             recheck(claim, revision: edits.last?.id, selected: selected, toggled: toggled)
         case .confirm:
-            Text(t("\(edition) → 第 \(number + 1) 版", "\(edition) → Version \(number + 1)"))
+            Text(t("\(edition) → 第\(number + 1)版", "\(edition) → Version \(number + 1)"))
                 .font(.footnote.weight(.semibold)).foregroundStyle(Color.sparkGreen)
             StudyTitle(text: t("保存为新版本？", "Save a new version?"))
             Text(verbatim: desk.proposed).passageFace().lineSpacing(8)
@@ -131,7 +131,7 @@ struct StudyJudgment: View {
             recheck(claim, revision: edits.last?.id, selected: selected, toggled: toggled)
             FormWords(t("旧版及其引用仍保留。修订仅保存在本机，不改写原报告。", "The old version and its references remain. Changes stay on this device and preserve the report."))
             StudyActions {
-                Button(t("确认并保存第 \(number + 1) 版", "Save version \(number + 1)")) {
+                Button(t("确认并保存第\(number + 1)版", "Save version \(number + 1)")) {
                     save(.revise, claim: claim, text: desk.proposed, reason: desk.reason,
                          citations: selected)
                 }.buttonStyle(StudyAction()).disabled(selected.isEmpty || !canRevise(current))
@@ -160,7 +160,7 @@ struct StudyJudgment: View {
             if let recent = edits.last { FormWords(t("最近复核　", "Latest review · ") + recent.reason) }
             ForEach(Array(texts.indices.reversed()), id: \.self) { i in
                 let date = i == 0 ? archive.created : edits[i - 1].date
-                let label = t("第 \(i + 1) 版", "Version \(i + 1)") + (i == number - 1 ? t(" · 当前", " · Current") : "")
+                let label = t("第\(i + 1)版", "Version \(i + 1)") + (i == number - 1 ? t(" · 当前", " · Current") : "")
                 StudyLine(label: label + "   " + date.formatted(date: .abbreviated, time: .omitted),
                           title: texts[i], detail: i == 0 ? "" : edits[i - 1].reason) {
                     desk.reviewStep = i == number - 1 ? .review : .previous(i)
@@ -173,17 +173,17 @@ struct StudyJudgment: View {
                 let restoring = desk.reviewStep == .restore(i)
                 let date = i == 0 ? archive.created : edits[i - 1].date
                 let citations = i == 0 ? claim.citations : edits[i - 1].citations
-                StudyLabel(text: t("第 \(i + 1) 版", "Version \(i + 1)") + " · " + date.formatted(date: .abbreviated, time: .omitted))
+                StudyLabel(text: t("第\(i + 1)版", "Version \(i + 1)") + " · " + date.formatted(date: .abbreviated, time: .omitted))
                 StudyTitle(text: restoring ? t("以这版为依据恢复？", "Restore this version?") : t("此前的判断", "Previous judgment"))
                 StudyQuote(label: i == 0 ? t("原始判断", "Original") : edits[i - 1].reason, text: texts[i], tone: .muted)
                 StudyHeading(text: t("原始依据", "Original evidence"))
                 references(claim, ids: citations)
                 StudyQuote(label: t("当前 · \(edition)", "Current · \(edition)"), text: current)
                 if restoring {
-                    FormWords(t("恢复将生成第 \(number + 1) 版，不覆盖历史。", "Restore creates version \(number + 1) and preserves history."))
+                    FormWords(t("恢复将生成第\(number + 1)版，不覆盖历史。", "Restore creates version \(number + 1) and preserves history."))
                     StudyActions {
                         Button(t("确认恢复", "Confirm restore")) {
-                            save(.revise, claim: claim, text: texts[i], reason: t("恢复第 \(i + 1) 版", "Restored version \(i + 1)"), citations: citations)
+                            save(.revise, claim: claim, text: texts[i], reason: t("恢复第\(i + 1)版", "Restored version \(i + 1)"), citations: citations)
                         }.buttonStyle(StudyAction()).disabled(citations?.isEmpty == true)
                         Button(t("取消", "Cancel")) { desk.reviewStep = .previous(i) }.buttonStyle(RoomyButton())
                     }
