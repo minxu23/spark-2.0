@@ -251,26 +251,24 @@ private struct SparkRail: View {
     let insets: EdgeInsets
     let focused: Bool
 
-    // The system may add a location glyph above the network dial. Reserve its
-    // tallest footprint on both screens and keep tools on the dial's axis.
-    private var top: CGFloat { max(12, 206 - insets.top) }
+    // The island, the time and the network dial are drawn over the top of the
+    // strip, and the safe area does not always count all of them. Measured from
+    // the top of the screen, the tools start below the dial.
+    private var top: CGFloat { max(8, 248 - insets.top) }
     private var axisInset: CGFloat { 6 }
 
     var body: some View {
         GeometryReader { area in
-            ScrollView {
-                VStack(spacing: 6) {
-                    if !focused {
-                        SparkTools().padding(4)
-                        Spacer(minLength: 0)
-                        SparkNavigation()
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: max(0, area.size.height - top - 16))
-                .padding(.bottom, 16)
-                .padding(.trailing, axisInset * 2)
+            // Nothing here scrolls while it fits: a dragged or settled offset
+            // would put a button under the system's signs or off the screen.
+            ViewThatFits(in: .vertical) {
+                column
+                column.environment(\.tightRail, true)
+                ScrollView { column.environment(\.tightRail, true) }
+                    .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
+            .frame(maxWidth: .infinity)
+            .frame(height: max(0, area.size.height - top - 16), alignment: .top)
             .padding(.top, top)
         }
         .frame(width: SparkForm.railWidth)
@@ -278,18 +276,35 @@ private struct SparkRail: View {
         .background(Color.tone(.ink).opacity(0.045).ignoresSafeArea())
         .overlay(alignment: .leading) { Color.tone(.rule).frame(width: 1) }
     }
+
+    private var column: some View {
+        VStack(spacing: 6) {
+            if !focused {
+                SparkTools().padding(4)
+                Spacer(minLength: 0)
+                SparkNavigation()
+            }
+        }
+        .padding(.trailing, axisInset * 2)
+    }
+}
+
+extension EnvironmentValues {
+    /// The Duo's strip is too short for its buttons at their usual height.
+    @Entry var tightRail = false
 }
 
 private struct SparkNavigation: View {
     @Environment(Place.self) private var place
     @Environment(\.sparkForm) private var form
+    @Environment(\.tightRail) private var tight
     @Environment(SparkChrome.self) private var chrome
     @Environment(\.tabs) private var tabs
     @State private var anchor = UIView()
     @Environment(MobileSession.self) private var session
 
     var body: some View {
-        let layout = form == .duo ? AnyLayout(VStackLayout(spacing: 5)) : AnyLayout(HStackLayout(spacing: 1))
+        let layout = form == .duo ? AnyLayout(VStackLayout(spacing: tight ? 2 : 5)) : AnyLayout(HStackLayout(spacing: 1))
         layout {
             ForEach(tabs, id: \.self) { tab in
                 Button {
@@ -356,7 +371,7 @@ private struct SparkNavigation: View {
             }
         }
         .frame(width: form == .duo ? 44 : form == .pad ? 83 : nil,
-               height: form == .duo ? 44 : form == .phone ? 47 : 44)
+               height: form == .duo ? (tight ? 40 : 44) : form == .phone ? 47 : 44)
         .frame(maxWidth: form == .phone ? .infinity : nil)
         .background(chosen ? Color.tone(.signal).opacity(0.095) : .clear, in: Capsule())
         .contentShape(.rect)

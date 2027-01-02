@@ -350,6 +350,7 @@ struct SparkTools: View {
     @Environment(SparkChrome.self) private var chrome
     @Environment(Place.self) private var place
     @Environment(\.sparkForm) private var form
+    @Environment(\.tightRail) private var tight
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var reading: Bool { place.readingArticle }
@@ -357,7 +358,7 @@ struct SparkTools: View {
 
     var body: some View {
         let vertical = form == .duo
-        let layout = vertical ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: form == .phone ? 0 : 1))
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: tight ? 1 : 3)) : AnyLayout(HStackLayout(spacing: form == .phone ? 0 : 1))
         layout {
             if vertical { duoTools }
             tool("全库搜索", "magnifyingglass") {
@@ -384,7 +385,7 @@ struct SparkTools: View {
     // Reserve all three positions on every page. Search, add and the tab bar
     // never move when a document arrives or the previous view reappears.
     private var duoTools: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: tight ? 0 : 2) {
             if let owner = chrome.readerOwners[place.tab] {
                 toggle
                 tool("笔记", "square.and.pencil") { send(.notes, to: owner) }
@@ -399,13 +400,13 @@ struct SparkTools: View {
             }
         }
         // Room for two tools, so search and add stay where they are. Nothing parts the four of them.
-        .frame(height: 90, alignment: .top)
+        .frame(height: tight ? 80 : 90, alignment: .top)
     }
 
     private func typeButton(action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(verbatim: "Aa").font(.system(size: 18, weight: .medium))
-                .frame(width: 44, height: 44).contentShape(.rect)
+                .frame(width: 44, height: tight ? 40 : 44).contentShape(.rect)
         }.accessibilityLabel("阅读与外观")
     }
 
@@ -427,7 +428,7 @@ struct SparkTools: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 18, weight: .regular))
-                .frame(width: 44, height: 44)
+                .frame(width: 44, height: tight ? 40 : 44)
                 .foregroundStyle(Color.tone(active ? .accent : .ink))
                 .background(active ? Color.tone(.signal).opacity(0.09) : Color.clear, in: Circle())
                 .contentShape(.rect)
