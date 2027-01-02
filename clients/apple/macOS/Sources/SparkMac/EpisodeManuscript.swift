@@ -8,7 +8,7 @@ enum EpisodeManuscript {
     static func paragraphs(_ draft:EpisodeDraft, original:String, path:String, library:LocalLibrary) -> [(Double,String)]? {
         // Read from disk: collection stores the captions after the library was last scanned.
         guard let link = TranscriptEvidence.reference(original), let file = LibraryAsset.resolve(link,from:path),
-              TranscriptEvidence.permitted(file), let raw = try? LibraryWriter.latest(library.location,path:file),
+              TranscriptEvidence.permitted(file), let raw = stored(file,in:library.location),
               OfflineCapture.Asset(data:Data(raw.utf8),ext:(file as NSString).pathExtension,episodeTranscript:true).name == (file as NSString).lastPathComponent,
               let timeline = OfflineCapture.parseCaptionData(Data(raw.utf8),format:(file as NSString).pathExtension.lowercased()),
               timeline.lines.count == timeline.seconds.count, !timeline.lines.isEmpty else { return nil }
@@ -28,6 +28,18 @@ enum EpisodeManuscript {
         }
         if !text.isEmpty { result.append((start,text)) }
         return result
+    }
+
+    /// A caption file of the library, which the Markdown reader does not open. No link on the way is followed.
+    private static func stored(_ path:String, in root:LibraryLocation) -> String? {
+        guard !path.split(separator:"/").contains("..") else { return nil }
+        let fd = open(root.folder.appendingPathComponent(path).path,O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        var st = stat()
+        guard fstat(fd,&st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size <= 8*1024*1024,
+              let data = try? file.readToEnd() else { return nil }
+        return String(validating:data,as:UTF8.self)
     }
 
     /// What the model already answered for one episode, so that trying again after a failure pays only for what is missing.
