@@ -56,14 +56,17 @@ fun ServiceTasksScreen(service: Connection, place: Place) {
     }
     SheetFrame("任务中心", "关闭", close, {
         if (!state.working && !shown.loading) {
-            PlainButton("新建任务") { place.over = Place.Over.Inbox }
-            PlainButton("刷新", run = refresh)
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                PlainButton("新建任务") { place.over = Place.Over.Inbox }
+                PlainButton("刷新", run = refresh)
+            }
         }
     }) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item { ServiceBatchSection(service) }
             item {
                 Meta("${service.service.title} · 最近 100 个任务")
-                LazyRow {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     itemsIndexed(listOf("全部", "未完成", "失败或取消", "完成")) { i, label ->
                         PlainButton(if (filter == i) "✓ $label" else label) { filter = i }
                     }

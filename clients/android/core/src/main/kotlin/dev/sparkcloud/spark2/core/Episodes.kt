@@ -344,6 +344,10 @@ class Episodes internal constructor(
 
     /** Puts all of them on the list at once, except those that got their summary since the person was asked. */
     suspend fun start(articles: List<Plan.Article>) {
+        if (BatchLimit.isLarge(articles.size, session.batchDevice)) {
+            _state.update { it.copy(problem = BatchLimit.message(session.batchDevice)) }
+            return
+        }
         val rest = plan(articles.map { it.id }).articles
         if (rest.isEmpty() || !open()) return
         for (article in rest) if (job(article.id)?.isOpen != true) add(article.id, article.title, null)
