@@ -77,14 +77,14 @@ extension Subscription {
     fileprivate var isSecret: Bool { isPrivate || Self.looksPrivate(url) }
 
     /// The feed itself comes first where the page of a source is what was entered.
-    fileprivate var addresses: [String] {
+    var addresses: [String] {
         var urls = [url]
         if format == "substack" { urls.insert(url.deletingLastPathComponent().appendingPathComponent("feed"), at: 0) }
         if format == "youtube", let feed = try? FeedSource.youtubeFeed(url) { urls.append(feed) }
         urls += (priorURLs ?? []).filter { !Self.looksPrivate($0) }
         return urls.map(\.absoluteString)
     }
-    fileprivate var keys: Set<String> { Set(addresses.map(FeedKey.of)) }
+    var keys: Set<String> { Set(addresses.map(FeedKey.of)) }
 
     /// Notes what a person left, so that a phone can tell it from a list that was lost. What came back is no longer left.
     /// An address that is a key is never written there.
