@@ -598,6 +598,36 @@ class MacSyncTest {
         assertThrows(LinkProblem::class.java) { PairingLink.parse(link("")) }
     }
 
+    @Test fun pictureUndoDelaysBothChangesAndNewArticlesForTheMac() = runTest {
+        val body = "前文。\n\n[![](attachments/a.png)](next)\n\n后文。\n\n![](attachments/b.png)"
+        val kept = byteArrayOf(3, 4)
+        mac.articles["mac-a"] = FakeMac.Article(body, files = linkedMapOf("a.png" to byteArrayOf(1), "b.png" to kept))
+        mac.keepsBoth = true
+        val session = phone()
+        sync(session)
+        val library = session.library!!
+        val own = library.collect(Clip("合成新文章", text = "一段。\n\n![](c.png)"))
+        library.removePicture("mac-a", "attachments/a.png")!!
+        library.removePicture(own, "c.png")!!
+        sync(session)
+        assertTrue(mac.changes.isEmpty())
+        library.letGo("mac-a")
+        library.letGo(own)
+        sync(session)
+        val change = mac.changes.single { it.id == "mac-a" }
+        assertTrue(change.base.isNotEmpty() && mac.beside.isEmpty())
+        assertEquals("合成文章", change.title)
+        assertEquals("前文。\n\n后文。\n\n![](attachments/b.png)", change.body)
+        assertEquals(body.take(20), change.summary)
+        val file = change.files.single()
+        assertEquals("b.png", file.name)
+        assertEquals(fingerprint(kept), file.digest)
+        assertTrue(kept.contentEquals(mac.received.getValue(file.digest)))
+        val created = mac.changes.single { it.id == own }
+        assertEquals("", created.base)
+        assertEquals("一段。\n", created.body)
+    }
+
     @Test fun whatIsDoneOnThePhoneGoesToTheMac() = runTest {
         mac.articles["mac-a"] = FakeMac.Article("这是一段可以划线的话。")
         val session = phone()

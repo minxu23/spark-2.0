@@ -9,6 +9,14 @@ import android.graphics.Matrix
 import android.graphics.RectF
 import android.media.ExifInterface
 import android.os.Build
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.ReaderException
+import com.google.zxing.ResultPoint
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.multi.qrcode.detector.MultiDetector
+import com.google.zxing.qrcode.decoder.Decoder
 import dev.sparkcloud.spark2.core.PictureFitter
 import dev.sparkcloud.spark2.core.PictureFitter.Answer
 import java.io.ByteArrayInputStream
@@ -29,6 +37,30 @@ object Pictures : PictureFitter {
     private const val SHOWN = 2400
     private const val LONGEST = 30_000
 
+    override fun largeQrCodes(data: ByteArray): List<String> {
+        val image = shown(data, readPixels = true) ?: return emptyList()
+        val width = image.width
+        val height = image.height
+        val pixels = IntArray(width * height)
+        image.getPixels(pixels, 0, width, 0, 0, width, height)
+        image.recycle()
+        val bitmap = BinaryBitmap(HybridBinarizer(RGBLuminanceSource(width, height, pixels)))
+        val codes = try {
+            MultiDetector(bitmap.blackMatrix).detectMulti(mapOf(DecodeHintType.TRY_HARDER to true))
+        } catch (_: ReaderException) { return emptyList() }
+        val decoder = Decoder()
+        return codes.mapNotNull { code ->
+            // Finder centres are 3.5 modules in from each edge. Exclude the quiet zone.
+            val (bottom, corner, right) = code.points
+            val modules = code.bits.width
+            val scale = modules.toDouble() / (modules - 7)
+            val area = ResultPoint.distance(bottom, corner) * ResultPoint.distance(corner, right) * scale * scale
+            if (area * 20 < width * height) null else try {
+                decoder.decode(code.bits).text
+            } catch (_: ReaderException) { null }
+        }
+    }
+
     override suspend fun fit(data: ByteArray): Answer = withContext(Dispatchers.Default) {
         val facts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(data, 0, data.size, facts)
@@ -41,8 +73,8 @@ object Pictures : PictureFitter {
             // A small file can claim to be huge.
             width > LONGEST || height > LONGEST || width.toLong() * height > 40_000_000 -> Answer.Missing
             // Only the first picture of a moving one could be made smaller.
-            ending != null && data.size <= (if (ending == "gif") MOVING else PLAIN) -> Answer.Picture(data, ending)
-            else -> smaller(data, width, height)?.let { Answer.Picture(it, "jpg") } ?: Answer.Missing
+            ending != null && data.size <= (if (ending == "gif") MOVING else PLAIN) -> Answer.Picture(data, ending, width to height)
+            else -> smaller(data, width, height)?.let { Answer.Picture(it, "jpg", width to height) } ?: Answer.Missing
         }
     }
 
@@ -92,9 +124,10 @@ object Pictures : PictureFitter {
     }
 
     /** For the screen. A small file can claim to be huge, so decode no more than a screen needs. */
-    fun shown(data: ByteArray): Bitmap? = try {
+    fun shown(data: ByteArray, readPixels: Boolean = false): Bitmap? = try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data))) { decoder, info, _ ->
+                if (readPixels) decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val scale = shrink(info.size.width, info.size.height)
                 if (scale < 1) decoder.setTargetSize(max(1, (info.size.width * scale).toInt()), max(1, (info.size.height * scale).toInt()))
             }

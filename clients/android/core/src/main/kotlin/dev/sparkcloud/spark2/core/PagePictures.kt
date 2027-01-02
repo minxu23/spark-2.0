@@ -193,13 +193,14 @@ fun interface WebLoader {
 /** Makes a picture small enough to keep. Android and not this module knows how pictures are read. */
 fun interface PictureFitter {
     sealed interface Answer {
-        class Picture(val data: ByteArray, val ending: String) : Answer
+        class Picture(val data: ByteArray, val ending: String, val originalSize: Pair<Int, Int>? = null) : Answer
         /** Marks that count visitors, and icons. */
         data object Tiny : Answer
         data object Missing : Answer
     }
 
     suspend fun fit(data: ByteArray): Answer
+    fun largeQrCodes(data: ByteArray): List<String> = emptyList()
 }
 
 /** Fetches the pictures that a page shows, so that the article keeps them without the network. The rules follow `PagePictures.swift`. */
@@ -239,11 +240,17 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
         val references = references(text).filter { isNew || it.isAlone }
         val addresses = references.map { it.address }.distinct()
         val asked = addresses.take(maxOf(0, minOf(MOST, LocalLibrary.MOST_FILES - beside.size)))
-        val over = addresses.size - asked.size
         // A new article waits for its pictures, one that is there does not.
         val found = load(asked, site, if (isNew) 20.seconds else 60.seconds)
 
+        // Fit one at a time. The original dimensions come from the same read as the file type.
+        val fitted = asked.associateWith { address -> found[address]?.let { fitter.fit(it) } ?: PictureFitter.Answer.Missing }
+        val ads = if (isNew) AdPictures.places(text, article, fitted) { address ->
+            fitter.largeQrCodes(found.getValue(address))
+        } else emptySet()
+        val over = addresses.drop(asked.size).count { it !in ads }
         val names = mutableMapOf<String, String?>()
+        for (address in ads) names[address] = null
         val used = beside.map { it.name.lowercase() }.toMutableSet()
         val files = mutableListOf<NamedFile>()
         var number = 0
@@ -251,8 +258,8 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
         var tiny = 0
         var room = minOf(MOST_BYTES, LocalLibrary.MOST_BYTES - beside.sumOf { it.size })
         for (address in asked) {
-            // One after the other, because an open picture is many times as large as its file.
-            when (val answer = found[address]?.let { fitter.fit(it) } ?: PictureFitter.Answer.Missing) {
+            if (address in ads) continue
+            when (val answer = fitted.getValue(address)) {
                 is PictureFitter.Answer.Picture -> if (answer.data.size > room) missing += 1 else {
                     do { number += 1 } while ("图片-$number.${answer.ending}" in used)
                     val name = "图片-$number.${answer.ending}"

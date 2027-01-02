@@ -1,9 +1,11 @@
 package dev.sparkcloud.spark2
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,11 +44,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -175,7 +181,22 @@ fun BlockView(block: ArticleBlock, path: List<Int>, page: ReaderPage, state: Rea
                 }
             }
         }
-        is Kind.Image -> Box(Modifier.padding(bottom = below).fillMaxWidth(), Alignment.Center) { PictureView(kind, page, state, touch) }
+        is Kind.Image -> {
+            var menu by remember(kind.source) { mutableStateOf(false) }
+            val hold: (() -> Unit)? = if (touch.allowPictureRemoval && page.canRemovePictures && !state.isGlance) ({ menu = true }) else null
+            Box(Modifier.padding(bottom = below).fillMaxWidth(), Alignment.Center) {
+                PictureView(kind, page, state, touch, hold)
+                if (menu) {
+                    val session = (LocalContext.current.applicationContext as SparkApp).session
+                    DropdownMenu(true, { menu = false }, containerColor = Spark.colors.bar) {
+                        DropdownMenuItem({ Text("删除这张图片", color = Spark.colors.grave) }, {
+                            menu = false
+                            session.work { page.removePicture(kind.source) }
+                        })
+                    }
+                }
+            }
+        }
         is Kind.Formula -> FormulaView(kind.text, Modifier.padding(bottom = below))
         is Kind.Footnote -> Row(Modifier.padding(bottom = below * 0.6f), Arrangement.spacedBy(8.dp)) {
             Text(kind.label, color = Spark.colors.accent, fontSize = look.small.size.sp, lineHeight = (look.small.size * look.small.line).sp)
@@ -186,7 +207,7 @@ fun BlockView(block: ArticleBlock, path: List<Int>, page: ReaderPage, state: Rea
 }
 
 /** What the blocks of one page can ask for. */
-class BlockTouch(val words: TextTouch, val openLink: (String) -> Unit, val openFile: (String) -> Unit)
+class BlockTouch(val words: TextTouch, val openLink: (String) -> Unit, val openFile: (String) -> Unit, val allowPictureRemoval: Boolean = false)
 
 /** Paragraphs, items and quotes in one view, where a selection can go over several of them. */
 @Composable
@@ -232,8 +253,11 @@ fun FormulaView(source: String, modifier: Modifier) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PictureView(image: Kind.Image, page: ReaderPage, state: ReaderPage.State, touch: BlockTouch) {
+private fun PictureView(image: Kind.Image, page: ReaderPage, state: ReaderPage.State, touch: BlockTouch, hold: (() -> Unit)?) {
+    val placeholder = if (hold == null) Modifier else Modifier.pointerInput(hold) { detectTapGestures(onLongPress = { hold() }) }
+        .semantics { onLongClick("更多操作") { hold(); true } }
     val address = ArticleBlock.webAddress(image.source)
     if (address != null) {
         // Loading it here would tell another site what is being read.
@@ -242,11 +266,13 @@ private fun PictureView(image: Kind.Image, page: ReaderPage, state: ReaderPage.S
         val states by clipper.states.collectAsStateWithLifecycle()
         val scope = rememberCoroutineScope()
         val isFetching = states[page.item.id]?.fetching == true
-        return Panel {
-            Text("图片没有存下" + if (image.alt.isEmpty()) "" else "：${image.alt}")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                PlainButton(if (isFetching) "正在下载…" else "下载图片") { if (!isFetching) scope.launch { clipper.fetchPictures(page.item.id); page.open() } }
-                PlainButton("在浏览器打开") { touch.openLink(address) }
+        return Box(placeholder) {
+            Panel {
+                Text("图片没有存下" + if (image.alt.isEmpty()) "" else "：${image.alt}")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    PlainButton(if (isFetching) "正在下载…" else "下载图片") { if (!isFetching) scope.launch { clipper.fetchPictures(page.item.id); page.open() } }
+                    PlainButton("在浏览器打开") { touch.openLink(address) }
+                }
             }
         }
     }
@@ -266,15 +292,15 @@ private fun PictureView(image: Kind.Image, page: ReaderPage, state: ReaderPage.S
     when {
         size != null && !damaged -> Box(
             Modifier.widthIn(max = maxOf(1, size.first / 3).dp).fillMaxWidth().aspectRatio(size.first.toFloat() / size.second).clip(RoundedCornerShape(6.dp)).background(Spark.colors.side)
-                .clickable(onClickLabel = "看大图", role = Role.Image) { touch.openFile(name!!) }) {
+                .combinedClickable(onClickLabel = "看大图", role = Role.Image, onLongClickLabel = "更多操作", onLongClick = hold) { touch.openFile(name!!) }) {
             if (shown != null) Image(shown.asImageBitmap(), image.alt.ifEmpty { "图片" }, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
-        state.pictures == ReaderPage.Pictures.FAILED -> Note("图片没有取到。", "重试") { scope.launch { page.loadPictures() } }
+        state.pictures == ReaderPage.Pictures.FAILED -> Box(placeholder) { Note("图片没有取到。", "重试") { scope.launch { page.loadPictures() } } }
         // An attachment that is no picture opens in the app for it.
         damaged && name != null && data != null && !Unused.isPicture(name) -> PlainButton("附件：${image.alt.ifEmpty { name }}") { touch.openFile(name) }
         damaged || state.pictures == ReaderPage.Pictures.READY && data == null ->
-            Note("这张图片缺失或已损坏" + if (image.alt.isEmpty()) "。" else "：${image.alt}")
-        else -> Box(Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(6.dp)).background(Spark.colors.side)
+            Box(placeholder) { Note("这张图片缺失或已损坏" + if (image.alt.isEmpty()) "。" else "：${image.alt}") }
+        else -> Box(placeholder.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(6.dp)).background(Spark.colors.side)
                         .semantics { contentDescription = "正在读取图片" }, Alignment.Center) { CircularProgressIndicator() }
     }
 }

@@ -841,6 +841,67 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
 
     // Pictures
 
+    val canRemovePictures get() = connection.isLocal && item.kind == ResourceKind.DOC && state.value.document != null
+
+    class PictureNotice internal constructor(internal val removed: LocalLibrary.RemovedPicture? = null, val problem: String? = null) {
+        val canUndo get() = removed != null
+    }
+    private val _pictureNotice = MutableStateFlow<PictureNotice?>(null)
+    val pictureNotice = _pictureNotice.asStateFlow()
+
+    suspend fun removePicture(source: String) {
+        if (!canRemovePictures) return
+        val old = state.value
+        val removed = try {
+            connection.library!!.removePicture(item.id, source) ?: return
+        } catch (_: LocalLibrary.Problem) {
+            _pictureNotice.value = PictureNotice(pictureNotice.value?.removed, "图片没有删掉，请检查剩余空间后重试。")
+            return
+        }
+        _pictureNotice.value = PictureNotice(removed)
+        pictureChanged(old, removed.after)
+    }
+
+    suspend fun restorePicture() {
+        val removed = pictureNotice.value?.removed ?: return
+        val old = state.value
+        val restored = try {
+            connection.library!!.restorePicture(removed)
+        } catch (_: LocalLibrary.Problem) {
+            _pictureNotice.value = PictureNotice(removed, "没有撤销成功，请重试。")
+            return
+        }
+        _pictureNotice.value = if (restored) null else PictureNotice(problem = "这篇之后又改过，不能撤销。")
+        if (restored) pictureChanged(old, removed.before)
+    }
+
+    suspend fun forgetRemovedPicture() {
+        if (pictureNotice.value == null) return
+        _pictureNotice.value = null
+        connection.library?.letGo(item.id)
+    }
+
+    private suspend fun pictureChanged(old: State, body: String) {
+        // Local documents put the entire text in BODY. Pictures do not count as passages.
+        if (old.spots.isNotEmpty()) {
+            val moved = withContext(connection.session.background) {
+                val before = Passage.all(old.blocks[ReadingSection.BODY].orEmpty())
+                val after = Passage.all(ArticleBlock.parse(body, old.document!!.title))
+                if (before.map { it.source } == after.map { it.source })
+                    before.indices.associate { before[it].path to after[it] }
+                else emptyMap()
+            }
+            store.change(item.key) { record ->
+                record.copy(highlights = record.highlights.map { mark ->
+                    val place = old.spots[mark.id]?.let { moved[it.path] }
+                    if (place == null || mark.section != ReadingSection.BODY) mark
+                    else mark.copy(paragraph = place.paragraph, leaf = place.leaf)
+                })
+            }
+        }
+        connection.changed(item.id)
+    }
+
     /** Attachments come with the whole document, up to about 14 MB, so only an article with pictures asks for them. */
     suspend fun loadPictures() { if (hasPicture { ArticleBlock.attachment(it) != null }) loadFiles() }
 

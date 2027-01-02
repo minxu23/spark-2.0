@@ -132,6 +132,104 @@ class LocalLibraryTest {
         assertNull(library.existingPaper(NamedFile("empty.pdf", byteArrayOf())))
     }
 
+    @Test fun removingAndRestoringAPictureKeepsTheOriginalFilesAndMetadata() = runTest {
+        val library = library()
+        val files = listOf(NamedFile("图.png", byteArrayOf(1, 2)), NamedFile("b.png", byteArrayOf(3)))
+        val body = "第一段。\n\n[![](attachments/%E5%9B%BE.png)](next)\n\n第二段。\n\n![[b.png]]"
+        val id = library.collect(Clip("合成图文", text = body, files = files), keepBody = true)
+        val original = library.entry(id)!!
+        time += 60
+        val removed = library.removePicture(id, "attachments/图.png")!!
+        assertTrue(library.isHeldBack(id))
+        assertEquals("第一段。\n\n第二段。\n\n![[b.png]]", library.content(id).body)
+        assertEquals(original.copy(rev = 2, files = original.files.drop(1), isEdited = true), library.entry(id))
+        assertTrue(library.restorePicture(removed))
+        assertFalse(library.isHeldBack(id))
+        assertEquals(original.copy(rev = 3, isEdited = true), library.entry(id))
+        assertEquals(body, library.content(id).body)
+        assertArrayEquals(files.first().data, library.file(id, "图.png"))
+    }
+
+    @Test fun removingAPictureKeepsTheSummaryAndTranslation() = runTest {
+        val library = library()
+        val id = library.collect(Clip("合成双语文章", text = "A sample sentence.\n\n> 合成译文。\n\n![](a.png)\n\n末段。"))
+        val entry = library.finish(id, "合成摘要。", "简述", "合成模型")!!
+        val before = library.content(id).body
+        val removed = library.removePicture(id, "a.png")!!
+        val after = library.content(id).body
+        assertEquals(before.replace("![](a.png)\n\n", ""), after)
+        assertTrue("> 合成译文。" in after)
+        assertEquals("合成摘要。", LocalLibrary.parts(after, File(root, "Documents/$id")).made)
+        assertEquals(entry.copy(rev = entry.rev + 1, isEdited = true), library.entry(id))
+        assertTrue(library.restorePicture(removed))
+        assertEquals(before, library.content(id).body)
+    }
+
+    @Test fun aPlainLinkKeepsTheFileAndLaterEditingPreventsUndo() = runTest {
+        val library = library()
+        val body = "![[图.png]]\n\n进度 50%，[原图](attachments/%E5%9B%BE.png)"
+        val file = NamedFile("图.png", byteArrayOf(4, 5))
+        val id = library.collect(Clip("合成链接", text = body, files = listOf(file)), keepBody = true)
+        val removed = library.removePicture(id, file.name)!!
+        assertArrayEquals(file.data, library.file(id, file.name))
+        assertTrue(library.restorePicture(removed))
+        assertEquals(body, library.content(id).body)
+        val page = connection(library).page(key(id))!!
+        page.open()
+        page.removePicture(file.name)
+        library.save(id, library.content(id).rev, "合成链接", "后来写下的文字。")
+        page.restorePicture()
+        assertEquals("这篇之后又改过，不能撤销。", page.pictureNotice.value?.problem)
+        assertEquals("后来写下的文字。", library.content(id).body)
+        assertFalse(library.isHeldBack(id))
+    }
+
+    @Test fun failedPictureWritesKeepThePreviousUndo() = runTest {
+        val library = library()
+        val body = "正文。\n\n![](a.png)\n\n![](b.png)"
+        val id = library.collect(Clip("合成插图", text = body))
+        val page = connection(library).page(key(id))!!
+        page.open()
+        page.removePicture("a.png")
+        val blocked = File(root, "Documents/$id/body-${library.content(id).rev + 1}.md")
+        assertTrue(blocked.mkdir())
+        page.removePicture("b.png")
+        assertEquals("图片没有删掉，请检查剩余空间后重试。", page.pictureNotice.value?.problem)
+        page.restorePicture()
+        assertEquals("没有撤销成功，请重试。", page.pictureNotice.value?.problem)
+        assertTrue(page.pictureNotice.value!!.canUndo)
+        assertTrue(blocked.delete())
+        page.restorePicture()
+        assertEquals(body, library.content(id).body)
+        assertNull(page.pictureNotice.value)
+    }
+
+    @Test fun highlightsFollowRepeatedParagraphsAndFootnotesInBothDirections() = runTest {
+        val library = library()
+        val body = "重复段落。\n\n![](a.png)\n\n重复段落。\n\n[^1]: 合成脚注"
+        val id = library.collect(Clip("合成段落", text = body))
+        val page = connection(library).page(key(id))!!
+        page.open()
+        val mark = page.highlight(listOf(2), 0, 2)!!
+        val note = page.highlight(listOf(3), 0, 2)!!
+        fun checkPlaces(index: Int) {
+            val state = page.state.value
+            assertEquals(listOf(index), state.spots.getValue(mark).path)
+            assertEquals(listOf(index + 1), state.spots.getValue(note).path)
+            assertEquals(index, state.highlights.single { it.id == mark }.paragraph)
+            assertEquals(index + 1, state.highlights.single { it.id == note }.paragraph)
+            assertEquals("合成脚注", state.footnote("1"))
+        }
+        page.removePicture("a.png")
+        checkPlaces(1)
+        page.restorePicture()
+        checkPlaces(2)
+        page.removePicture("a.png")
+        page.leave()
+        assertFalse(library.isHeldBack(id))
+        assertNull(page.pictureNotice.value)
+    }
+
     @Test fun onlyWhatNothingUsesCanBeTidiedAway() = runTest {
         val library = library()
         val connection = connection(library)
