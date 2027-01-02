@@ -469,7 +469,7 @@ class LocalLibraryTest {
         refused(LocalLibrary.Problem.Kind.EMPTY) { library.collect(Clip("空", text = " \n")) }
         refused(LocalLibrary.Problem.Kind.TOO_LARGE) { library.collect(Clip("大", files = listOf(NamedFile("a", ByteArray(LocalLibrary.MOST_BYTES + 1))))) }
         refused(LocalLibrary.Problem.Kind.TOO_MANY) { library.collect(Clip("多", files = List(33) { NamedFile("a", ByteArray(1)) })) }
-        assertEquals(listOf("etcpasswd", "图.png", "图 2.png", "文件"), LocalLibrary.safeNames(listOf("../etc/passwd", "图.png", "图.png", "..")))
+        assertEquals(listOf("etcpasswd", "图.png", "图2.png", "文件"), LocalLibrary.safeNames(listOf("../etc/passwd", "图.png", "图.png", "..")))
         val connection = connection(library)
         val id = connection.collect(Clip("图", files = listOf(NamedFile("../图.png", byteArrayOf(1, 2, 3)))))
         val page = connection.page(key(id))!!

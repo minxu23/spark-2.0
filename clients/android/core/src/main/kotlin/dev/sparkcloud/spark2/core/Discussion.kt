@@ -105,7 +105,7 @@ class Discussion internal constructor(/** Null for the library. */ val article: 
         if (question.isEmpty() || now.isBusy) return
         val problem = when {
             question.codePointCount(0, question.length) > QUESTION_LIMIT -> "问题不要超过${QUESTION_LIMIT}字。"
-            now.turns.size >= DiscussPrompt.MOST_TURNS -> "一次对话最多 ${DiscussPrompt.MOST_TURNS} 轮。先存下来，再重新开始。"
+            now.turns.size >= DiscussPrompt.MOST_TURNS -> "一次对话最多${DiscussPrompt.MOST_TURNS}轮。先存下来，再重新开始。"
             else -> null
         }
         if (problem != null) { _state.update { it.copy(problem = problem) }; return }

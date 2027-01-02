@@ -36,7 +36,7 @@ internal fun CycleChart(data: CycleComparison, barHeight: androidx.compose.ui.un
     val style = Spark.meta
     fun width(value: String) = with(density) { measure.measure(value, style).size.width.toDp() + 4.dp }
     val caption = rows.maxOf { width(it.first) }
-    val totals = rows.map { "合计 ${it.second.total.toPlainString()} 小时" }
+    val totals = rows.map { "合计${it.second.total.toPlainString()}小时" }
     val end = totals.maxOf { width(it) }
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("cycle-chart").padding(vertical = 8.dp)) {
         val track = maxWidth - caption - end - 16.dp
@@ -87,7 +87,7 @@ internal fun CycleChart(data: CycleComparison, barHeight: androidx.compose.ui.un
                 } else {
                     Text("$label · $total", style = Spark.note)
                     bars()
-                    Meta("计算 ${run.compute.toPlainString()} 小时 · 其他 ${run.other.toPlainString()} 小时")
+                    Meta("计算${run.compute.toPlainString()}小时 · 其他${run.other.toPlainString()}小时")
                 }
             }
             Text(data.changes(), style = Spark.note)

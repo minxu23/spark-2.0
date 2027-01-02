@@ -6,7 +6,7 @@ import java.math.BigDecimal
 class CycleComparison private constructor(val before: Run, val after: Run) {
     data class Run(val compute: BigDecimal, val other: BigDecimal) {
         val total = compute + other
-        fun line(label: String) = "$label · 计算 ${compute.toPlainString()} 小时 · 其他 ${other.toPlainString()} 小时"
+        fun line(label: String) = "$label · 计算${compute.toPlainString()}小时 · 其他${other.toPlainString()}小时"
     }
     enum class Field(val label: String) {
         INITIAL_COMPUTE("原方案计算"), INITIAL_OTHER("原方案其他"),
@@ -18,7 +18,7 @@ class CycleComparison private constructor(val before: Run, val after: Run) {
     fun changes(): String {
         fun describe(delta: BigDecimal) = when (delta.signum()) {
             0 -> "不变"
-            else -> (if (delta.signum() < 0) "减少 " else "增加 ") + delta.abs().stripTrailingZeros().toPlainString() + " 小时"
+            else -> (if (delta.signum() < 0) "减少" else "增加") + delta.abs().stripTrailingZeros().toPlainString() + "小时"
         }
         return "计算时间" + describe(after.compute - before.compute) + "，其他用时" + describe(after.other - before.other) + "。"
     }
@@ -39,8 +39,9 @@ class CycleComparison private constructor(val before: Run, val after: Run) {
             if (rows.size != 4 || !rows[2].startsWith("测量范围 · ") || rows[3].isBlank()) return null
             val scope = rows[2].removePrefix("测量范围 · ")
             if (scope.isBlank()) return null
-            val data = from(rows.take(2).flatMap { row -> row.split(" · ").drop(1).map { it.substringAfter(" ").substringBefore(" ") } }) ?: return null
-            if (data.lines() != rows[0] + "\n" + rows[1]) return null
+            val lines = (rows[0] + "\n" + rows[1]).replace("计算 ", "计算").replace("其他 ", "其他").replace(" 小时", "小时")
+            val data = from(number.findAll(lines).map { it.value }.toList()) ?: return null
+            if (data.lines() != lines) return null
             return Record(data, scope, rows[2] + "\n" + rows[3])
         }
     }

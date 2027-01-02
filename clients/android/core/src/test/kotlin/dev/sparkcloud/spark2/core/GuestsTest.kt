@@ -283,7 +283,7 @@ class GuestsTest {
         // The own copy on the service says the same, so nothing leads there.
         assertNull(rows.one("同一个网页").away)
         assertEquals(listOf("手机上的版本", "别人分享的版本"), local.versions(rows.one("同一个网页").key).map { it.title })
-        assertEquals(listOf("别人分享的版本", "别人分享的版本 2"), local.versions(rows.one("别的网页").key).map { it.title })
+        assertEquals(listOf("别人分享的版本", "别人分享的版本2"), local.versions(rows.one("别的网页").key).map { it.title })
     }
 
     @Test fun whatOthersShareNeverTakesThePlaceOfTheOwnArticle() = runTest {

@@ -58,7 +58,7 @@ internal class LibraryText(entry: LocalLibrary.Entry, private val folder: File) 
     fun parts(): Pair<String, String>? {
         val parts = LocalLibrary.parts(body() ?: return null, folder)
         // Its first sentence stands in [tldr], and nobody learns anything from who wrote it.
-        val summary = parts.made.substringBefore("\n## 整理稿\n").lines().filter { it !in listOf("## 小结", "## 导读", "**$tldr**") && !it.startsWith("*由 ") }
+        val summary = parts.made.substringBefore("\n## 整理稿\n").lines().filter { it !in listOf("## 小结", "## 导读", "**$tldr**") && !it.hasModelCredit() }
         return summary.joinToString("\n").trim() to ArticleTranslation.original(FollowUp.before(parts.rest)).replace(PICTURE, "").trim()
     }
 

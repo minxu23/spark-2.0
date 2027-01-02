@@ -82,7 +82,7 @@ internal object DiscussPrompt {
 
     /** The words to look for, whether all articles are wanted, and the span of time, or empty days. */
     data class Reply(val words: List<String>, val isFull: Boolean = false, val start: String = "", val end: String = "") {
-        val span get() = if (start.isEmpty()) "" else "（$start 到 $end）"
+        val span get() = if (start.isEmpty()) "" else "（${start}到$end）"
         fun holds(day: String) = start.isEmpty() || day in start..end
     }
 
@@ -147,7 +147,7 @@ internal object DiscussPrompt {
     fun title(question: String) = flat(question).let { all -> all.firstPoints(30).let { if (it.length == all.length) "讨论：$it" else "讨论：$it…" } }
 
     fun document(turns: List<Answered>, stamp: String, tag: String? = null): String =
-        "- 生成时间：$stamp\n- 范围：${if (tag == null) "整个资料库" else "主题「$tag」"}\n- 共 ${turns.size} 轮\n\n" + turns.joinToString("\n\n") { turn ->
+        "- 生成时间：$stamp\n- 范围：${if (tag == null) "整个资料库" else "主题「$tag」"}\n- 共${turns.size}轮\n\n" + turns.joinToString("\n\n") { turn ->
             listOf("## 问：" + flat(turn.question), EpisodePrompt.contained(turn.answer.trim()), if (turn.sources.isEmpty()) "" else "出处：\n" + turn.sources.joinToString("\n") { it.line })
                 .filter { it.isNotEmpty() }.joinToString("\n\n")
         }

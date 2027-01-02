@@ -239,7 +239,7 @@ class SitePageTest {
         assertEquals(Paper.Meta("Two Lines", listOf("A B", "C D"), "2017-06-12", "What it says."), Paper.metaOfFeed(feed.toByteArray()))
         assertNull(Paper.metaOfFeed("""<feed><entry><id>http://arxiv.org/api/errors#x</id><title>Error</title></entry></feed>""".toByteArray()))
         assertEquals(Paper.Meta("T", listOf("First Last"), "2017-06-12"), Paper.metaOfPage("""<meta name="citation_title" content="T"><meta name="citation_author" content="Last, First"><meta name="citation_date" content="2017/06/12">"""))
-        assertEquals("A、B、C、D、E 等 6 人", Paper.line(listOf("A", "B", "C", "D", "E", "F")))
+        assertEquals("A、B、C、D、E 等6人", Paper.line(listOf("A", "B", "C", "D", "E", "F")))
         assertEquals("1706.03762", Paper.stamp("Attention\narXiv:1706.03762v5 [cs.CL] 6 Dec 2017"))
         assertNull(Paper.stamp("as shown in arXiv:1706.03762 by others"))
     }
@@ -261,7 +261,7 @@ class SitePageTest {
         assertFalse("没有存为附件" in first.text + second.text)
         web[file] = String(PDF) + " ".repeat(8 * 1024 * 1024)
         val large = Paper.read(address, tools, reader)!!
-        assertTrue(large.files.isEmpty() && large.text.endsWith("> PDF 超过 8 MB，没有存为附件。"))
+        assertTrue(large.files.isEmpty() && large.text.endsWith("> PDF 超过8 MB，没有存为附件。"))
         web -= file
         val third = Paper.read(address, tools, reader)!!
         assertTrue("只存了 arXiv 上的摘要" in third.text && third.text.endsWith("Short.") && third.files.isEmpty())

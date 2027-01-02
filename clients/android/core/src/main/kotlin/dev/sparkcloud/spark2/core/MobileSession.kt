@@ -118,7 +118,7 @@ class Connection internal constructor(
         return listOfNotNull(if (twin != null) Version("手机上的版本", ShelfItem.Key(ResourceKind.DOC, id!!)) else null) + there.map { row ->
             val title = if (row.away == ShelfItem.Away.SHARED) "别人分享的版本" else "${guests.name} 上的版本"
             val count = used.merge(title, 1, Int::plus)
-            Version(if (count == 1) title else "$title $count", row.key)
+            Version(if (count == 1) title else "$title$count", row.key)
         }
     }
 

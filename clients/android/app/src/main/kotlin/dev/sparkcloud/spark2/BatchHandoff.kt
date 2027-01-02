@@ -48,8 +48,8 @@ internal fun BatchHandoff(session: MobileSession, request: BatchRequest, close: 
     }
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Sheet("交给别处处理", "取消", close) {
-            Text("已选 ${items.size + unable} 项。一次超过 ${BatchLimit.own(session.batchDevice)} 项，这台设备不自己做。")
-            if (unable > 0) Text("其中 ${unable} 项没有可以交出的网址，不包括在内。")
+            Text("已选${items.size + unable}项。一次超过${BatchLimit.own(session.batchDevice)}项，这台设备不自己做。")
+            if (unable > 0) Text("其中${unable}项没有可以交出的网址，不包括在内。")
             if (mac != null && service != null) {
                 Text("交给")
                 Pills(listOf(false to "Mac", true to service.service.title), toService) { toService = it }
@@ -60,7 +60,7 @@ internal fun BatchHandoff(session: MobileSession, request: BatchRequest, close: 
                 Panel {
                     Fact("处理位置", service.service.title)
                     val left = items.size - videos.size
-                    if (left > 0) Text("这台服务只接收 YouTube 视频。${left} 项文章或纯声音节目不会交出。")
+                    if (left > 0) Text("这台服务只接收 YouTube 视频。${left}项文章或纯声音节目不会交出。")
                     if (videos.isNotEmpty() && now == null) CircularProgressIndicator()
                     if (now != null) {
                         if (terms != null) {
@@ -71,7 +71,7 @@ internal fun BatchHandoff(session: MobileSession, request: BatchRequest, close: 
                                 Meta(if (process) "翻译和小结用上面的模型，费用由模型服务商向你收取。" else "只收录文字稿，不调用你付费的模型。")
                             } else Meta("由这台服务按它自己的设置处理和整理，不另外产生模型费用。")
                         }
-                        now.remaining?.let { if (it < videos.size) Note("现在还能提交 ${it} 次，其余在这台设备上排队。") }
+                        now.remaining?.let { if (it < videos.size) Note("现在还能提交${it}次，其余在这台设备上排队。") }
                         val issue = now.problem
                         if (issue != null) Note(issue)
                         else if (!now.isCurrent) {
@@ -84,8 +84,8 @@ internal fun BatchHandoff(session: MobileSession, request: BatchRequest, close: 
                     val added = try { queue.add(videos, request.action, service, terms) }
                     catch (_: IOException) { problem = notSaved; return@SaveButton }
                     val skipped = videos.size - added
-                    val note = if (skipped > 0) "${skipped} 项之前交过，没有重复交；缺小结的可以在任务中心补写。" else ""
-                    request.handed(if (added == 0) note else "${added} 项已排队交给${service.service.title}，进度在「任务中心」。" + note)
+                    val note = if (skipped > 0) "${skipped}项之前交过，没有重复交；缺小结的可以在任务中心补写。" else ""
+                    request.handed(if (added == 0) note else "${added}项已排队交给${service.service.title}，进度在「任务中心」。" + note)
                     session.work { queue.run(service) }
                     close()
                 }
@@ -139,15 +139,15 @@ internal fun BatchQueueSection(mac: MacSync) {
         (batches.problem ?: problem)?.let { Note(it) }
         for (entry in batches.outbox.entries.asReversed()) {
             val count = entry.submit.items.size
-            Text("$count 项 · " + if (entry.submit.action == BatchTask.Action.process) "收录并整理" else "收录")
+            Text("${count}项 · " + if (entry.submit.action == BatchTask.Action.process) "收录并整理" else "收录")
             Meta(when {
                 entry.stopping == true -> "正在停止，连上 Mac 后生效"
                 entry.retrying == true -> "等待连上 Mac 后重试"
                 else -> when (entry.state) {
                     MacState.queued -> "等待连上 Mac 后交出"
-                    MacState.sent -> "Mac 在做：完成 ${entry.done}，未完成 ${entry.failed}，共 $count"
+                    MacState.sent -> "Mac 在做：完成${entry.done}，未完成${entry.failed}，共$count"
                     MacState.held -> "暂停，等你确认"
-                    MacState.done -> "已结束：完成 ${entry.done}，未完成 ${entry.failed}"
+                    MacState.done -> "已结束：完成${entry.done}，未完成${entry.failed}"
                 }
             })
             entry.note?.let { Note(it) }
@@ -200,7 +200,7 @@ internal fun ServiceBatchSection(connection: Connection) {
     }
     Panel {
         if (waiting.isNotEmpty()) {
-            Text("${waiting.size} 项在这台设备上等待交出")
+            Text("${waiting.size}项在这台设备上等待交出")
             if (waiting.any { it.state == ServiceState.asked }) Meta("其中有的发出后没收到答复，服务可能已经收下。移除后不再核对。")
             Row {
                 TextButton({ mobile.work { queue.run(connection) } }, enabled = !snapshot.isSending) { Text("现在交出") }
@@ -214,7 +214,7 @@ internal fun ServiceBatchSection(connection: Connection) {
             }
         }
         if (held.isNotEmpty()) {
-            Text("${held.size} 项暂停。${held.first().note.orEmpty()}")
+            Text("${held.size}项暂停。${held.first().note.orEmpty()}")
             Row {
                 TextButton({
                     scope.launch {
@@ -231,10 +231,10 @@ internal fun ServiceBatchSection(connection: Connection) {
             }
         }
         if (failed.isNotEmpty()) {
-            Text("${failed.size} 项没有交成：${failed.take(3).joinToString("、") { it.title }}。${failed.last().note.orEmpty()}")
+            Text("${failed.size}项没有交成：${failed.take(3).joinToString("、") { it.title }}。${failed.last().note.orEmpty()}")
             TextButton({ edit { queue.remove(connection, setOf(ServiceState.failed)) } }, enabled = !snapshot.isSending) { Text("知道了") }
         }
-        if (elsewhere > 0) Meta("另有 $elsewhere 项是交给别的服务或账号的，重新连上那一个后继续。")
+        if (elsewhere > 0) Meta("另有${elsewhere}项是交给别的服务或账号的，重新连上那一个后继续。")
         if (snapshot.isSending) CircularProgressIndicator()
         (snapshot.problem ?: problem)?.let { Note(it) }
     }

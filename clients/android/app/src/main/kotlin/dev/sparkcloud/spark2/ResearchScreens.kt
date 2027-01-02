@@ -1,5 +1,6 @@
 package dev.sparkcloud.spark2
 
+import dev.sparkcloud.spark2.core.SparkText
 import dev.sparkcloud.spark2.core.CycleComparison
 
 import androidx.activity.compose.BackHandler
@@ -521,7 +522,7 @@ private fun History(file: ResearchFile, one: ResearchRecord, look: Side.Judgemen
     var opened by look.expandedRevision
     for (record in records) {
         val current = record.rev == one.rev
-        PlainButton("第 ${record.rev} 版" + if (current) " · 当前" else "") {
+        PlainButton("第${record.rev}版" + if (current) " · 当前" else "") {
             opened = if (opened == record.rev) null else record.rev
         }
         if (opened == record.rev) {
@@ -632,7 +633,7 @@ internal fun ReviewResearchScreen(over: Place.Over.Review, place: Place, close: 
             val next = if (status in listOf("refuted", "retired")) null else later.day(state.today)
             if (action != ReviewAction.EDIT) {
                 val keep = action == ReviewAction.KEEP
-                Meta("第 ${one.rev} 版 · ${ResearchWords.status(one.text("status"))}")
+                Meta("第${one.rev}版 · ${ResearchWords.status(one.text("status"))}")
                 Text(one.text("statement"), style = brainHeadline(place))
                 Meta(if (keep) "只记录到研究日记，保留原判断和复核日期。" else "只更改下次复核日期。")
                 if (keep) {
@@ -656,7 +657,7 @@ internal fun ReviewResearchScreen(over: Place.Over.Review, place: Place, close: 
             if (checking) {
                 Meta("当前判断")
                 Text(one.text("statement"), style = Spark.body)
-                Meta("修订后 · 第 ${one.rev + 1} 版")
+                Meta("修订后 · 第${one.rev + 1}版")
                 Text(draft.trim(), style = brainHeadline(place))
                 Meta("测量范围 · " + range.trim().ifEmpty { "未另行指定" })
                 comparison?.let { CycleChart(it) }
@@ -681,9 +682,9 @@ internal fun ReviewResearchScreen(over: Place.Over.Review, place: Place, close: 
                         PlainButton("安排复核") { action = ReviewAction.DEFER }
                     }
                 }
-                form.originalVersion.value?.let { Meta("取自第 $it 版，仅恢复判断文字，保存后保留所有旧版。") }
+                form.originalVersion.value?.let { Meta("取自第${it}版，仅恢复判断文字，保存后保留所有旧版。") }
                 if (draft != one.text("statement")) {
-                    Meta("原判断 · 第 ${one.rev} 版")
+                    Meta("原判断 · 第${one.rev}版")
                     Text(one.text("statement"), style = Spark.body)
                     Meta("候选判断")
                 }
@@ -712,7 +713,7 @@ internal fun ReviewResearchScreen(over: Place.Over.Review, place: Place, close: 
                 timing != null && comparison == null -> "请填写四个非负小时数，最多三位小数，每个方案的总时长应大于零。"
                 local && draft.isBlank() -> "请填写判断。"
                 reason.isBlank() -> "请写下理由。"
-                explanation.codePointCount(0, explanation.length) > 2000 -> "测量范围和理由合计最多 2000 字。"
+                explanation.codePointCount(0, explanation.length) > 2000 -> "测量范围和理由合计最多2000字。"
                 else -> null
             }
             if (form.invalid.value && problem != null) Note(problem)
@@ -804,7 +805,7 @@ private fun FigureForm(file: ResearchFile, state: ResearchFile.State, saving: Sa
     Field(value, { value = it }, "数值", hint = "数值" + (chosen?.text("unit")?.let { "（$it）" } ?: ""), keyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal))
     val old = chosen?.let { file.figure(it, period) }
     if (old != null) {
-        Text("这一期已录入 ${state.value(old)}，保存后更正。", color = Spark.colors.warm)
+        Text(SparkText.spaced("这一期已录入", "${state.value(old)}，保存后更正。"), color = Spark.colors.warm)
         LimitedField(correction, { correction = it }, "更正原因", "更正原因", 2000)
     }
     Toggle("已核对原文", "只有核对过的数值参与条件计算。", isChecked) { isChecked = it }

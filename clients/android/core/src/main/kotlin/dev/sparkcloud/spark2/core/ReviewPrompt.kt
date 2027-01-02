@@ -77,7 +77,7 @@ internal object ReviewPrompt {
                if (item.text.isEmpty()) "" else "正文：\n" + cut(item.text, share(items.size)))
     })
 
-    fun pickedTitle(first: String, count: Int) = first.firstPoints(24).let { "综合小结：《$it${if (it.length < first.length) "…" else ""}》等 $count 篇" }
+    fun pickedTitle(first: String, count: Int) = first.firstPoints(24).let { "综合小结：《$it${if (it.length < first.length) "…" else ""}》等${count}篇" }
 
     // Claims and what became of them
 
@@ -112,13 +112,13 @@ internal object ReviewPrompt {
 internal object ReviewLead {
     fun date(day: LocalDate) = "${day.year}年${day.monthValue}月${day.dayOfMonth}日"
 
-    fun period(from: LocalDate, to: LocalDate, days: Int) = "${date(from)}到${if (from.year == to.year) "${to.monthValue}月${to.dayOfMonth}日" else date(to)}（近 $days 天）"
+    fun period(from: LocalDate, to: LocalDate, days: Int, gap: String = "") = "${date(from)}到${if (from.year == to.year) "${to.monthValue}月${to.dayOfMonth}日" else date(to)}（近$gap$days${gap}天）"
 
-    fun reading(period: String, read: Int, unread: Int) = "本复盘回顾 ${period}的阅读：共读 $read 篇${if (unread > 0) "，另有 $unread 篇新收录的内容未读" else ""}。"
-    fun clips(period: String, count: Int) = "本复盘回顾 ${period}收录的剪藏：共 $count 篇。"
-    fun tag(tag: String, count: Int, span: String, written: String) = "本综述的主题是「$tag」，依据 $count 篇材料（发表于 $span），写于 $written。"
-    fun topic(topic: String, count: Int, span: String, written: String) = "本复盘的主题是「$topic」，依据 $count 篇材料（时间跨度 $span），写于 $written。"
+    fun reading(period: String, read: Int, unread: Int) = "本复盘回顾${period}的阅读：共读${read}篇${if (unread > 0) "，另有${unread}篇新收录的内容未读" else ""}。"
+    fun clips(period: String, count: Int) = "本复盘回顾${period}收录的剪藏：共${count}篇。"
+    fun tag(tag: String, count: Int, span: String, written: String) = "本综述的主题是「$tag」，依据${count}篇材料（发表于$span），写于$written。"
+    fun topic(topic: String, count: Int, span: String, written: String) = "本复盘的主题是「$topic」，依据${count}篇材料（时间跨度$span），写于$written。"
     fun claims(topic: String, cutoff: String, old: Int, new: Int, claims: Int, written: String) =
-        "本检验取 ${cutoff}以前${if (topic.isEmpty()) "的" else "关于「$topic」的"} $old 篇内容，摘出 $claims 条判断，对照此后的 $new 篇逐条核对，写于 $written。"
-    fun picked(count: Int, written: String) = "本复盘针对选定的 $count 篇内容，写于 $written。"
+        "本检验取${cutoff}以前${if (topic.isEmpty()) "的" else "关于「$topic」的"}${old}篇内容，摘出${claims}条判断，对照此后的${new}篇逐条核对，写于$written。"
+    fun picked(count: Int, written: String) = "本复盘针对选定的${count}篇内容，写于$written。"
 }

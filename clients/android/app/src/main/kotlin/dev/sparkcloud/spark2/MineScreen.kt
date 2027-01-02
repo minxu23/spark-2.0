@@ -160,7 +160,7 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
         Line("资料库同步") { place.mineDetail = Place.MineDetail.SYNC }
     }
     Group("资料管理") {
-        if (facets?.lists == null) Line("有笔记的文章", "${connection.store.noted} 篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.NOTES)) }
+        if (facets?.lists == null) Line("有笔记的文章", "${connection.store.noted}篇") { place.open(ShelfFilter(list = ShelfFilter.Collected.NOTES)) }
         Line("最近阅读") {
             place.tab = Place.Tab.REVIEW
             place.open = null
@@ -306,7 +306,7 @@ private fun IntroductionPicker(library: LocalLibrary, place: Place) {
                 } catch (stop: CancellationException) {
                     throw stop
                 } catch (_: Exception) {
-                    message = "导入失败，原介绍已保留。请选择不超过 1 MB 的 UTF-8 介绍文件。"
+                    message = "导入失败，原介绍已保留。请选择不超过1 MB 的 UTF-8介绍文件。"
                 } finally {
                     busy = false
                 }

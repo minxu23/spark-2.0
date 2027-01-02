@@ -828,11 +828,15 @@ function sourceStatus(source) {
     source.interval && source.nextCheck > 0 ? `下次 ${date(source.nextCheck)}` : "", trouble].filter(Boolean).join(" · ");
 }
 
+// A channel of YouTube gives only its newest videos unless all of them are asked for.
+const hasEarlier = source => !source.id.startsWith("single-") && /^https?:\/\/([\w-]+\.)*youtube\.com\//.test(source.url);
+
 function sourceMenu(source) {
   modal(source.name, `<p>${esc(kindName(sourceKind(source)))} · ${esc(source.group || "未分组")}</p>
     <p class="muted">${esc(source.url)}</p>
     ${canAutomate(source) ? `<p>${esc(scheduleSummary(source))}</p>` : ""}
-    <div class="actions">${button("查看条目", "source-items", source.id)}${button("编辑名称和分组", "edit", source.id)}
+    ${inbox.partial?.includes(source.id) ? '<p class="muted">上次没有读完这个频道的往期列表。</p>' : ""}
+    <div class="actions">${button("查看条目", "source-items", source.id)}${hasEarlier(source) ? button("列出全部往期", "check-all", source.id) : ""}${button("编辑名称和分组", "edit", source.id)}
     ${canAutomate(source) ? button(source.kind === "podcast" ? "自动加工和运行记录" : "运行记录", "schedule", source.id) : ""}
     ${button("退订", "unsubscribe", source.id)}</div>`, button("关闭", "close"));
 }
@@ -4017,19 +4021,20 @@ function reconcile(error, always = false) {
   return "";
 }
 
-async function check(ids) {
+async function check(ids, everything = false) {
   if (!ids.length) return;
   await run(async () => {
     const before = new Set(inbox.items.filter(item => item.state === "new").map(item => item.id));
     for (let offset = 0; offset < ids.length; offset += 6) {
       if (ids.length > 6) notify(`正在检查，已完成 ${offset} / ${ids.length} 个来源…`);
-      adopt(await post("subscription_check", { ids: ids.slice(offset, offset + 6) }));
+      adopt(await post("subscription_check", { ids: ids.slice(offset, offset + 6), ...(everything ? { everything: true } : {}) }));
       if (!inbox) return;
     }
     const added = inbox.items.filter(item => item.state === "new" && !before.has(item.id)).length;
     const found = `${added ? `新增 ${added} 条` : "没有新增条目"}${added && view !== "inbox" ? "，在「待处理」里" : ""}。`;
     const waiting = inbox.checking?.length ?? 0;
-    notify(waiting ? `已检查，${found}${waiting} 个来源仍在后台检查，请稍后刷新清单。` : `检查完成，${found}`);
+    const short = ids.some(id => inbox.partial?.includes(id)) ? "有的频道往期列表没有读完，可以稍后再试。" : "";
+    notify((waiting ? `已检查，${found}${waiting} 个来源仍在后台检查，请稍后刷新清单。` : `检查完成，${found}`) + short);
   }, reconcile);
 }
 
@@ -4703,6 +4708,11 @@ exact = globalThis.createExactMarks({
     renderReader(reader);
     saveReading(reader);
   }
+});
+
+const digests = globalThis.createDigests({
+  $, esc, button, modal, notify, post, run, readingButton, date,
+  capabilities: () => capabilities, lost: () => disconnect("会话已失效，请重新连接。", true)
 });
 
 shelf = globalThis.createShelf({
@@ -5582,7 +5592,7 @@ document.addEventListener("click", event => {
   }
   const item = getItem(value);
   const source = getSource(value);
-  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value) || shelf.act(action, value) || lookback.act(action, value, control) || answers.act(action, value) || comfort.act(action) || editor.act(action, value)) return;
+  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value) || shelf.act(action, value) || digests.act(action, value) || lookback.act(action, value, control) || answers.act(action, value) || comfort.act(action) || editor.act(action, value)) return;
   switch (action) {
     case "profile-disconnect": leaveSession(); return;
     case "profile-tab":
@@ -5700,6 +5710,7 @@ document.addEventListener("click", event => {
     case "source-more": if (source) sourceMenu(source); return;
     case "collect": if (selectable(item)) preview(value); return;
     case "check-one": if (source) check([source.id]); return;
+    case "check-all": if (source) { $("dialog").close(); check([source.id], true); } return;
     case "retry-check": check(inbox.sources.filter(entry => entry.error).map(entry => entry.id)); return;
     case "history": resetFilters(); $("state").value = "backlog"; break;
     case "failed-items":

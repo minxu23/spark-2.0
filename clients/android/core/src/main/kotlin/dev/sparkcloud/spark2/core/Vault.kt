@@ -242,7 +242,7 @@ class Vault(private val root: File, private val scope: CoroutineScope, private v
                     total += size
                     if (total > ALL) return@disk "这些文件合计太大，没有放进来。"
                 }
-                val header = File(making, VaultFormat.HEADER).contents() ?: return@disk "没有找到 .vault.json。请选择 1.0 资料库里的「保险箱」文件夹，或它的压缩包。"
+                val header = File(making, VaultFormat.HEADER).contents() ?: return@disk "没有找到 .vault.json。请选择1.0资料库里的「保险箱」文件夹，或它的压缩包。"
                 VaultFormat.lock(header, fewest)
                 if (count < 2) return@disk "这个保险箱里没有文章。"
                 val old = File(root, ".old-" + UUID.randomUUID())

@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.sparkcloud.spark2.core.SparkText
 import dev.sparkcloud.spark2.core.ArticleBlock
 import dev.sparkcloud.spark2.core.ArticleBlock.Kind
 import dev.sparkcloud.spark2.core.ArticleText
@@ -247,7 +248,7 @@ fun FormulaView(source: String, modifier: Modifier) {
     val drawn = formulas.drawing(source, true, with(density) { size.sp.toPx() }, Spark.colors.ink.toArgb())
     BoxWithConstraints(modifier.fillMaxWidth()) {
         Box(Modifier.horizontalScroll(rememberScrollState()).widthIn(min = maxWidth), Alignment.Center) {
-            if (drawn != null) with(density) { Image(drawn.image.asImageBitmap(), "公式 $source", Modifier.size(drawn.image.width.toDp(), drawn.image.height.toDp())) }
+            if (drawn != null) with(density) { Image(drawn.image.asImageBitmap(), SparkText.spaced("公式", source), Modifier.size(drawn.image.width.toDp(), drawn.image.height.toDp())) }
             else SelectionContainer { Text(source, fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = (size * 0.95f).sp, lineHeight = (size * 1.5f).sp, softWrap = false) }
         }
     }

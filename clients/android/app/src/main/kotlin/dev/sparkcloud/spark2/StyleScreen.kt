@@ -115,12 +115,12 @@ fun StyleChoices(appearance: Appearance) {
         Amount("字号", style.size, ReadingStyle.sizes, 1.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(size = it) }
         Amount("行距", style.line, ReadingStyle.lines, 0.05, { "%.2f".format(java.util.Locale.ROOT, it) }) { appearance.style = style.copy(line = it) }
         Amount("段间距", style.paragraphGap, ReadingStyle.paragraphGaps, 0.05,
-               { "%.2f 字".format(java.util.Locale.ROOT, it * 1.2) }) { appearance.style = style.copy(customGap = it) }
+               { "%.2f字".format(java.util.Locale.ROOT, it * 1.2) }) { appearance.style = style.copy(customGap = it) }
         Amount("页边距", style.margin, ReadingStyle.margins, 1.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(margin = it) }
         Amount("最大栏宽", style.width, ReadingStyle.widths, 2.0, { "${it.roundToInt()}" }) { appearance.style = style.copy(width = it) }
         Choices("标题大小", style.headings.title, ReadingStyle.Level.entries, { it.title }) { appearance.style = style.copy(headings = it) }
         Turn("两端对齐", style.justified) { appearance.style = style.copy(justified = it) }
-        if (style.justified && !canSpreadHan) Meta("这台手机的系统版本只能对齐外文，中文要 Android 15 以上。")
+        if (style.justified && !canSpreadHan) Meta("这台手机的系统版本只能对齐外文，中文要 Android 15以上。")
         Turn("标题用主题色", style.tinted) { appearance.style = style.copy(tinted = it) }
     }
     PlainButton("恢复默认版式") { appearance.style = ReadingStyle() }
