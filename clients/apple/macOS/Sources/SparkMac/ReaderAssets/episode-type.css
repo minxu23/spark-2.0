@@ -39,7 +39,7 @@ main > .episode-type-heading > h1 {
   margin: 0;
 }
 
-main > .episode-type-body > :is(h1, h2, h3):not(.part) {
+main > .episode-type-body > :is(h1, h2, h3, h4):not(.part) {
   font-family: var(--episode-ui);
   font-size: calc(22px * var(--scale));
   line-height: 1.4;
@@ -47,7 +47,7 @@ main > .episode-type-body > :is(h1, h2, h3):not(.part) {
   letter-spacing: -.01em;
 }
 
-main > .episode-type-body > :is(h1, h2, h3):nth-child(1 of :not(.part, [hidden], .translation-hidden, .episode-type-redundant)) {
+main > .episode-type-body > :is(h1, h2, h3, h4):nth-child(1 of :not(.part, [hidden], .translation-hidden, .episode-type-redundant)) {
   margin-top: 0;
 }
 
