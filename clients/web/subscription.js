@@ -3573,7 +3573,8 @@ function canJobAction(action, job, batch = false) {
   if (["pause", "resume"].includes(action) && !canPause) return false;
   if (action === "resume" && !canProcessEpisodes) return false;
   if (action === "retry" && !canRetry) return false;
-  // Writing the missing summary of a finished manuscript. It takes the member's own model, so it is asked for one by one.
+  // Writing the missing summary of a finished manuscript. It takes the member's own model. Several at once only where the
+  // service says how many requests each may send, which the dialog adds up.
   if (action === "retry" && job.canSummarize === true && (!batch || job.mostCalls > 0)) return true;
   if (action === "recollect") return !batch && canProcessEpisodes && job.canRecollect === true;
   if (action === "reader" && (capabilities?.reading !== true || job.state !== "done")) return false;
@@ -4466,7 +4467,7 @@ function callText(plan) {
   if (!Number.isSafeInteger(plan.mostCalls)) return "";
   const money = typeof plan.usd === "number" ? `约 $${plan.usd}，最多约 $${plan.mostUsd}` : "这个模型没有价格资料";
   const unknown = plan.unknownLengths > 0 ? ` ${plan.unknownLengths} 期不知道时长，按两小时算。` : "";
-  return `<p>模型请求约 ${plan.calls} 次，最多 ${plan.mostCalls} 次，到了就停；${money}。${esc(unknown)}</p>`;
+  return `<p>节目小结的模型请求约 ${plan.calls} 次，最多 ${plan.mostCalls} 次，到了就停；${money}。文章整理另计。${esc(unknown)}</p>`;
 }
 
 function showJob(job) {

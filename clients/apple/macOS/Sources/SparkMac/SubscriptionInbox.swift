@@ -502,6 +502,7 @@ extension LibraryJobs {
         busy=true
         importSummary=""
         importProgress="正在核对资料库…"
+        if plan != nil {leftChosen=selection}
         task=Task {
             defer {busy=false;importProgress="";task=nil}
             do {
@@ -603,6 +604,7 @@ extension LibraryJobs {
                     for i in rows.indices where chosen(rows[i],feed) {
                         if Task.isCancelled || !service.permits(fresh.location) {break outer}
                         if paused {deferred+=1;continue}
+                        let choice=rows[i].choice(feed)
                         var diskPath:String?
                         if rows[i].status == .pending,rows[i].url != nil,let id=rows[i].video {
                             let placement=feed.archivePlacement(fresh,title:rows[i].title,published:rows[i].published,
@@ -669,12 +671,14 @@ extension LibraryJobs {
                                 if !Task.isCancelled { failed+=1 }
                             }
                         }
+                        if !Task.isCancelled {leftChosen.remove(choice)}
                         results[feed.id]=rows
                         updateSummary(feed)
                     }
                 }
                 importSummary=(Task.isCancelled ? "已停止 · ":"")+"已收录 \(done) · 跳过 \(skipped) · 失败 \(failed)"
                 if paused {importSummary+=" · YouTube 已暂停，保留待选 \(deferred) 期"}
+                else if !Task.isCancelled {leftChosen=[]}
                 log.insert(importSummary,at:0)
                 saveStatus()
                 let latest=try await Task {try await LocalLibrary.load(LocalLibrary.scan(fresh.location),replacing:fresh)}.value

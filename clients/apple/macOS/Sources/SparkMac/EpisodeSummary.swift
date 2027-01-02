@@ -164,8 +164,11 @@ extension LibraryJobs {
         Task {
             var done=0
             for row in rows {
+                // Another model than the one that was agreed to ends the whole of it.
+                if let approval, target(.episode) != approval {break}
                 retrySummary(row,workspace:workspace,approval:approval,podcastPrompt:podcastPrompt)
-                guard let running=task else {break}
+                // One that is done or has changed does not start, and the others still do.
+                guard let running=task else {continue}
                 await running.value
                 if running.isCancelled {break}
                 if !results.values.contains(where:{ $0.contains { $0.id==row.id && $0.needsSummary==true } }) {done+=1}

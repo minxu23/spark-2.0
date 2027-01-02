@@ -89,6 +89,8 @@ enum ModelUsage {
                 try local(target.model, date: date)
                 return try await send(request)
             }
+            // Counted before anything goes out, against what was said for the episode in hand.
+            try CallBudget.current?.take()
             let name = key(target), period = month(date)
             let payload = request.httpBody ?? Data()
             let params = object(payload)
@@ -198,7 +200,6 @@ enum ModelUsage {
     /// `id` names the entry in the ledger, for a caller that wants to know what this one request cost.
     static func perform(_ target: ModelConnection, request: URLRequest, id: UUID = UUID(),
                         send: (URLRequest) async throws -> (Data, Int)) async throws -> (Data, Int) {
-        if target.provider != .local { try CallBudget.current?.take() }
         do { return try await store.perform(target, request: request, id: id, send: send) }
         catch let issue as Failure { throw LibraryWriter.Failure(issue.message) }
     }

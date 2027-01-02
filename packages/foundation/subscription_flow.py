@@ -208,7 +208,8 @@ def preview(space, c, owner, now, data, snapshot):
     asked, agreed_calls = {}, {}
     if choice:
         episodes = [item for item in chosen_items if history.is_episode(item, data)]
-        asked, most = budget.quote(choice, [item.get("duration") or 0 for item in episodes])
+        asked, most = budget.quote(choice, [(history.media(c, owner, item["id"]) or {}).get("duration") or 0
+                                             for item in episodes])
         agreed_calls = dict(choice=tasks.name(choice), calls={item["id"]: number for item, number in zip(episodes, most)})
     c.execute("INSERT INTO feed_plans(owner,id,created,version,changes) VALUES(?,?,?,?,?)",
               (owner, key, now, _state(data, items), json.dumps(dict(data, model=terms.get("model"), organize=organize, agreed=agreed_calls))))
