@@ -37,6 +37,9 @@ struct ShowWritingTests {
 
     private struct Desk {
         let workspace: Workspace, jobs: LibraryJobs, location: LibraryLocation
+        /// Stands in for the trash of the Mac.
+        var bin: URL { location.folder.appendingPathExtension("bin") }
+        var binned: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: bin.path)) ?? []).sorted() }
     }
 
     private func desk(_ files: [(String, String)] = []) async throws -> Desk {
@@ -60,8 +63,12 @@ struct ShowWritingTests {
     }
 
     private func run(_ desk: Desk, _ plan: ShowPlan, answer: @escaping @Sendable (String) async throws -> String) async -> String? {
-        await withCheckedContinuation { continuation in
-            desk.jobs.writeAboutShow(plan, workspace: desk.workspace, approval: desk.jobs.meetingTarget, ask: answer) {
+        let bin = desk.bin
+        return await withCheckedContinuation { continuation in
+            desk.jobs.writeAboutShow(plan, workspace: desk.workspace, approval: desk.jobs.meetingTarget, ask: answer, discard: { url in
+                try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: url, to: bin.appendingPathComponent(url.lastPathComponent))
+            }) {
                 continuation.resume(returning: $0)
             }
         }
@@ -84,7 +91,7 @@ struct ShowWritingTests {
         #expect(first.prompt.contains("第二期的要点") && !first.prompt.contains("不该发送") && !first.prompt.contains("没有小结"))
         let answer = overview
         let path = try #require(await run(desk, first) { _ in answer })
-        #expect(path == folder + "/节目总结.md" && desk.jobs.importSummary == "已保存 节目总结.md")
+        #expect(path == folder + "/示例节目.md" && desk.jobs.importSummary == "已保存 示例节目.md")
         let text = try read(desk.location, path)
         #expect(text.contains("资料分类: \"节目综述\"") && text.contains("## 节目总结") && text.contains("## 全部单集（共 3 期）"))
         #expect(text.contains("- [第二期](<20260201_第二期.md>)") && !text.contains("【99】"))
@@ -219,23 +226,83 @@ struct ShowWritingTests {
         #expect(try read(desk.location, path).contains("> 来源：https://example.invalid/list"))
     }
 
-    @Test func aPageThatSomebodyElseWroteStays() async throws {
-        let old = "---\ntitle: \"示例节目\"\nkind: \"播客\"\nsource: \"示例节目\"\n资料分类: \"节目综述\"\n---\n\n# 示例节目\n\n## 节目总结\n\n### 内容总结\n旧。\n\n### 长期主线\n旧线。\n\n## 全部单集（共 1 期）\n\n- 01-01 · [第一期](20260101_第一期.md)（10 分钟） —— 第一期一句话\n"
-        let desk = try await desk([(folder + "/节目总结.md", old)])
-        defer { try? FileManager.default.removeItem(at: desk.location.folder) }
+    private func summary(_ body: String, extra: String = "") -> String {
+        "---\ntitle: \"示例节目\"\nkind: \"播客\"\nsource: \"示例节目\"\n资料分类: \"节目综述\"\n\(extra)---\n\n# 示例节目\n\n## 节目总结\n\n### 内容总结\n\(body)\n\n### 长期主线\n旧线。\n\n## 全部单集（共 1 期）\n\n- 01-01 · [第一期](20260101_第一期.md)（10 分钟） —— 第一期一句话\n"
+    }
+
+    @Test func theOlderSummaryGoesToTheTrashAndTheNewOneBearsTheNameOfTheProgramme() async throws {
+        let desk = try await desk([(folder + "/节目总结.md", summary("旧。")), (folder + "/节目总结_2.md", summary("较新。"))])
+        defer { for url in [desk.location.folder, desk.bin] { try? FileManager.default.removeItem(at: url) } }
         let update = try #require(try plan(desk, .summary(full: false)))
-        #expect(update.isUpdate && update.sent == 1)
         let answer = overview
-        #expect(await run(desk, update) { _ in answer } == folder + "/节目总结_2.md")
-        #expect(try read(desk.location, folder + "/节目总结.md") == old)
-        // The new one is the one the page of the programme opens, and an edit by hand keeps it as well.
-        #expect(ShowPlan.summary(desk.workspace.articles, folder: folder)?.documents.first?.path == folder + "/节目总结_2.md")
-        let edited = try read(desk.location, folder + "/节目总结_2.md") + "\n手写一句\n"
-        try write(desk.location, folder + "/节目总结_2.md", edited)
-        #expect(!ShowSummary.untouched(edited))
-        let again = try #require(try plan(desk, .summary(full: true)))
-        #expect(await run(desk, again) { _ in answer } == folder + "/节目总结_3.md")
-        #expect(try read(desk.location, folder + "/节目总结_2.md") == edited)
+        #expect(await run(desk, update) { _ in answer } == folder + "/示例节目.md")
+        #expect(desk.binned == ["节目总结.md", "节目总结_2.md"] && desk.jobs.importSummary == "已保存 示例节目.md")
+        #expect(ShowPlan.summary(desk.workspace.articles, folder: folder)?.documents.map(\.path) == [folder + "/示例节目.md"])
+    }
+
+    @Test func aPageOfSpark1InThatPlaceIsKeptInTheTrash() async throws {
+        let old = summary("旧。")
+        let desk = try await desk([(folder + "/示例节目.md", old)])
+        defer { for url in [desk.location.folder, desk.bin] { try? FileManager.default.removeItem(at: url) } }
+        let full = try #require(try plan(desk, .summary(full: true)))
+        let answer = overview
+        #expect(await run(desk, full) { _ in answer } == folder + "/示例节目.md")
+        #expect(desk.binned == ["示例节目（旧节目总结）.md"])
+        #expect(try String(contentsOf: desk.bin.appendingPathComponent(desk.binned[0]), encoding: .utf8) == old)
+        let written = try read(desk.location, folder + "/示例节目.md")
+        #expect(ShowSummary.untouched(written))
+    }
+
+    @Test(arguments: ["划过==这里==。", "starred: true\n", "later: true\n", "link", "edited"])
+    func aSummaryThePersonPutSomethingIntoStays(_ what: String) async throws {
+        var files: [(String, String)] = [(folder + "/节目总结.md", summary(what.hasPrefix("划") ? what : "旧。", extra: what.hasSuffix("\n") ? what : ""))]
+        if what == "link" {
+            files.append((folder + "/20260315_引用.md", "---\ntitle: \"引用\"\nkind: \"播客\"\nsource: \"示例节目\"\n---\n\n见[总结](<节目总结.md>)。\n"))
+        }
+        if what == "edited" {
+            let made = ShowSummary(folder: folder, name: "示例节目", episodes: []).file("示例节目", material: "节目综述", body: "## 节目总结\n\n旧。")
+            files = [(folder + "/节目总结.md", made + "\n手写一句\n")]
+        }
+        let desk = try await desk(files)
+        defer { for url in [desk.location.folder, desk.bin] { try? FileManager.default.removeItem(at: url) } }
+        let old = try read(desk.location, folder + "/节目总结.md")
+        let full = try #require(try plan(desk, .summary(full: true)))
+        let answer = overview
+        #expect(await run(desk, full) { _ in answer } == folder + "/示例节目.md")
+        let after = try read(desk.location, folder + "/节目总结.md")
+        #expect(desk.binned.isEmpty && after == old)
+        #expect(desk.jobs.importSummary.contains("旧稿没有移走：节目总结.md（"), "\(desk.jobs.importSummary)")
+    }
+
+    @Test func aMarkedPageInThePlaceOfTheNewOneStopsBeforeAnythingIsSent() async throws {
+        let old = summary("划过==这里==。")
+        let desk = try await desk([(folder + "/示例节目.md", old)])
+        defer { for url in [desk.location.folder, desk.bin] { try? FileManager.default.removeItem(at: url) } }
+        let full = try #require(try plan(desk, .summary(full: true)))
+        #expect(await run(desk, full) { _ in Issue.record("sent"); return "" } == nil)
+        let after = try read(desk.location, folder + "/示例节目.md")
+        #expect(desk.binned.isEmpty && after == old && desk.jobs.importSummary.contains("请先决定它的去留"))
+        let names = try FileManager.default.contentsOfDirectory(atPath: desk.location.folder.appendingPathComponent(folder).path)
+        #expect(!names.contains { $0.contains("_2") })
+    }
+
+    @Test func anEpisodeOfTheSameNameIsNotWrittenOver() async throws {
+        let episode = note("示例节目", quote: "同名单集", points: "要点")
+        let desk = try await desk([(folder + "/示例节目.md", episode)])
+        defer { for url in [desk.location.folder, desk.bin] { try? FileManager.default.removeItem(at: url) } }
+        let first = try #require(try plan(desk, .summary(full: false)))
+        let answer = overview
+        #expect(await run(desk, first) { _ in answer } == folder + "/示例节目 节目总结.md")
+        #expect(try read(desk.location, folder + "/示例节目.md") == episode && desk.binned.isEmpty)
+    }
+
+    @Test func linksToAFileAreFound() {
+        let path = "播客/节目/节目总结.md"
+        for (text, from) in [("[a](<节目总结.md>)", "播客/节目/x.md"), ("[a](%E8%8A%82%E7%9B%AE%E6%80%BB%E7%BB%93.md)", "播客/节目/x.md"),
+                             ("[a](<../节目总结.md>)", "播客/节目/专题/x.md"), ("[[播客/节目/节目总结]]", "y.md"), ("[[节目总结|看]]", "播客/节目/x.md")] {
+            #expect(ShowSummary.links(text, from: from, to: path), "\(text)")
+        }
+        #expect(!ShowSummary.links("[a](节目总结.md) [[节目总结]]", from: "播客/别的/x.md", to: path))
     }
 
     @Test func roundupsAreNamedAndNeverOverwritten() async throws {
@@ -274,7 +341,7 @@ struct ShowWritingTests {
         desk.jobs.modelRoutes["report." + ModelService.router.rawValue] = "example/other"
         desk.jobs.writeAboutShow(first, workspace: desk.workspace, approval: approved, ask: { _ in Issue.record("called"); return "" })
         #expect(desk.jobs.importSummary == "模型已变化，请重新确认。" && !desk.jobs.busy)
-        #expect(!FileManager.default.fileExists(atPath: desk.location.folder.appendingPathComponent(folder + "/节目总结.md").path))
+        #expect(!FileManager.default.fileExists(atPath: desk.location.folder.appendingPathComponent(folder + "/示例节目.md").path))
     }
 
     @Test func theSheetSaysModelCallsAndPrice() async throws {
