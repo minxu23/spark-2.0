@@ -164,21 +164,21 @@ extension LibraryJobs {
         let board=board
         let run=board.begin(title:"继续整理",items:rows.map{($0.id,$0.title)})
         Task {
-            var done=0
+            var done=0, outcome=BatchRun.State.done, why:String?
             for row in rows {
-                if board.asksPause(run) {break}
+                if board.asksPause(run) {outcome = .paused;break}
                 // Another model than the one that was agreed to ends the whole of it.
-                if let approval, target(.episode) != approval {break}
+                if let approval, target(.episode) != approval {outcome = .stopped;why="节目整理的模型变了，请重新确认。";break}
                 retryRun=run
                 retrySummary(row,workspace:workspace,approval:approval,podcastPrompt:podcastPrompt)
                 retryRun=nil
                 // One that is done or has changed does not start, and the others still do.
                 guard let running=task else {continue}
                 await running.value
-                if running.isCancelled {break}
+                if running.isCancelled {outcome = .stopped;break}
                 if !results.values.contains(where:{ $0.contains { $0.id==row.id && $0.needsSummary==true } }) {done+=1}
             }
-            board.finish(run,board.asksPause(run) ? .paused : .done)
+            board.finish(run,outcome,note:why)
             importSummary="继续整理\(rows.count)期 · 补齐\(done) · 未完成\(rows.count-done)"
         }
     }
@@ -205,7 +205,7 @@ extension LibraryJobs {
         importProgress="正在核对整理稿"
         let board=board, alone=retryRun == nil, meter=CostMeter()
         let run=retryRun ?? board.begin(title:"继续整理",canPause:false,items:[(row.id,row.title)])
-        board.start(row.id,of:run)
+        board.start(row.id,of:run,meter:meter)
         task=Task {
             defer {
                 busy=false;importProgress="";task=nil
@@ -232,14 +232,14 @@ extension LibraryJobs {
                 guard let i = pendingIndex() else {return}
                 results[source.id]?[i].needsSummary=false
                 results[source.id]?[i].error=nil
-                board.end(row.id,of:run,.done,meter:meter)
+                board.end(row.id,of:run,.done)
                 importSummary="已补齐整理稿与小结"
                 if let fresh=try? await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library),
                    workspace.jobs === self {workspace.reload(fresh)}
             } catch {
                 guard !Task.isCancelled, let i = pendingIndex() else {return}
                 results[source.id]?[i].error=EpisodeWriter.summaryFailure(error)
-                board.end(row.id,of:run,.failed,reason:EpisodeWriter.summaryFailure(error),meter:meter)
+                board.end(row.id,of:run,.failed,reason:EpisodeWriter.summaryFailure(error))
             }
             updateSummary(source)
             }

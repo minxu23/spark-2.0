@@ -86,6 +86,13 @@ struct TaskPage: View {
                     LazyVStack(alignment: .leading, spacing: 22) {
                         if board.runs.isEmpty { Text("还没有做过任务。").foregroundStyle(Theme.muted) }
                         ForEach(board.runs) { run in section(run, now: time.date) }
+                        // Checks for news and older notes have only their line.
+                        if let log = jobs?.log, !log.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("最近记录").font(.system(size: 14.5, weight: .semibold))
+                                ForEach(Array(log.prefix(12).enumerated()), id: \.offset) { Text($0.element).font(.system(size: 12.5)).foregroundStyle(Theme.muted) }
+                            }
+                        }
                     }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -113,6 +120,10 @@ struct TaskPage: View {
                 }
             }
             Text(totals(run)).font(.system(size: 12.5)).monospacedDigit()
+            if let note = run.note { Text(note).font(.system(size: 12)).foregroundStyle(Theme.muted).textSelection(.enabled) }
+            if run.state != .running, run.failed > 0, run.origin == "本机", !run.items.contains(where: { again($0, run) != nil }) {
+                Text("重试：到订阅的往期清单里重新勾选。").font(.system(size: 12)).foregroundStyle(Theme.muted)
+            }
             if let ceiling = run.ceiling { Text("确认时：" + ceiling).font(.system(size: 12)).foregroundStyle(Theme.muted) }
             if run.state != .running, run.left > 0, run.origin == "本机" {
                 Text("还有 \(run.left) 期没做，在订阅的往期清单里仍可勾选。").font(.system(size: 12)).foregroundStyle(Theme.muted)

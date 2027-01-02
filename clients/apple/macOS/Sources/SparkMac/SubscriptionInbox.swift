@@ -523,8 +523,8 @@ extension LibraryJobs {
         let run=board.begin(title:(mode == .link ? "收录链接" : mode == .subtitles ? "收录字幕" : "整理节目")+" · "+(feeds.count>1 ? "\(feeds.count) 个来源" : feeds.first?.title ?? ""),
                             ceiling:cloud.map{CallBudget.notice(episodes:picked.count,target:$0)},mode:mode.rawValue,items:picked.map{($0.id,$0.title)})
         task=Task {
-            var outcome=BatchRun.State.stopped
-            defer {busy=false;importProgress="";task=nil;board.finish(run,Task.isCancelled ? .stopped : outcome)}
+            var outcome=BatchRun.State.stopped, why:String?
+            defer {busy=false;importProgress="";task=nil;board.finish(run,Task.isCancelled ? .stopped : outcome,note:why)}
             do {
                 let fd=open(library.location.folder.path,O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
                 guard fd>=0 else {throw LibraryIssue.changed}
@@ -575,7 +575,8 @@ extension LibraryJobs {
                             }
                             var upgraded=Set<String>()
                             for entry in subset where entry.vtt != nil {
-                                if board.asksPause(run) {held=true;break outer}
+                                // What is prepared already is written before the pause takes effect.
+                                if board.asksPause(run) {held=true;break}
                                 guard stillAuthorized(),plan.target.provider == .local else {
                                     throw LibraryWriter.Failure("RSS 字幕整理请确认使用本机模型。")
                                 }
@@ -583,26 +584,30 @@ extension LibraryJobs {
                                 let key=entry.identityHash(feed)
                                 guard let i=expectedRows.firstIndex(where:{$0.subscriptionKey==key}) else {throw LibraryIssue.changed}
                                 let row=expectedRows[i]
+                                let meter=CostMeter()
+                                board.start(row.id,of:run,meter:meter)
+                                board.step("整理字幕",row.id,of:run)
                                 if row.status == .link {
                                     guard mode == .subtitles, row.video == nil, row.vtt == entry.vtt else {throw LibraryIssue.changed}
                                     try checkPodcastWrite(workspace,location:fresh.location,path:row.path)
                                     let original=try RSSPodcast.linkOriginal(row,entry:entry,feed:feed,library:fresh)
-                                    let podcast=try await prepareRSS(entry,feed,plan.target.model)
+                                    let podcast=try await ModelUsage.$meter.withValue(meter) {try await prepareRSS(entry,feed,plan.target.model)}
                                     guard stillAuthorized() else {throw LibraryIssue.changed}
                                     try checkPodcastWrite(workspace,location:fresh.location,path:row.path)
                                     try podcast.supplement(original,path:row.path,library:fresh)
                                     expectedRows[i].status = .stored
                                     results[feed.id]=expectedRows
                                     upgraded.insert(entry.identity)
+                                    board.end(row.id,of:run,.done)
                                     done+=1
                                     saveStatus()
                                 } else {
-                                    prepared[entry.identity]=try await prepareRSS(entry,feed,plan.target.model)
+                                    prepared[entry.identity]=try await ModelUsage.$meter.withValue(meter) {try await prepareRSS(entry,feed,plan.target.model)}
                                     guard stillAuthorized() else {throw LibraryIssue.changed}
                                 }
                             }
-                            subset.removeAll{upgraded.contains($0.identity)}
-                            if subset.isEmpty {updateSummary(feed);continue}
+                            subset.removeAll{upgraded.contains($0.identity) || held && prepared[$0.identity]==nil}
+                            if subset.isEmpty {updateSummary(feed);if held {break outer};continue}
                         }
                         let saved=try LocalTasks.storeResults(feed,library:fresh,entries:subset,index:index,considering:entries,prepared:prepared,linkOnly:mode == .link,
                             checkAuthorization:{
@@ -618,12 +623,15 @@ extension LibraryJobs {
                                 self.updateSummary(feed)
                             })
                         let asked=(plan?.rows[feed.id] ?? []).filter{chosen($0,feed)}
-                        for item in asked {
-                            board.end(item.id,of:run,saved.contains{$0.subscriptionKey==item.subscriptionKey} ? .done : .skipped)
+                        let unfinished=Set(board.runs.first{$0.id==run}?.items.filter{$0.state == .waiting || $0.state == .running}.map(\.id) ?? [])
+                        for item in asked where unfinished.contains(item.id) {
+                            if saved.contains(where:{$0.subscriptionKey==item.subscriptionKey}) {board.end(item.id,of:run,.done)}
+                            else if !held {board.end(item.id,of:run,.skipped)}
                         }
                         handled.formUnion(asked.map(\.id))
                         done+=saved.count
                         skipped+=max(0,subset.count-saved.count)
+                        if held {break outer}
                         continue
                     }
                     guard feed.isYouTube else {continue}
@@ -660,7 +668,7 @@ extension LibraryJobs {
                             board.end(row.id,of:run,.skipped,reason:"资料库里已有")
                         } else if visited.insert(id).inserted {
                             let meter=CostMeter()
-                            board.start(row.id,of:run)
+                            board.start(row.id,of:run,meter:meter)
                             // A label does not reach out of the closure.
                             var cut=false
                             await ModelUsage.$meter.withValue(meter) {
@@ -692,7 +700,7 @@ extension LibraryJobs {
                                 }
                                 index.videos[id]=row.path
                                 done+=1
-                                board.end(row.id,of:run,complete ? .done : .failed,reason:complete ? nil : rows[i].error,meter:meter)
+                                board.end(row.id,of:run,complete ? .done : .failed,reason:complete ? nil : rows[i].error)
                             } catch {
                                 if (error as? LibraryWriter.Failure)?.pauseYouTube == true {paused=true}
                                 if let original=try? LibraryWriter.latest(fresh.location,path:row.path),
@@ -707,7 +715,7 @@ extension LibraryJobs {
                                     if Task.isCancelled {cut=true;return}
                                     rows[i].error=(error as? LibraryWriter.Failure)?.errorDescription ?? (error as? NoCaptionTracks)?.errorDescription ?? "未能保存："+error.localizedDescription
                                 }
-                                if !Task.isCancelled { failed+=1; board.end(row.id,of:run,.failed,reason:rows[i].error,meter:meter) }
+                                if !Task.isCancelled { failed+=1; board.end(row.id,of:run,.failed,reason:rows[i].error) }
                             }
                             }
                             if cut {break outer}
@@ -718,6 +726,7 @@ extension LibraryJobs {
                     }
                 }
                 outcome=held || paused ? .paused : .done
+                if paused {why="YouTube 要求暂停访问，没做的期保留待选。"}
                 importSummary=(Task.isCancelled ? "已停止 · ": held ? "已暂停 · " : "")+"已收录\(done) · 跳过\(skipped) · 失败\(failed)"
                 if paused {importSummary+=" · YouTube 已暂停，保留待选\(deferred)期"}
                 log.insert(importSummary,at:0)
@@ -726,6 +735,7 @@ extension LibraryJobs {
                 if workspace.jobs === self {workspace.reload(latest)}
             } catch {
                 importSummary=(error as? LibraryWriter.Failure)?.errorDescription ?? "来源或历史可能已变化，请重新检查更新并确认。"
+                why=importSummary
             }
         }
     }

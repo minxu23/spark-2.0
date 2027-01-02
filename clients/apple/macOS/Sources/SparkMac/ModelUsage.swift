@@ -210,7 +210,7 @@ enum ModelUsage {
         catch let issue as Failure { throw LibraryWriter.Failure(issue.message) }
     }
 
-    static func recordLocal(_ model: String) { try? store.local(model) }
+    static func recordLocal(_ model: String) { meter?.add(0); try? store.local(model) }
 
     static func priceLabel(_ target: ModelConnection, ledger: Store = store) -> String {
         if target.provider == .local { return "本地 · 免费" }

@@ -38,6 +38,8 @@ struct BatchRun: Codable, Identifiable, Equatable, Sendable {
     var canPause: Bool?
     /// What was asked to be collected, so that a failed one can be asked again the same way.
     var mode: String?
+    /// Why it did not go to its end.
+    var note: String?
     /// The process that does the work. A run whose process is gone was cut short.
     var process: Int32
 
@@ -45,7 +47,7 @@ struct BatchRun: Codable, Identifiable, Equatable, Sendable {
     var skipped: Int { items.count { $0.state == .skipped } }
     var failed: Int { items.count { $0.state == .failed } }
     var left: Int { items.count { $0.state == .waiting || $0.state == .running } }
-    var current: Item? { items.first { $0.state == .running } }
+    var current: Item? { items.last { $0.state == .running } }
     var requests: Int { items.reduce(0) { $0 + $1.requests } }
     var cost: Decimal? { items.contains { $0.cost == nil } ? nil : items.reduce(0) { $0 + ($1.cost ?? 0) } }
 
@@ -87,6 +89,8 @@ final class CostMeter: @unchecked Sendable {
     private(set) var runs = [BatchRun]()
     /// Finished ones that the person has put away.
     private(set) var seen = Set<String>()
+    /// What counts the requests of an episode in hand, and what it had before this attempt.
+    @ObservationIgnored private var meters = [String: (meter: CostMeter, requests: Int, cost: Decimal?)]()
     private let defaults: UserDefaults?
     private let key: String
     private let process = ProcessInfo.processInfo.processIdentifier
@@ -122,8 +126,17 @@ final class CostMeter: @unchecked Sendable {
         defaults?.data(forKey: key).flatMap { try? JSONDecoder().decode([BatchRun].self, from: $0) } ?? []
     }
 
+    /// The runs of another process stay as that process wrote them.
     private func save() {
-        runs = Array(runs.prefix(Self.most))
+        var list = stored()
+        for run in runs where run.process == process {
+            var mine = run
+            if let i = list.firstIndex(where: { $0.id == run.id }) {
+                mine.pauseAsked = mine.state == .running ? list[i].pauseAsked ?? mine.pauseAsked : nil
+                list[i] = mine
+            } else { list.append(mine) }
+        }
+        runs = Array(list.sorted { $0.began > $1.began }.prefix(Self.most))
         if let data = try? JSONEncoder().encode(runs) { defaults?.set(data, forKey: key) }
     }
 
@@ -146,7 +159,7 @@ final class CostMeter: @unchecked Sendable {
         refresh()
         if runs.contains(where: { $0.id == id }) {
             change(id) { run in
-                (run.state, run.ended, run.process, run.pauseAsked) = (.running, nil, process, nil)
+                (run.state, run.ended, run.process, run.pauseAsked, run.note) = (.running, nil, process, nil, nil)
                 for item in items where !run.items.contains(where: { $0.id == item.id }) { run.items.append(.init(id: item.id, title: item.title)) }
             }
         } else {
@@ -159,47 +172,65 @@ final class CostMeter: @unchecked Sendable {
         return id
     }
 
-    func start(_ item: String, of run: String) {
-        change(run, item) { ($0.state, $0.began, $0.ended, $0.reason, $0.steps) = (.running, Date(), nil, nil, []) }
+    func start(_ item: String, of run: String, meter: CostMeter? = nil) {
+        change(run, item) { row in
+            if let meter { meters[run + "/" + item] = (meter, row.requests, row.cost) }
+            (row.state, row.began, row.ended, row.reason, row.steps) = (.running, Date(), nil, nil, [])
+        }
+    }
+
+    /// What the requests of this attempt came to so far, on top of what the episode had before it.
+    private func count(_ row: inout BatchRun.Item, of run: String) {
+        guard let kept = meters[run + "/" + row.id] else { return }
+        let used = kept.meter.read
+        row.requests = kept.requests + used.requests
+        row.cost = used.cost.flatMap { cost in kept.cost.map { $0 + cost } }
     }
 
     /// The step that the episode is at now. The one before it ends here.
     func step(_ name: String, _ item: String, of run: String) {
-        guard runs.first(where: { $0.id == run })?.items.first(where: { $0.id == item })?.steps.last?.name != name else { return }
         change(run, item) {
+            count(&$0, of: run)
+            guard $0.steps.last?.name != name else { return }
             if let last = $0.steps.indices.last { $0.steps[last].ended = Date() }
             $0.steps.append(.init(name: name, began: Date()))
         }
     }
 
-    func end(_ item: String, of run: String, _ state: BatchRun.Item.State, reason: String? = nil, meter: CostMeter? = nil) {
-        let used = meter?.read
-        change(run, item) { row in
-            (row.state, row.reason, row.ended) = (state, reason, Date())
-            if let last = row.steps.indices.last, row.steps[last].ended == nil { row.steps[last].ended = Date() }
-            guard let used else { return }
-            row.requests += used.requests
-            row.cost = used.cost.flatMap { cost in row.cost.map { $0 + cost } }
+    func end(_ item: String, of run: String, _ state: BatchRun.Item.State, reason: String? = nil) {
+        change(run, item) {
+            count(&$0, of: run)
+            ($0.state, $0.reason, $0.ended) = (state, reason, Date())
+            if let last = $0.steps.indices.last, $0.steps[last].ended == nil { $0.steps[last].ended = Date() }
         }
+        meters[run + "/" + item] = nil
     }
 
     func pause(_ run: String) {
-        refresh()
-        change(run) { $0.pauseAsked = true }
+        var list = stored()
+        if let i = list.firstIndex(where: { $0.id == run }) {
+            list[i].pauseAsked = true
+            if let data = try? JSONEncoder().encode(list) { defaults?.set(data, forKey: key) }
+        }
+        if let i = runs.firstIndex(where: { $0.id == run }) { runs[i].pauseAsked = true }
     }
 
     func asksPause(_ run: String) -> Bool {
         stored().first { $0.id == run }?.pauseAsked == true || runs.first { $0.id == run }?.pauseAsked == true
     }
 
-    /// `rest` says what became of the ones that were never started, when the run is done.
-    func finish(_ run: String, _ state: BatchRun.State) {
+    /// What was never started stays waiting unless the whole run went to its end.
+    func finish(_ run: String, _ state: BatchRun.State, note: String? = nil) {
         change(run) {
-            ($0.state, $0.ended, $0.pauseAsked) = (state, Date(), nil)
-            for i in $0.items.indices where $0.items[i].state == .running || state == .done && $0.items[i].state == .waiting {
-                $0.items[i].state = $0.items[i].state == .running ? .waiting : .skipped
+            ($0.state, $0.ended, $0.pauseAsked, $0.note) = (state, Date(), nil, note)
+            for i in $0.items.indices {
+                // Money that was spent on an episode that was cut short stays counted.
+                count(&$0.items[i], of: run)
+                if $0.items[i].state == .running { $0.items[i].state = .waiting }
+                if state == .done && $0.items[i].state == .waiting { $0.items[i].state = .skipped }
             }
         }
+        meters = meters.filter { !$0.key.hasPrefix(run + "/") }
     }
 
     func putAway(_ run: String) {
