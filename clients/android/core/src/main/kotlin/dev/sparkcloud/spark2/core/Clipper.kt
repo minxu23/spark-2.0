@@ -190,7 +190,9 @@ class Clipper internal constructor(
         val file = page.files.firstOrNull()?.takeIf { file -> entry.files.none { it.name == file.name } && entry.files.size < LocalLibrary.MOST_FILES && entry.files.sumOf { it.size } + file.data.size <= LocalLibrary.MOST_BYTES }
         val beside = entry.files + listOfNotNull(file?.let { LocalLibrary.Entry.Attached(it.name, "", it.data.size) })
         // A subscription brings many articles that nobody may open, so their pictures wait until the person asks.
-        val taken = if (entry.feed != null) PagePictures.Taken(page.text) else withContext(background) { pictures.take(page.text, beside, isNew = true, site = site, article = entry.link) }
+        val taken = if (entry.feed != null) PagePictures.Taken(page.text) else withContext(background) {
+            pictures.take(page.text, beside, isNew = true, site = site, article = entry.link, unwanted = library.removedPictures.known())
+        }
         val told = if (page.category == null && (page.facts.author == null || page.facts.published == null)) ArticleFacts.ofPage(page.text) else page.facts
         val facts = ArticleFacts(page.facts.author ?: told.author, page.facts.published ?: told.published)
         val text = if (file == null) taken.text else "![[${file.name}]]\n\n${taken.text}"
@@ -204,12 +206,12 @@ class Clipper internal constructor(
         if (!WebAddress.shareable(original.address) || page.text.isBlank() || !current())
             throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CHANGED)
         val taken = withContext(background) {
-            pictures.take(page.text, emptyList(), isNew = true, site = original.address, article = original.address)
+            pictures.take(page.text, emptyList(), isNew = true, site = original.address, article = original.address, unwanted = library.removedPictures.known())
         }
         if (!current()) throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CHANGED)
         val body = listOfNotNull("来自当前页面 · 仅保存已显示部分", page.facts.line.takeIf { it.isNotBlank() },
             "原网页：" + original.address, taken.text, taken.note).joinToString("\n\n")
-        val clip = Clip(page.title + "（网页版本）", original.address, body, files = taken.files)
+        val clip = Clip(page.title + "（网页版本）", original.address, body, files = taken.files, placedPictures = taken.files.map { it.name }.toSet())
         val id = library.collect(clip, keepBody = true, original = original)
         library.entry(id)?.let { changed(it) }
         return taken.note ?: "已保存网页版本，原文和标记已保留。"

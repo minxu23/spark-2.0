@@ -28,6 +28,7 @@ private inline fun <reified T> reply(value: T) = Transport.Reply(200, MacShare.f
 internal class FakeMac : Transport {
     class Article(var body: String, var title: String = "合成文章", val files: MutableMap<String, ByteArray> = linkedMapOf(), val link: String? = null, var role: String? = null)
 
+    var dropped: List<String>? = null
     var downloadOnly = false
     var library = "one"
     val gone = mutableListOf<String>()
@@ -90,7 +91,7 @@ internal class FakeMac : Transport {
                 if (preparing > 0) { preparing -= 1; return refuse(503, "preparing") }
                 val rows = articles.keys.sorted().map { MacShare.Row(it, made(it)!!.text, token(states[it]), known[it]) }
                 val stamp = fingerprint((rows.joinToString { it.id + it.text + it.state } + library + gone).toByteArray())
-                reply(MacShare.Library(library, "合成 Mac", stamp, rows.takeIf { maybe("since") != stamp }, gone.toList().takeIf { maybe("since") != stamp }, downloadOnly, supportsReading))
+                reply(MacShare.Library(library, "合成 Mac", stamp, rows.takeIf { maybe("since") != stamp }, gone.toList().takeIf { maybe("since") != stamp }, downloadOnly, supportsReading, dropped))
             }
             "states" -> reply(MacShare.States(input.getValue("ids").jsonArray.map { it.jsonPrimitive.content }.filterNot { it == missingState }.associateWith { id -> MacShare.One(token(states[id]), states[id] ?: MacShare.State()) }))
             "article" -> made(text("id"))?.let { reply(it) } ?: refuse(404, "not_found")
@@ -199,6 +200,30 @@ class MacSyncTest {
 
     private val MobileSession.store get() = openLibrary()!!.store
     private fun key(id: String) = ShelfItem.Key(ResourceKind.DOC, id)
+
+    @Test fun droppedReplacesOnlyTheMacListEvenWithoutNewRows() = runTest {
+        val session = phone()
+        val library = session.library!!
+        val own = fingerprint("本机图".toByteArray())
+        val data = "合成图".toByteArray()
+        val digest = fingerprint(data)
+        library.removedPictures.add(own)
+        mac.articles["mac-a"] = FakeMac.Article("![[a.png]]").also { it.files["a.png"] = data }
+        mac.dropped = listOf(digest)
+        sync(session)
+        assertEquals(setOf(own, digest), library.removedPictures.known())
+        assertTrue(data.contentEquals(library.file("mac-a", "a.png")))
+        mac.dropped = null
+        sync(session)
+        assertEquals(setOf(own, digest), library.removedPictures.known())
+        val other = fingerprint("另一张".toByteArray())
+        mac.dropped = listOf(other)
+        sync(session)
+        assertEquals(setOf(own, other), library.removedPictures.known())
+        mac.dropped = emptyList()
+        sync(session)
+        assertEquals(setOf(own), library.removedPictures.known())
+    }
 
     @Test fun downloadOnlySkipsUploadsDeletionsAndResearch() = runTest {
         val session = phone()

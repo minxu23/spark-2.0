@@ -51,6 +51,11 @@ object PictureRemoval {
 
     fun plain(target: String) = ArticleBlock.percentDecoded(target.trim { it == '\t' || it.category == CharCategory.SPACE_SEPARATOR }.replace("&amp;", "&"))
 
+    internal fun without(names: Set<String>, text: String): String {
+        if (names.isEmpty()) return text
+        return removing(references(text).filter { ArticleBlock.attachment(it.target) in names }, text)
+    }
+
     fun removing(target: String, text: String): String? {
         val wanted = plain(target)
         val matches = references(text).filter { plain(it.target) == wanted }
@@ -60,7 +65,7 @@ object PictureRemoval {
     fun removing(places: Set<Int>, text: String): String =
         removing(references(text).filterIndexed { index, _ -> index in places }, text)
 
-    private fun removing(matches: List<Reference>, text: String): String {
+    internal fun removing(matches: List<Reference>, text: String): String {
         val lines = text.split('\n').toMutableList()
         // Work upwards so that deleting a paragraph does not shift the remaining references.
         for ((number, pictures) in matches.groupBy { it.line }.toSortedMap(reverseOrder())) {

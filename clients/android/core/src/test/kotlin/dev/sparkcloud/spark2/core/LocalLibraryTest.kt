@@ -28,6 +28,9 @@ class LocalLibraryTest {
     private val root: File = Files.createTempDirectory("spark-library").toFile()
     private var time = NOW
     private var read: suspend (String) -> PageReader.Page = { throw PageReader.Offline() }
+    private var fit = PictureFitter {
+        if (it.size < 3) PictureFitter.Answer.Tiny else PictureFitter.Answer.Picture(it, "png")
+    }
     private val web = mutableMapOf<String, ByteArray>()
     private val asked = mutableListOf<String>()
 
@@ -37,9 +40,7 @@ class LocalLibraryTest {
 
     private fun TestScope.session(library: LocalLibrary = library(), service: FakeService = FakeService()) = MobileSession(
         MemoryStore(), service, backgroundScope, StandardTestDispatcher(testScheduler), File(root, "Service"),
-        Standalone(library, { read(it) }, { address, _ -> asked += address; web[address] ?: throw IOException("gone") }, {
-            if (it.size < 3) PictureFitter.Answer.Tiny else PictureFitter.Answer.Picture(it, "png")
-        }, { _, _, _ -> throw PageReader.Offline() })) { time }
+        Standalone(library, { read(it) }, { address, _ -> asked += address; web[address] ?: throw IOException("gone") }, fit, { _, _, _ -> throw PageReader.Offline() })) { time }
 
     private fun TestScope.connection(library: LocalLibrary = library()): Connection = session(library).also { it.showLibrary() }.current.value!!
 
@@ -130,6 +131,141 @@ class LocalLibraryTest {
         assertNull(library.existingPaper(other))
         assertTrue(id != library.collect(Clip("另一份", files = listOf(other))))
         assertNull(library.existingPaper(NamedFile("empty.pdf", byteArrayOf())))
+    }
+
+    @Test fun aPictureThatWasTakenOutDoesNotComeInAgain() = runTest {
+        val library = library()
+        val data = "合成图片".toByteArray()
+        val digest = fingerprint(data)
+        val id = library.collect(Clip("甲", text = "![](attachments/a.png)\n\n正文", files = listOf(NamedFile("a.png", data))), keepBody = true)
+        val removed = library.removePicture(id, "attachments/a.png")!!
+        assertEquals(setOf(digest), library.removedPictures.known())
+
+        val next = library.collect(Clip("乙", "https://news.example/b", "![](图片-1.png)\n\n正文",
+            files = listOf(NamedFile("图片-1.png", data)), placedPictures = setOf("图片-1.png")))
+        assertTrue(library.entry(next)!!.files.isEmpty())
+        assertFalse("图片-1.png" in library.content(next).body)
+        assertTrue("正文" in library.content(next).body)
+
+        val shared = library.collect(Clip("丙", files = listOf(NamedFile("分享.png", data))))
+        assertArrayEquals(data, library.file(shared, "分享.png"))
+        assertTrue("![[分享.png]]" in library.content(shared).body)
+        val again = library.removePicture(shared, "分享.png")!!
+        assertTrue(library.restorePicture(again))
+        assertEquals(setOf(digest), library.removedPictures.known())
+        assertTrue(library.restorePicture(removed))
+        assertTrue(library.removedPictures.known().isEmpty())
+        library.removedPictures.keepMac(listOf(digest))
+        assertEquals(setOf(digest), library.removedPictures.known())
+    }
+
+    @Test fun undoForgetsOnlyTheNewWebAddress() = runTest {
+        val library = library()
+        val address = "https://images.example/banner.png?a=1&b=2"
+        val encoded = "https://images.example/%62anner.png?a=1&amp;b=2"
+        val original = "正文\n\n![]($encoded)"
+        val digest = fingerprint("另一张图".toByteArray())
+        library.removedPictures.add(digest)
+        val first = library.collect(Clip("甲", text = original))
+        val second = library.collect(Clip("乙", text = original))
+        val removed = library.removePicture(first, encoded)!!
+        assertEquals(setOf(digest, address), library.removedPictures.known())
+        assertTrue(PictureRemoval.references(library.content(first).body).isEmpty())
+        val again = library.removePicture(second, address)!!
+        assertTrue(library.restorePicture(again))
+        assertEquals(setOf(digest, address), library.removedPictures.known())
+        assertTrue(library.restorePicture(removed))
+        assertEquals(original, library.content(first).body)
+        assertEquals(setOf(digest), library.removedPictures.known())
+    }
+
+    @Test fun subscriptionPicturesAreFilteredOnArrivalAndWhenThePageIsRead() = runTest {
+        val library = library()
+        val feed = Feed("F", "合成订阅", "信息", address = "https://news.example/feed", added = NOW, start = 5)
+        library.removedPictures.keepMac(listOf("https://images.example/banner.png?a=1&b=2"))
+        val ad = "https://ad.${AdPictures.networks.first()}/x.gif"
+        val text = "开头。\n\n![](https://images.example/banner.png?a=1&amp;b=2)\n\n" +
+            "[![]($ad)](https://news.example/buy)\n\n![](https://images.example/chart.png)"
+        val expected = "开头。\n\n![](https://images.example/chart.png)"
+        val whole = library.take(FeedItem("甲", text = text), feed, NOW)!!
+        assertEquals(expected, library.content(whole).body)
+
+        val link = "https://news.example/story"
+        val partial = library.accept(FeedItem("乙", link, text, isWhole = false), feed, NOW)!!.id
+        library.missed(partial, "未读到")
+        val fallback = library.content(partial).body
+        assertTrue(fallback.endsWith(expected))
+        assertFalse("banner.png" in fallback || ad in fallback)
+        library.tryAgain(partial)
+        library.arrived(partial, "乙", "全文。\n\n$text")
+        val body = library.content(partial).body
+        assertTrue(body.endsWith("全文。\n\n$expected"))
+        assertFalse("banner.png" in body || ad in body)
+    }
+
+    @Test fun manualCollectionNeverRequestsARemovedAddress() = runTest {
+        val library = library()
+        val kept = "https://images.example/chart.png"
+        library.removedPictures.add("https://images.example/banner.png?a=1&b=2")
+        web[kept] = byteArrayOf(1, 2, 3)
+        read = { PageReader.Page("合成页", "正文\n\n![](https://images.example/banner.png?a=1&amp;b=2)\n\n![图表]($kept)") }
+        val connection = connection(library)
+        val id = connection.collect(Clip("合成页", "https://news.example/story"))
+        connection.clipper!!.settled()
+        assertEquals(listOf(kept), asked)
+        val body = library.content(id).body
+        assertFalse("banner.png" in body)
+        assertTrue("![图表]" in body)
+        assertEquals(1, library.entry(id)!!.files.size)
+    }
+
+    @Test fun anUnwritableListDoesNotPreventRemovalOrUndo() = runTest {
+        val library = library()
+        val file = NamedFile("图.png", byteArrayOf(1, 2))
+        val id = library.collect(Clip("合成图文", files = listOf(file)))
+        File(root, ".removed-pictures.json").mkdir()
+        val removed = library.removePicture(id, file.name)!!
+        assertTrue(library.entry(id)!!.files.isEmpty())
+        assertTrue(library.restorePicture(removed))
+        assertArrayEquals(file.data, library.file(id, file.name))
+    }
+
+    @Test fun newPagesCompareBothOriginalAndFittedPictures() = runTest {
+        val library = library()
+        val first = "https://a.example/first.png"
+        val second = "https://a.example/second.png"
+        val third = "https://a.example/third.png"
+        web[first] = byteArrayOf(1, 2, 3)
+        web[second] = byteArrayOf(4, 5, 6)
+        web[third] = byteArrayOf(7, 8, 9)
+        fit = PictureFitter { PictureFitter.Answer.Picture(it.copyOf(2), "png") }
+        library.removedPictures.add(fingerprint(web.getValue(first)))
+        library.removedPictures.keepMac(listOf(fingerprint(byteArrayOf(4, 5))))
+        read = { PageReader.Page("合成页", "正文\n\n![甲]($first)\n\n![乙]($second)\n\n![丙]($third)") }
+        val connection = connection(library)
+        val id = connection.collect(Clip("合成页", "https://a.example/story"))
+        connection.clipper!!.settled()
+        val body = library.content(id).body
+        assertFalse("甲" in body || "乙" in body)
+        assertTrue("![丙]" in body)
+        assertArrayEquals(byteArrayOf(7, 8), library.file(id, library.entry(id)!!.files.single().name))
+
+        val existing = PagePictures({ _, _ -> web.getValue(first) }, fit)
+            .take("![]($first)", emptyList(), isNew = false, unwanted = library.removedPictures.known())
+        assertArrayEquals(byteArrayOf(1, 2), existing.files.single().data)
+    }
+
+    @Test fun cleaningLeavesBothListsAndOnlyTheNewestLocalDigestsStay() = runTest {
+        val library = library()
+        val previous = (1..2000).map { fingerprint(it.toString().toByteArray()) }
+        File(root, ".removed-pictures.json").writeText(previous.joinToString(",", "[", "]") { "\"$it\"" })
+        val latest = fingerprint("新图".toByteArray())
+        library.removedPictures.add(latest)
+        library.removedPictures.keepMac(listOf(previous.first()))
+        library.clean(emptyList(), remains = true)
+        assertEquals(previous.toSet() + latest, library.removedPictures.known())
+        library.removedPictures.keepMac(emptyList())
+        assertEquals(previous.drop(1).toSet() + latest, library.removedPictures.known())
     }
 
     @Test fun removingAndRestoringAPictureKeepsTheOriginalFilesAndMetadata() = runTest {

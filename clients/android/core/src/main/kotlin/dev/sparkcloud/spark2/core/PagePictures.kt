@@ -227,7 +227,8 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
      * In a text that [isNew], icons leave it and a picture in the middle of a line gets a place of its own, where the reader draws it.
      * In an article that is there already the notes count the paragraphs, so only pictures that stand alone take part.
      */
-    suspend fun take(source: String, beside: List<LocalLibrary.Entry.Attached>, isNew: Boolean, site: String? = null, article: String? = null): Taken {
+    suspend fun take(source: String, beside: List<LocalLibrary.Entry.Attached>, isNew: Boolean, site: String? = null, article: String? = null,
+                     unwanted: Set<String> = emptySet()): Taken {
         if ("![" !in source) return Taken(source)
         var text = SparkText.normalizeLineEndings(source)
         if (isNew) text = apart(text)
@@ -238,7 +239,9 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
             }
         }
         val references = references(text).filter { isNew || it.isAlone }
-        val addresses = references.map { it.address }.distinct()
+        val (skipped, addresses) = references.map { it.address }.distinct().partition {
+            isNew && unwanted.isNotEmpty() && PictureRemoval.plain(it) in unwanted
+        }
         val asked = addresses.take(maxOf(0, minOf(MOST, LocalLibrary.MOST_FILES - beside.size)))
         // A new article waits for its pictures, one that is there does not.
         val found = load(asked, site, if (isNew) 20.seconds else 60.seconds)
@@ -250,6 +253,7 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
         } else emptySet()
         val over = addresses.drop(asked.size).count { it !in ads }
         val names = mutableMapOf<String, String?>()
+        for (address in skipped) names[address] = null
         for (address in ads) names[address] = null
         val used = beside.map { it.name.lowercase() }.toMutableSet()
         val files = mutableListOf<NamedFile>()
@@ -259,6 +263,10 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
         var room = minOf(MOST_BYTES, LocalLibrary.MOST_BYTES - beside.sumOf { it.size })
         for (address in asked) {
             if (address in ads) continue
+            if (isNew && unwanted.isNotEmpty() && found[address]?.let { fingerprint(it) in unwanted } == true) {
+                names[address] = null
+                continue
+            }
             when (val answer = fitted.getValue(address)) {
                 is PictureFitter.Answer.Picture -> if (answer.data.size > room) missing += 1 else {
                     do { number += 1 } while ("图片-$number.${answer.ending}" in used)

@@ -400,6 +400,7 @@ class MacSync internal constructor(internal val session: MobileSession, internal
 
     private suspend fun take(client: MacClient): Triple<Set<String>, Boolean, Boolean> {
         val list = list(client)
+        list.dropped?.let { withContext(session.background) { library.removedPictures.keepMac(it) } }
         _state.update { it.copy(isWaiting = false) }
         if (list.library != contents.library) {
             val beganEmpty = library.all().none { it.origin == LocalLibrary.MAC }
