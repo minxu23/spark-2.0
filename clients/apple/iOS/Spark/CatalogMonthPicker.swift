@@ -151,9 +151,9 @@ struct CatalogMonthPicker: View {
         let count = counts[key, default: 0]
         let enabled = count > 0
         let selected = enabled && key == current
-        let label = words("\(month) 月", Self.englishCalendar.shortMonthSymbols[month - 1])
+        let label = words("\(month)月", Self.englishCalendar.shortMonthSymbols[month - 1])
         let number = count.formatted(.number.locale(locale))
-        let detail = words("\(number) 篇", count == 1 ? "\(number) item" : "\(number) items")
+        let detail = words("\(number)篇", count == 1 ? "\(number) item" : "\(number) items")
 
         return Button { select(key) } label: {
             VStack(spacing: 4) {
@@ -177,7 +177,7 @@ struct CatalogMonthPicker: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .accessibilityLabel(words("\(year) 年 \(month) 月", "\(Self.englishCalendar.monthSymbols[month - 1]) \(year)"))
+        .accessibilityLabel(words("\(year)年\(month)月", "\(Self.englishCalendar.monthSymbols[month - 1]) \(year)"))
         .accessibilityValue(enabled ? detail : words("无资料", "No items"))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("catalog.month.\(key)")

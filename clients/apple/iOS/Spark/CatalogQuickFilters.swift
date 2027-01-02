@@ -27,7 +27,7 @@ struct CatalogQuickFilters: View {
                     Text(words("当前范围", "Scope"))
                     Spacer()
                     Text(base == ShelfFilter() ? words("全部", "All") : base.catalogTitle(locale))
-                    if let count { Text(words("\(count.formatted()) 篇", count.formatted())) }
+                    if let count { Text(words("\(count.formatted())篇", count.formatted())) }
                 }
                 .foregroundStyle(Color.tone(.muted)).frame(minHeight: 32)
                 let categories = [""] + CatalogShelf.categories.filter { $0 != "报告" }
