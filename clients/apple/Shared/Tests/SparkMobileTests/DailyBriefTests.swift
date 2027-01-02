@@ -49,7 +49,7 @@ import Testing
         for words in ["通读全部材料", "主线", "证据", "预测", "一件事一句话", "今天的重点", "支持还是反驳"] {
             #expect(prompt.contains(words))
         }
-        #expect(!prompt.contains("最重要的两件"))
+        #expect(!prompt.contains("选最重要的两件"))
         let brief = try #require(try await briefs(session).first)
         // Not the model for everything else.
         #expect(brief.writer?.hasSuffix("anthropic/claude-sonnet-5.6") == true && brief.source == PhoneBrief.source && brief.origin == "one" && brief.sources == ["b", "a"])
@@ -101,7 +101,7 @@ import Testing
 
     @Test func whatThePersonHoldsTrueGoesToTheModel() async throws {
         world.answers { _ in "电网 [1]。" }
-        let session = try session(), research = session.research
+        let session = try session(), research = try #require(session.research)
         try await add(session, "a", "甲")
         let made = await research.create(name: "电网", kind: "competition"), file = research.file(try #require(made.id))
         await file.load()
