@@ -145,6 +145,7 @@ class Workspace:
         # When YouTube last refused this server.
         self.turned_away = 0
         self.articles_first = False
+        self.digests_first = False
         # What the administrator allows for research while nobody is connected. None leaves it off.
         self.research = None
         # A small model on the administrator's own machine that helps tracking. None leaves it to names.
@@ -987,7 +988,12 @@ class Workspace:
             return episodes()
         # Articles and episodes take turns, so that neither waits for a long list of the other.
         self.articles_first = not self.articles_first
-        work = [lambda: digests.step(self, execute, claimed) or articles.step(self, execute, claimed), episodes]
+        def writing():
+            # Summaries and articles take turns as well.
+            self.digests_first = not self.digests_first
+            first, second = (digests.step, articles.step) if self.digests_first else (articles.step, digests.step)
+            return first(self, execute, claimed) or second(self, execute, claimed)
+        work = [writing, episodes]
         first, second = work if self.articles_first else work[::-1]
         return first() or second()
 
@@ -1087,6 +1093,8 @@ class Workspace:
             else:
                 c.execute("DELETE FROM trash WHERE doc=?", (key,))
             c.execute("UPDATE docs SET rev=rev+1,team=0 WHERE id=?", (key,))
+            # A summary that nobody changed stays so through the trash and back.
+            c.execute("UPDATE digest_pages SET rev=rev+1 WHERE doc=? AND rev=?", (key, row["rev"]))
             c.execute("DELETE FROM grants WHERE doc=?", (key,))
             emit(c,me,op,fingerprint(key))
             return dict(id=key, rev=row["rev"]+1, archived=op=="archive")

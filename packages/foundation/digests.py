@@ -43,21 +43,45 @@ _HEADINGS = ("单集小结", "本期小结", "内容摘要", "摘要", "小结",
 
 # What is sent
 
+# Sections that hold what the person wrote, and the level of their heading ends them.
+_PRIVATE = re.compile(r"[ \t]{0,3}(##+)[ \t]*[*_]{0,3}(?:读后感|以前的划线|我的笔记|我的划线和笔记|批注)[*_]{0,3}[ \t]*[：:]?[ \t]*#*[ \t]*")
+_HEADING = re.compile(r"[ \t]{0,3}(#+)[ \t]")
+
+
+def _without_footnotes(line):
+    """The line without `^[…]`, which may hold further brackets. One that is not closed takes the rest of the line."""
+    kept, depth, at = [], 0, 0
+    while at < len(line):
+        if not depth and line.startswith("^[", at):
+            depth, at = 1, at + 2
+            continue
+        if depth:
+            depth += {"[": 1, "]": -1}.get(line[at], 0)
+        else:
+            kept.append(line[at])
+        at += 1
+    return "".join(kept)
+
+
 def unannotated(text):
-    """The text without what the person marked or wrote: comments, footnotes of highlights and the marks themselves."""
+    """The text without what the person marked or wrote: their sections, comments, footnotes and the marks themselves."""
     text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S)
     text = re.sub(r"%%.*?(?:%%|\Z)", "", text, flags=re.S)
-    lines, note = [], False
+    lines, note, private = [], False, 0
     for line in text.split("\n"):
+        heading, own = _HEADING.match(line), _PRIVATE.fullmatch(line)
+        if own:
+            private = len(own[1])
+        elif heading and len(heading[1]) <= private:
+            private = 0
         # A note runs to the next heading or note, as the editor writes it.
         if line.startswith("[^note-"):
             note = True
-            continue
-        if line.startswith("## "):
+        elif line.startswith("## "):
             note = False
-        if not note:
-            lines.append(line)
-    text = re.sub(r"\[\^note-[^\]\n]*\]|\^\[[^\]\n]*\]", "", "\n".join(lines))
+        if not (private or note or re.match(r"[ \t]*[-*+][ \t]+备注[：:]", line)):
+            lines.append(_without_footnotes(line))
+    text = re.sub(r"\[\^note-[^\]\n]*\]", "", "\n".join(lines))
     return re.sub(r"==(?=\S)([^\n]*?\S)==", r"\1", text)
 
 
@@ -391,7 +415,13 @@ def quote(choice, request, built):
 
 
 def _key(request):
-    return json.dumps([request["category"], request["source"], request["kind"], request["topic"], sorted(request["items"])], ensure_ascii=False)
+    return json.dumps([request["category"], request["source"], request["kind"], request["topic"], sorted(request["items"]), request["full"]],
+                      ensure_ascii=False)
+
+
+def _drop(c, key):
+    c.execute("DELETE FROM digest_tasks WHERE id=?", (key,))
+    c.execute("DELETE FROM digest_steps WHERE task=?", (key,))
 
 
 def _open(c, member):
@@ -434,8 +464,8 @@ def call(space, c, op, member, data, now):
         require(set(data) == {"id"})
         key = string(data, "id")
         # The process that works on it finds its row gone and ends.
-        require(c.execute("DELETE FROM digest_tasks WHERE id=? AND owner=? AND state!='done'", (key, member)).rowcount, 404, "not_found")
-        c.execute("DELETE FROM digest_steps WHERE task=?", (key,))
+        require(c.execute("SELECT 1 FROM digest_tasks WHERE id=? AND owner=? AND state!='done'", (key, member)).fetchone(), 404, "not_found")
+        _drop(c, key)
         emit(c, member, op, fingerprint(key), at=now)
         return dict(id=key)
     request = _request(data)
@@ -456,7 +486,13 @@ def call(space, c, op, member, data, now):
     payload = json.dumps(dict(request, plan=offer["plan"]), ensure_ascii=False)
     # A failed one goes on under its own number, so what it already paid for is not paid again.
     key = same[-1]["id"] if same and same[-1]["payload"] == payload and same[-1]["choice"] == name(choice) else uid()
-    c.execute("DELETE FROM digest_tasks WHERE owner=? AND key=? AND state='failed'", (member, _key(request)))
+    for old in same:
+        if old["state"] == "failed":
+            # What was paid for stays only where the same task goes on.
+            if old["id"] == key:
+                c.execute("DELETE FROM digest_tasks WHERE id=?", (key,))
+            else:
+                _drop(c, old["id"])
     c.execute("INSERT INTO digest_tasks(id,owner,key,payload,state,choice,created,updated) VALUES(?,?,?,?,'queued',?,?,?)",
               (key, member, _key(request), payload, name(choice), now, now))
     emit(c, member, op, fingerprint(key), at=now)
@@ -615,22 +651,20 @@ def _store(space, c, task, built, answers, model, now):
     pages = [] if kind == "topic" else _pages(c, owner, category, source, kind)
     if kind == "show":
         require(not any(_touched(c, owner, page, now) for page in pages), 409, "summary_kept")
-    page = pages[0] if pages else None
-    row = None
-    if page and not _touched(c, owner, page, now):
-        row = c.execute("SELECT * FROM docs WHERE id=?", (page["doc"],)).fetchone()
-    key = row["id"] if row else uid()
-    space.write(c, owner, row, dict(id=key, title=title[:500], body=body, base=row["rev"] if row else 0), now)
+    # A page is always new. The ones it replaces go to the trash, so that their words can be taken back.
+    replaced = [page["doc"] for page in pages if not _touched(c, owner, page, now)]
+    key = uid()
+    space.write(c, owner, None, dict(id=key, title=title[:500], body=body, base=0), now)
     rev = c.execute("SELECT rev FROM docs WHERE id=?", (key,)).fetchone()[0]
     c.execute("INSERT OR REPLACE INTO material_labels VALUES('doc',?,?,?)", (key, category, source))
     c.execute("INSERT OR REPLACE INTO digest_pages VALUES(?,?,?,?,?,?,?,?,?,?)",
               (key, owner, kind, category, source, rev, json.dumps([item["ref"] for item in built["sent"]]),
                json.dumps(built["merged"]), json.dumps(topics, ensure_ascii=False), now))
-    # Older summaries of the programme go to the trash, where the member can take them back.
-    for other in pages if kind == "show" else []:
-        if other["doc"] != key:
-            c.execute("INSERT OR IGNORE INTO trash VALUES(?)", (other["doc"],))
-            c.execute("UPDATE docs SET rev=rev+1,team=0 WHERE id=?", (other["doc"],))
+    for other in replaced:
+        c.execute("INSERT OR IGNORE INTO trash VALUES(?)", (other,))
+        c.execute("UPDATE docs SET rev=rev+1,team=0 WHERE id=?", (other,))
+        # Going to the trash is no change of the member, so one that is taken back counts as untouched.
+        c.execute("UPDATE digest_pages SET rev=rev+1 WHERE doc=?", (other,))
     storage.settle(c, before)
     return key
 
@@ -660,7 +694,7 @@ def _claim(space):
             return None, None, None
         key, owner = row["id"], row["owner"]
         if not space.member(c, owner):
-            c.execute("DELETE FROM digest_tasks WHERE id=?", (key,))
+            _drop(c, key)
             return row, None, None
         choice = chosen(space, c, owner)
         request = json.loads(row["payload"])
@@ -740,7 +774,7 @@ def step(space, execute, claimed=None):
             if not current(c):
                 return
             if not space.member(c, owner):
-                c.execute("DELETE FROM digest_tasks WHERE id=?", (key,))
+                _drop(c, key)
                 return
             reason, page = error, ""
             if not reason:
@@ -751,6 +785,9 @@ def step(space, execute, claimed=None):
                     c.execute("ROLLBACK TO digest")
                     reason = getattr(problem, "reason", "")
                     reason = reason if reason in ("material_changed", "storage_limit", "model_answer", "summary_kept") else "stage_failed"
+                    # An answer that makes no page must not be played back when the task goes on.
+                    if reason in ("model_answer", "stage_failed"):
+                        c.execute("DELETE FROM digest_steps WHERE task=?", (key,))
                 c.execute("RELEASE digest")
             if reason:
                 _fail(c, row, reason, now)
