@@ -143,6 +143,12 @@ extension ShelfPage {
                     }.accessibilityAddTraits(active ? .isSelected : [])
                 }
             }.padding(3).background(Theme.sidebar, in: .rect(cornerRadius: 9))
+            if ws.isLocal, ws.jobs != nil {
+                Button("收录单集", systemImage: "plus") { ws.collectEpisode() }
+                    .buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(prefs.accent)
+                    .fixedSize().help("贴一期的链接收录下来，不订阅节目")
+                    .accessibilityIdentifier("shelf.podcast.collect")
+            }
             podcastOptions
         }.padding(.bottom, 4)
     }

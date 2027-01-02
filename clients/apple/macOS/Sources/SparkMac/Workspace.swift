@@ -191,7 +191,11 @@ final class Workspace {
     private(set) var vault: VaultSession?
     var toolTab = "网页链接"
     var showTools = false
-    func tools(_ tab:String) { toolTab = tab; showTools = true }
+    func tools(_ tab:String) { collectKind = nil; toolTab = tab; showTools = true }
+    /// The category the paste-a-link form starts with, when a page asked for one.
+    var collectKind: String?
+    /// 播客页的「收录单集」：贴一期的链接收录下来，不订阅节目。
+    func collectEpisode() { tools("网页链接"); collectKind = "播客" }
     /// The local article whose sharing page is open. Opening the page sends nothing.
     var sharing: Article?
     var trashing: Article?
