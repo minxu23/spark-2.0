@@ -34,21 +34,30 @@ extension ShelfPage {
       kind == "简报"
       ? groups.keys.sorted(by: >)
       : groups.keys.sorted { (groups[$0]?.count ?? 0, $0) > (groups[$1]?.count ?? 0, $1) }
-    let visible = Array(sorted.prefix(view.limit))
+    let folding = ShelfTimeline.folded(sorted, sources: kind == "剪藏" ? foldedHere : [])
+    let visible = Array(folding.rows.prefix(view.limit))
     let buckets = Dictionary(grouping: visible) { kind == "简报" ? $0.archiveGroup : kind }
     return columns {
       heading(view.group.isEmpty ? kind : view.group, "\(sorted.count) 篇") {
+        monthMenu(all)
         if kind == "报告" { choice("全部状态", ["草稿", "已完成", "未标注"], \.reportState) }
         if kind == "随手记" && ws.isLocal { link("新建笔记") { ws.tools("随手记") } }
+      }
+      if !view.source.isEmpty || !view.month.isEmpty {
+        HStack {
+          if !view.source.isEmpty { chip(view.source) { change { $0.source = "" } } }
+          if !view.month.isEmpty { chip(ShelfTimeline.title(view.month) + "起") { change { $0.month = "" } } }
+        }.padding(.top, 12)
       }
       ForEach(buckets.keys.sorted(by: >), id: \.self) { key in
         if kind == "简报" { Text(key).font(.headline).padding(.top, 24) }
         ForEach(buckets[key] ?? []) { x in
-          ArchiveRow(ws: ws, x: x).id(x.id)
+          if let count = folding.counts[x.source] { foldedRow(x, count: count).id(x.id) }
+          else { ArchiveRow(ws: ws, x: x).id(x.id) }
           rule
         }
       }
-      more(items.count, "篇")
+      more(folding.rows.count, "篇")
     } rail: {
       heading(label) { EmptyView() }.padding(.bottom, 14)
       railItem("全部" + kind, all.count, on: view.group.isEmpty) { change { $0.group = "" } }
@@ -95,6 +104,7 @@ private struct ArchiveRow: View {
       .padding(.horizontal, -12).onHover { hover = $0 }
       .contextMenu {
         ShelfFlags(ws: ws, x: x)
+        FoldMenu(ws: ws, x: x)
       }
   }
 }
