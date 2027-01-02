@@ -1,0 +1,47 @@
+import Foundation
+import SparkCore
+import Testing
+@testable import SparkMobile
+
+/// Everything here is made up.
+struct PictureRemovalTests {
+    @Test func onlyThePictureGoes() {
+        let text = "# 题\n\n第一段==划线==[^note-1]。\n\n![广告](<attachments/a b.png>)\n\n第二段 ![](attachments/%E5%9B%BE.png) 后面。\n\n[![](https://example.com/ad.gif)](https://example.com/buy)\n\n![[照片.png|300]]\n<img src=\"x.jpg?a=1&amp;b=2\">\n\n[^note-1]: 记一笔"
+        #expect(PictureRemoval.removing("attachments/a%20b.png", from: text) == text.replacingOccurrences(of: "![广告](<attachments/a b.png>)\n\n", with: ""))
+        #expect(PictureRemoval.removing("attachments/图.png", from: text) == text.replacingOccurrences(of: "![](attachments/%E5%9B%BE.png)", with: ""))
+        #expect(PictureRemoval.removing("https://example.com/ad.gif", from: text) == text.replacingOccurrences(of: "[![](https://example.com/ad.gif)](https://example.com/buy)\n\n", with: ""))
+        #expect(PictureRemoval.removing("照片.png", from: text) == text.replacingOccurrences(of: "![[照片.png|300]]\n", with: ""))
+        #expect(PictureRemoval.removing("x.jpg?a=1&b=2", from: text) != nil)
+        #expect(PictureRemoval.removing("没有.png", from: text) == nil)
+    }
+
+    @Test func codeOnlySpeaksOfPictures() {
+        let text = "```\n![](a.png)\n```\n\n写法是 `![](a.png)`。"
+        #expect(PictureRemoval.references(in: text).isEmpty)
+    }
+
+    @Test func aPictureInAQuoteOrListLeavesNoEmptySign() {
+        #expect(PictureRemoval.removing("a.png", from: "> 引用\n> ![](a.png)\n> 继续") == "> 引用\n> 继续")
+        #expect(PictureRemoval.removing("a.png", from: "- 一\n- ![](a.png)\n- 二") == "- 一\n- 二")
+        #expect(PictureRemoval.removing("a.png", from: "正文\n\n![](a.png)") == "正文\n")
+        #expect(PictureRemoval.removing("a.png", from: "![](a.png)\n\n正文") == "正文")
+    }
+
+    @Test func theLibraryOfThePhoneTakesItAndGivesItBack() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "spark-picture-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LocalLibrary(root), data = Data("图".utf8)
+        let entry = LocalLibrary.Entry(id: "picture", title: "题", rev: 1, created: 100, updated: 200, category: "剪藏",
+                                       files: [.init(name: "图.png", digest: SparkTransport.fingerprint(data), size: data.count)])
+        let body = "前面。\n\n![](attachments/%E5%9B%BE.png)\n\n后面。"
+        try await library.create(entry, body: body, files: [data])
+        let removed = try #require(try await library.removePicture("picture", "attachments/%E5%9B%BE.png"))
+        #expect(try await library.whole("picture")?.body == "前面。\n\n后面。")
+        let changed = try #require(try await library.entry("picture"))
+        #expect(changed.files.isEmpty && changed.rev == 2 && changed.updated == 200)
+        let restored = try await library.restorePicture(removed)
+        #expect(restored?.rev == 3)
+        #expect(try await library.whole("picture")?.body == body)
+        #expect(try await library.data(of: "图.png", in: "picture") == data)
+    }
+}

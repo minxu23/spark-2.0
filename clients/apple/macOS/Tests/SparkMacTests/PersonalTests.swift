@@ -476,6 +476,39 @@ struct PersonalServerTests {
         #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("剪藏/丙.md").path))
     }
 
+    @Test func aPictureTakenOutOnThePhoneLeavesTheMacToo() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("剪藏/甲.md", "---\ntitle: \"甲\"\n---\n\n# 甲\n\n第一段有==重要==的话。\n\n![](<attachments/ad.png>)\n\n![](<attachments/chart.png>)\n\n第二段。\n")
+        try put("剪藏/attachments/ad.png", "广告")
+        try put("剪藏/attachments/chart.png", "图表")
+        let defaults = try #require(UserDefaults(suiteName: testSuite("personal-picture"))), location = try LibraryLocation(folder), clock = clock, root = root
+        let bin = root.appendingPathComponent("Bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: defaults, port: 0, load: Self.offline, now: { clock.now }, discard: {
+            try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent))
+        })
+        defer { share.turnOff() }
+        share.turnOn(location)
+        let session = MobileSession(store: Keeper(), library: SparkMobile.LocalLibrary(phone), mac: Keeper(), send: SparkTransport.send, pause: { _ in try await Task.sleep(for: .milliseconds(50)) })
+        session.openLibrary()
+        try await pair(share, session)
+        let sync = try #require(session.mac), library = try #require(session.library)
+        await settle(sync)
+        func next() async { clock.pass(60); await settle(sync) }
+        let id = try #require(try await library.all().first { $0.title == "甲" }).id
+        let body = try #require(try await library.whole(id)?.body)
+        let name = try #require(PictureRemoval.references(in: body).first).target
+        _ = try #require(try await library.removePicture(id, name))
+        await next()
+        await next()
+        let written = try String(contentsOf: folder.appendingPathComponent("剪藏/甲.md"), encoding: .utf8)
+        #expect(!written.contains("ad.png") && written.contains("chart.png") && written.contains("==重要=="))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: bin.path) == ["ad.png"])
+        // No second copy, and the picture does not come back.
+        #expect(try await library.all().filter { !$0.archived }.count == 1)
+        #expect(try await library.entry(id)?.files.count == 1)
+    }
+
     @Test func twoCopiesOfSparkDoNotShareAPort() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let identity = try PersonalIdentity.load(store)

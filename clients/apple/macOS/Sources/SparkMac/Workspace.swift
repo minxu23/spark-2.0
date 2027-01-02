@@ -196,6 +196,9 @@ final class Workspace {
     var sharing: Article?
     var trashing: Article?
     var trashProblem: String?
+    /// The picture that was just taken out of an article, while that can be undone.
+    var removedPicture: ArticlePictureTrash.Removed?
+    var pictureProblem: String?
     func canShare(_ article: Article) -> Bool {
         local?.articles.contains { $0.id == article.id && !$0.sections.isEmpty } == true
     }

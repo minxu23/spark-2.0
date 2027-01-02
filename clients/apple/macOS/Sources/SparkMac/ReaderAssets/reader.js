@@ -31,8 +31,15 @@ function appearance(style) {
 }
 const lanes = [0,1,2,3].map(() => Promise.resolve())
 let lane = 0
+// Names the picture under the pointer, for the menu that Spark adds to.
+document.addEventListener('contextmenu', event => {
+  const picture = event.target.closest?.('[data-picture]')
+  bridge({type:'pictureMenu',part:picture ? Number(picture.dataset.part) : -1,href:picture?.dataset.picture || ''}).catch(()=>{})
+}, true)
 function attachment(node, href, part, inline) {
   const placeholder = make('span', node.alt || node.textContent || '附件', 'message')
+  const name = element => { if (inline) Object.assign(element.dataset,{picture:href,part}) }
+  name(placeholder)
   node.replaceWith(placeholder)
   const show = info => {
     if (!info.bytes) throw Error()
@@ -44,6 +51,7 @@ function attachment(node, href, part, inline) {
     media.controls = true
     media.onerror = () => media.replaceWith(make('span','附件格式暂不支持 · '+media.alt,'message'))
     media.src = resource
+    if (kind === 'image') name(media)
     return media
   }
   // Not part of the text, because marks and translations count its characters.

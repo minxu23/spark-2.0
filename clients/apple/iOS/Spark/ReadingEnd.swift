@@ -183,6 +183,19 @@ struct UndoBar: ViewModifier {
                     guard (try? await Task.sleep(for: .seconds(spoken ? 15 : 5))) != nil else { return }
                     if marking.undo?.id == undo.id { marking.undo = nil }
                 }
+            } else if let removed = page.removedPicture {
+                UndoToast(text: label("已删除图片", "Picture deleted")) { Task { await page.restorePicture() } }
+                    .task(id: removed.rev) {
+                        if spoken { AccessibilityNotification.Announcement("已删除图片，可以撤销").post() }
+                        guard (try? await Task.sleep(for: .seconds(spoken ? 30 : 10))) != nil else { return }
+                        if page.removedPicture?.rev == removed.rev { page.forgetRemovedPicture() }
+                    }
+            } else if let problem = page.pictureProblem {
+                Text(verbatim: problem).font(.callout).padding(.horizontal, 18).padding(.vertical, 10).floating().padding(.bottom, 12)
+                    .task(id: problem) {
+                        guard (try? await Task.sleep(for: .seconds(6))) != nil else { return }
+                        page.forgetRemovedPicture()
+                    }
             }
         }
     }

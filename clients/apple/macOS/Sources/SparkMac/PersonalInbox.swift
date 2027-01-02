@@ -134,6 +134,7 @@ extension PersonalCatalog {
 
     /// False when the change cannot be carried into the file without doubt.
     private func isWritten(_ change: MacShare.Change, over article: Article, in library: LocalLibrary) async throws -> Bool {
+        if try await isPictureRemoval(change, over: article, in: library) { return true }
         guard article.documents.count == 1, let document = article.documents.first, let original = article.originals[document.path],
               change.title == MacShare.title(article.title), original.ranges(of: document.markdown).count == 1 else { return false }
         func phone(_ article: Article) async -> PhoneCopy.Article {
@@ -148,6 +149,64 @@ extension PersonalCatalog {
         changed.documents[0].markdown = markdown
         guard await PhoneCopy.clean(phone(changed).body) == change.body else { return false }
         do { try LibraryWriter.write(location, path: document.path, text: original.replacingOccurrences(of: document.markdown, with: markdown), expected: original) } catch is LibraryWriter.Conflict { return false }
+        return true
+    }
+
+    /// Pictures that the person took out on the phone leave the texts here too, and their files go to the trash.
+    /// False for any other change, and when it is not certain which pictures are meant.
+    private func isPictureRemoval(_ change: MacShare.Change, over article: Article, in library: LocalLibrary) async throws -> Bool {
+        guard change.title == MacShare.title(article.title),
+              article.documents.contains(where: { !PictureRemoval.references(in: $0.markdown).isEmpty }),
+              article.documents.allSatisfy({ article.originals[$0.path]?.ranges(of: $0.markdown).count == 1 }) else { return false }
+        func phone(_ article: Article) async -> PhoneCopy.Article {
+            var report = PhoneExport.Report(), left = [PhoneExport.Row.Left]()
+            return await PhoneExport.article(article, in: library, limit: .max, &report, &left).illustrated(load: load).article
+        }
+        // Names of pictures fetched from the web are counted anew without the ones that are gone.
+        func words(_ text: String) -> [String] {
+            let all = PictureRemoval.references(in: text)
+            var blank = text
+            for one in all.reversed() { blank.replaceSubrange(one.range, with: "![]") }
+            return blank.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        let before = await phone(article), old = PhoneCopy.clean(before.body)
+        let shown = PictureRemoval.references(in: old)
+        var left = [String: Int]()
+        for one in PictureRemoval.references(in: change.body) { left[one.target, default: 0] += 1 }
+        var gone = Set<Int>()
+        for (number, one) in shown.enumerated() {
+            if left[one.target, default: 0] > 0 { left[one.target, default: 0] -= 1 } else { gone.insert(number) }
+        }
+        guard !gone.isEmpty, words(PictureRemoval.removing(at: gone, from: old)) == words(change.body) else { return false }
+        // The pictures here in the same order. One without a file is not on the phone.
+        var here = [(document: Int, number: Int, target: String)]()
+        for (index, document) in article.documents.enumerated() {
+            for (number, one) in PictureRemoval.references(in: document.markdown).enumerated() {
+                let isWeb = one.target.hasPrefix("http")
+                if isWeb || LibraryAsset.resolve(one.target, from: document.path).flatMap({ library.asset($0) }) != nil {
+                    here.append((index, number, one.target))
+                }
+            }
+        }
+        guard here.count == shown.count else { return false }
+        var changed = article, targets = [(path: String, target: String)]()
+        for (index, document) in article.documents.enumerated() {
+            let mine = gone.map { here[$0] }.filter { $0.document == index }
+            guard !mine.isEmpty else { continue }
+            changed.documents[index].markdown = PictureRemoval.removing(at: Set(mine.map(\.number)), from: document.markdown)
+            targets += mine.map { (document.path, $0.target) }
+        }
+        guard await words(PhoneCopy.clean(phone(changed).body)) == words(change.body) else { return false }
+        for (index, document) in article.documents.enumerated() where changed.documents[index].markdown != document.markdown {
+            guard let original = article.originals[document.path] else { return false }
+            do {
+                try LibraryWriter.write(location, path: document.path,
+                                        text: original.replacingOccurrences(of: document.markdown, with: changed.documents[index].markdown), expected: original)
+            } catch is LibraryWriter.Conflict { return false }
+        }
+        for one in targets {
+            if let file = ArticlePictureTrash.unused(one.target, path: one.path, location: location) { try? discard(file) }
+        }
         return true
     }
 

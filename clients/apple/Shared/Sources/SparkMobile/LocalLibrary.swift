@@ -307,7 +307,7 @@ public actor LocalLibrary {
         changed?()
     }
 
-    private func replace(_ old: Entry, title: String, body: String, _ change: (inout Entry) -> Void = { _ in }) throws -> Entry {
+    func replace(_ old: Entry, title: String, body: String, _ change: (inout Entry) -> Void = { _ in }) throws -> Entry {
         var new = old
         (new.title, new.rev, new.updated, new.summary) = (title, old.rev + 1, Self.now, Self.excerpt(body))
         change(&new)
@@ -780,7 +780,7 @@ public actor LocalLibrary {
         }.rev
     }
 
-    private static func worked(_ entry: Entry) -> String { entry.request.isEmpty ? "model" : entry.request }
+    static func worked(_ entry: Entry) -> String { entry.request.isEmpty ? "model" : entry.request }
 
     /// Adds answers to the end of an article. Those made of the words of an account must not reach another one.
     func append(_ turns: [FollowUp.Turn], to id: String, accounts: Set<String>) throws -> (title: String, rev: Int)? {
