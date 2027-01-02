@@ -153,6 +153,8 @@ public struct ShelfItem: Codable, Sendable, Equatable, Identifiable {
     public var starred: Bool?
     public var later: Bool?
     public var notes: Int?
+    /// Set by a service on a summary that it wrote about a programme, a meeting or a theme. Such a page is no episode.
+    public private(set) var overview: Bool?
     /// The number of the reader's own personal state, and 0 when there is none. Older services leave it out.
     public private(set) var personal: Int?
     // Only the library of a phone names these.

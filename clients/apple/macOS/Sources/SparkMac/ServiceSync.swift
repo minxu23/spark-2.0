@@ -103,6 +103,7 @@ import SparkCore
         let attachments: ServiceAttachments
         fileprivate let account: String
         fileprivate let content: String
+        var digest: ServiceConnection.Document.Digest? = nil
     }
 
     struct SavedDownload {
@@ -191,11 +192,18 @@ import SparkCore
     private func header(_ plan: Download) throws -> String {
         let title = plan.title.components(separatedBy:.newlines).joined(separator:" ")
         let encoded = String(decoding:try JSONEncoder().encode(title),as:UTF8.self)
+        // A summary keeps what it is, so that no list of episodes or of what is new takes it.
+        var what = "kind: 随手记\nsource: \(link.name)"
+        if let about = plan.digest, let materialClass = about.materialClass {
+            // Quoted for Obsidian. The library takes the quotes off and undoes no escapes, so a name that needs one stays bare.
+            let name = about.source.components(separatedBy:.newlines).joined(separator:" ")
+            let source = name.contains("\"") || name.contains("\\") ? name : "\"" + name + "\""
+            what = "kind: \(about.category)\nsource: \(source)\n资料分类: \(materialClass)"
+        }
         return """
         ---
         title: \(encoded)
-        kind: 随手记
-        source: \(link.name)
+        \(what)
         sync_revision: \(plan.revision)
         sync_digest: \(LibraryWriter.hash(plan.body))
         ---
@@ -212,7 +220,7 @@ import SparkCore
         }
         let attachments = try ServiceAttachments(received:doc.attachments ?? [])
         return Download(id:doc.id, revision:doc.rev, title:doc.title, body:body, attachments:attachments,
-                        account:account, content:digest([doc.title,body,attachments.fingerprint]))
+                        account:account, content:digest([doc.title,body,attachments.fingerprint]), digest:doc.digest)
     }
 
     func confirmDownload(_ preview: Download, separateCopy: Bool = false,
@@ -241,7 +249,11 @@ import SparkCore
         let legacy = digest([account,key]) + ".md"
         let identity = separateCopy ? digest([account,"download copy",key]) : digest([account,"download",key])
         let reservation = ".spark2-sync-" + identity
-        let prefix = library.prefix + "笔记/服务同步/"
+        // A summary goes beside what it is about.
+        let beside = plan.digest.flatMap { about in
+            about.materialClass != nil && Subscription.validArchiveComponent(about.source) ? about.category + "/" + about.source + "/" : nil
+        }
+        let prefix = library.prefix + (beside ?? "笔记/服务同步/")
         let root = library.location
         let (directory, _) = try LibraryWriter.directory(root,prefix + legacy,create:true)
         defer { try? directory.close() }
