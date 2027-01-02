@@ -263,6 +263,8 @@ struct BatchLedger: Codable, Equatable {
             resume: { [weak self] in self?.pause(Self.request($0), false) },
             retry: { [weak self] in self?.again(Self.request($0)) })
         change { $0.hold(otherThan: conditions(location).library) }
+        // Also with nothing changed: a run that was cut short takes up what the record says, so 「继续」 is there for a paused one.
+        show()
         running = Swift.Task { [weak self] in
             await self?.run(location)
             if !Swift.Task.isCancelled { self?.running = nil }
@@ -280,9 +282,12 @@ struct BatchLedger: Codable, Equatable {
 
     /// Asked again on this Mac, which the person has confirmed here.
     func again(_ request: String) {
-        guard let location, let task = ledger.tasks.first(where: { $0.submit.request == request }) else { return }
+        // A batch that the phone stopped is not asked again, and keeps what it says about its failures.
+        guard let location, let task = ledger.tasks.first(where: { $0.submit.request == request }), !task.isCancelled else { return }
         let board = board(location)
         for (item, state) in task.states where state == .failed { board?.reset(item, of: "phone-" + request) }
+        // Asking again goes on with a paused batch, as the question before it says.
+        if task.isPaused == true { pause(request, false) }
         retry([request], of: task.device, location)
     }
 
@@ -407,6 +412,7 @@ struct BatchLedger: Codable, Equatable {
         let task = ledger.tasks.first { $0.submit.request == request }
         if task?.isCancelled == true { board.finish(run, .stopped, note: "手机停止了这一批。") }
         else if let task, task.isHeld { board.finish(run, .paused, note: task.note) }
+        else if task?.isPaused == true, task?.isOver == false { board.finish(run, .paused, note: "在这台 Mac 上暂停了。") }
         else { board.finish(run, .stopped, note: task == nil ? "手机那边的记录已经不在。" : "这台 Mac 停止了同步。") }
     }
 

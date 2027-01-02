@@ -299,7 +299,7 @@ struct SubscriptionResults:View {
                 }.disabled(jobs.busy)
                 let start=jobs.busy || jobs.chain ? "加入队列":"确认任务"
                 Button(snapshot.includesYouTube && snapshot.mode == .fallback ? start+"及无字幕转写":start){
-                    if consent == jobs.paidModel(snapshot) { jobs.enqueue(snapshot,workspace:workspace); selected.subtract(snapshot.selected) }
+                    if consent == jobs.paidModel(snapshot) { if jobs.enqueue(snapshot,workspace:workspace) { selected.subtract(snapshot.selected) } }
                     else {jobs.importSummary="模型已变化，请重新确认。"}
                     plan=nil
                 }.disabled(snapshot.selected.isEmpty || restore || !snapshot.scope.isEmpty)
@@ -316,7 +316,7 @@ struct SubscriptionResults:View {
                 Toggle(row.title,isOn:Binding(get:{selected.contains(row.choice(feed)) && !changes.contains(row.choice(feed))},set:{isOn in
                     if isOn {selected.insert(row.choice(feed))} else {selected.remove(row.choice(feed))}
                 })).toggleStyle(.checkbox).labelsHidden().accessibilityLabel("选择 "+row.title)
-                    .disabled(jobs.busy || !row.canCollect(mode) || changes.contains(row.choice(feed)) || row.ignored==true)
+                    .disabled(!row.canCollect(mode) || changes.contains(row.choice(feed)) || row.ignored==true)
             } else {Image(systemName:row.isAwaiting ? "clock":"checkmark.circle").foregroundStyle(Theme.muted).accessibilityHidden(true)}
             VStack(alignment:.leading,spacing:5) {
                 Text(row.title).font(.system(size:14,weight:.medium)).fixedSize(horizontal:false,vertical:true)
