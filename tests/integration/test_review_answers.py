@@ -179,7 +179,7 @@ class Writing(unittest.TestCase):
         def ask(prompt, limit):
             asked.append(prompt)
             return "增长 5%[2]。" if len(asked) == 1 else "增长 5%[2]。[资料1]"
-        self.assertEqual(answers.write(task, ask), dict(text="增长5%［2］。[1]", sourceIndices=[0]))
+        self.assertEqual(answers.write(task, ask), dict(text="增长 5%［2］。[1]", sourceIndices=[0]))
         self.assertEqual(len(asked), 2)
         # A plain number is clear when no source has any.
         self.assertEqual(answers.settle("下降 [2, 1]", self.task), ("下降 [2][1]", [0, 1]))

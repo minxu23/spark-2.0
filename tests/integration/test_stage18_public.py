@@ -437,13 +437,13 @@ class Stage18(unittest.TestCase):
         names = ["a.png", "b b.png", "c.png", "d.png", "e.png"]
         copy = public_text.prepare("题", body, names)
         self.assertEqual(copy["order"], [1, 0, 2, 3])
-        self.assertEqual(copy["text"], "甲\n\n［图片1］\n\n乙 ［图片2］ 丙\n\n［图片2］ ［图片3］\n\n［图片1］\n\n"
+        self.assertEqual(copy["text"], "甲\n\n［图片 1］\n\n乙 ［图片 2］ 丙\n\n［图片 2］ ［图片 3］\n\n［图片 1］\n\n"
                          "[［图片 4］](https://a.example)  〔图片 9〕 `![码](a.png)`")
-        self.assertNotIn("［图片1］", public_text.prepare("题", body)["text"])
+        self.assertNotIn("［图片 1］", public_text.prepare("题", body)["text"])
         self.attach({"z.png": png(), "b.png": png(), "a.png": png()})
         placed = self.call("publication_prepare", id="doc", placed=True)
         self.assertEqual([row["name"] for row in placed["pictures"]], ["z.png", "b.png", "a.png"])
-        self.assertEqual(placed["text"], "正文\n\n［图片1］\n\n［图片2］\n\n［图片3］")
+        self.assertEqual(placed["text"], "正文\n\n［图片 1］\n\n［图片 2］\n\n［图片 3］")
         self.assertNotIn("［图片", self.call("publication_prepare", id="doc")["text"])
         self.reject(400, "invalid_request", "publication_prepare", id="doc", placed=1)
 

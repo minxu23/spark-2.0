@@ -16,7 +16,7 @@ class Recognized(unittest.TestCase):
 
     def test_numbered_dated_and_same_titles_make_a_column(self):
         self.assertEqual(self.found("Ghostty Devlog 001", "Ghostty Devlog 002", "Ghostty Devlog 003"), ["Ghostty Devlog"])
-        self.assertEqual(self.found("周报第12期", "周报第13期", "周报第14期"), ["周报"])
+        self.assertEqual(self.found("周报第 12 期", "周报第 13 期", "周报第 14 期"), ["周报"])
         self.assertEqual(self.found("Links: a (1 Dec 2026)", "Links: b (2 Dec 2026)", "Links: c (3 Dec 2026)"), ["Links"])
 
     def test_a_subject_or_a_version_is_not_a_column(self):

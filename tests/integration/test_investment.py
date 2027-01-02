@@ -467,7 +467,7 @@ class Projects(Base):
         self.assertIn("38%", self.lead("investment_material_read", id=project, material="m1")["body"])
         # Withdrawing removes the text everywhere. The figure stays, with its source named.
         effect = self.lead("investment_material_withdraw", id=project, material="m1", request="p")
-        self.assertEqual(effect, dict(confirmed=False, evidence=1, observations=1, reports=0, derived=0, excerpts={"e1": "单季毛利率为38%，上年同期为41%。"}))
+        self.assertEqual(effect, dict(confirmed=False, evidence=1, observations=1, reports=0, derived=0, excerpts={"e1": "单季毛利率为 38%，上年同期为 41%。"}))
         self.lead("investment_material_withdraw", id=project, material="m1", request="w", confirm=True)
         view = self.lead("investment_get", id=project)
         self.assertEqual((view["locked"], view["conditions"]["c1"]["outcome"]), ([], "triggered"))
@@ -715,7 +715,7 @@ class Projects(Base):
         self.lead("investment_material_withdraw", id=project, material="m1", request="w1", confirm=True, excerpts=False)
         self.lead("investment_material_withdraw", id=project, material="m2", request="w2", confirm=True)
         kept = {item["id"]: item.get("excerpts") for item in self.lead("investment_get", id=project)["materials"]}
-        self.assertEqual(kept, {"m1": None, "m2": {"em2": "单季毛利率为38%，上年同期为41%。"}})
+        self.assertEqual(kept, {"m1": None, "m2": {"em2": "单季毛利率为 38%，上年同期为 41%。"}})
         packed = self.lead("investment_export", id=project, confirm=True)["zipBase64"]
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(packed))) as archive:
             self.assertFalse(any("上年同期" in archive.read(name).decode() for name in archive.namelist()))
