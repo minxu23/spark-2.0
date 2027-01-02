@@ -1,4 +1,5 @@
 import enum SparkMobile.ForeignJSON
+import enum SparkMobile.YouTubeList
 import Foundation
 
 extension Subscription {
@@ -183,7 +184,82 @@ enum FeedSource {
         case nil,"rss","atom":break
         default:throw LibraryWriter.Failure("请改用 RSS 或 Atom 地址。")
         }
+        // A playlist is read to its end, because its feed names the first fifteen only.
+        if feed.isYouTube,let list=query(url,"playlist_id"),!list.hasPrefix("UU") {
+            return try await listing(url,list:list,grows:true)
+        }
         let bytes=try await LocalTasks.fetch(url)
         return try FeedParser().parse(bytes,source:url,informationRSS:feed.readsInformationRSS)
+    }
+
+    /// Also what is older than the feed of a channel reaches.
+    static func everything(_ feed:Subscription,library:LocalLibrary) async throws -> [FeedParser.Entry] {
+        var url=feed.url
+        if url.path != "/feeds/videos.xml" {
+            if let direct=try? youtubeFeed(url) {url=direct}
+            else {url=try youtubeFeed(url,html:String(decoding:try await LocalTasks.fetch(url),as:UTF8.self))}
+        }
+        if let list=query(url,"playlist_id") {return try await listing(url,list:list,grows:!list.hasPrefix("UU"))}
+        guard let channel=query(url,"channel_id") else {return try await entries(feed,library:library)}
+        // The uploads of a channel are a list of their own, and so are its longer videos.
+        let list=(feed.kind=="播客" && feed.skipShorts==true ? "UULF":"UU")+channel.dropFirst(2)
+        return try await listing(url,list:list,grows:false,required:true)
+    }
+
+    private static func query(_ url:URL,_ name:String)->String? {
+        URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first{$0.name==name}?.value
+    }
+
+    /// The feed, and after it what only the page of the list names. Unless the list is `required`, the feed alone
+    /// still counts when the page cannot be read.
+    static func listing(_ url:URL,list:String,grows:Bool,required:Bool=false,
+                        fetch:@Sendable (URL) async throws -> Data = {try await LocalTasks.fetch($0)},
+                        videos:@Sendable (String) async throws -> (videos:[YouTubeList.Video],isCut:Bool) = youtubeList) async throws -> [FeedParser.Entry] {
+        var entries=[FeedParser.Entry](),feedFailure:(any Error)?
+        do {entries=try FeedParser().parse(try await fetch(url),source:url)}
+        catch {
+            try Task.checkCancellation()
+            feedFailure=error
+        }
+        do {
+            let listed=try await videos(list)
+            let named=Set(entries.compactMap(\.videoID))
+            for video in listed.videos where !named.contains(video.id) {
+                var entry=FeedParser.Entry(title:video.title,link:"https://www.youtube.com/watch?v="+video.id,key:"yt:video:"+video.id)
+                entry.listedOnly=true
+                entry.grows=grows
+                entries.append(entry)
+            }
+            if !listed.isCut {for i in entries.indices {entries[i].wholeRead=true}}
+        } catch {
+            try Task.checkCancellation()
+            // A limit set by YouTube stops the other lists too.
+            if required || feedFailure != nil || (error as? LibraryWriter.Failure)?.pauseYouTube == true {throw error}
+        }
+        return entries
+    }
+
+    /// The pages of one list take one turn at the gate, as one run of yt-dlp does.
+    @Sendable static func youtubeList(_ list:String) async throws -> (videos:[YouTubeList.Video],isCut:Bool) {
+        try await YouTubeGate.shared.perform {
+            try await YouTubeList.videos(of:list) { request in
+                let config=URLSessionConfiguration.ephemeral
+                config.timeoutIntervalForResource=50
+                config.httpShouldSetCookies=false
+                config.urlCredentialStorage=nil
+                let session=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
+                defer {session.invalidateAndCancel()}
+                let (stream,response)=try await session.bytes(for:request)
+                let status=(response as? HTTPURLResponse)?.statusCode ?? 0
+                if [401,403,429].contains(status) {throw YouTubeCaptions.failure("检查频道","HTTP Error \(status)")}
+                guard status==200 else {throw URLError(.badServerResponse)}
+                var data=Data()
+                for try await byte in stream {
+                    guard data.count<8_000_000 else {throw URLError(.dataLengthExceedsMaximum)}
+                    data.append(byte)
+                }
+                return data
+            }
+        }
     }
 }

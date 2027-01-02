@@ -42,6 +42,21 @@ public struct Feed: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
+/// A playlist read to its end, page after page, for the Mac, which sends the requests itself.
+public enum YouTubeList {
+    public struct Video: Sendable, Equatable {
+        public let id, title: String
+        public init(id: String, title: String) { (self.id, self.title) = (id, title) }
+    }
+
+    /// `isCut`: the rest could not be read, or there is more than Spark lists.
+    public static func videos(of list: String, load: @escaping @Sendable (URLRequest) async throws -> Data) async throws -> (videos: [Video], isCut: Bool) {
+        let source = FeedSource(load: { request in Subscriptions.Answer(try await load(request), request.url!) })
+        let listed = try await source.playlist(list, whole: true)
+        return (listed.items.map { Video(id: $0.video, title: $0.title) }, listed.isCut)
+    }
+}
+
 /// Finds and reads feeds on the network.
 struct FeedSource: Sendable {
     typealias Load = Subscriptions.Load
@@ -314,7 +329,7 @@ struct FeedSource: Sendable {
     }
 
     /// A playlist as its page shows it: the beginning, or the whole of it, page after page.
-    private func playlist(_ id: String, whole: Bool = false) async throws -> (title: String, items: [FeedItem], stalled: Bool, isCut: Bool) {
+    fileprivate func playlist(_ id: String, whole: Bool = false) async throws -> (title: String, items: [FeedItem], stalled: Bool, isCut: Bool) {
         var items = [FeedItem](), videos = Set<String>(), rows = 0, next: String?, name = ""
         func add(_ id: String, _ title: String) {
             rows += 1
@@ -358,7 +373,13 @@ struct FeedSource: Sendable {
         var body: [String: Any] = ["browseId": "VL" + id], pages = 0, stalled = false
         repeat {
             try Task.checkCancellation()
-            let answer = try await ask("browse", body), known = items.count, before = rows
+            let answer: [String: Any], known = items.count, before = rows
+            do { answer = try await ask("browse", body) }
+            // What the earlier pages named still counts.
+            catch let error as URLError where pages > 0 && error.code != .cancelled {
+                stalled = true
+                break
+            }
             if pages == 0 {
                 name = ((answer["metadata"] as? [String: Any])?["playlistMetadataRenderer"] as? [String: Any])?["title"] as? String ?? ""
             }

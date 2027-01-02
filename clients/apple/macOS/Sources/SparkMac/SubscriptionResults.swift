@@ -128,6 +128,11 @@ struct SubscriptionResults:View {
                 } else if !failed.isEmpty {
                     Button("重试失败来源"){confirmRetry=true}
                 }
+                // A channel's feed names its latest only. A playlist is read whole at every check.
+                if !jobs.busy && sources.count==1 && sources[0].isYouTube && URLComponents(url:sources[0].url,resolvingAgainstBaseURL:false)?.queryItems?.contains(where:{["list","playlist_id"].contains($0.name)}) != true {
+                    Button("列出全部往期"){jobs.checkSubscriptions(sources,workspace:workspace,read:FeedSource.everything)}
+                        .help("连同订阅源里没有的旧视频一起列出，在「往期」里挑着收录")
+                }
                 if !jobs.busy && !failedRows.isEmpty {
                     Button("选择失败节目"){selected.formUnion(failedRows)}
                 }
