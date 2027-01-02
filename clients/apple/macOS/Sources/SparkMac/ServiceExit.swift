@@ -22,7 +22,7 @@ import SwiftUI
     /// Everything that is kept only in memory, in all windows.
     private static var unsent: [String] {
         let review = ReviewUnsaved.shared.count
-        return editing.values.sorted() + workspaces.allObjects.flatMap { $0.unsent() } + (review > 0 ? ["\(review) 段没有保存的复盘文字"] : [])
+        return editing.values.sorted() + workspaces.allObjects.flatMap { $0.unsent() } + (review > 0 ? ["\(review)段没有保存的复盘文字"] : [])
     }
 
     static func confirmLoss(_ unsent: [String]) -> Bool {

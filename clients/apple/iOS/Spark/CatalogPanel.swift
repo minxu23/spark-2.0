@@ -40,7 +40,7 @@ struct CatalogPanel: View {
                     catalog.update(kind.rawValue) { $0.year = nil }
                 }
                 ForEach(years.keys.sorted(by: >), id: \.self) { year in
-                    row(words("\(year) 年", year), count: amount(years[year] ?? [], mode: options.groups), active: options.year == Int(year), unit: kind, groups: options.groups) {
+                    row(words("\(year)年", year), count: amount(years[year] ?? [], mode: options.groups), active: options.year == Int(year), unit: kind, groups: options.groups) {
                         catalog.update(kind.rawValue) { $0.year = Int(year) }
                     }
                     .accessibilityIdentifier("catalog.panel.year." + year)
@@ -55,7 +55,7 @@ struct CatalogPanel: View {
         section(current.name)
         ForEach(snapshot.groups.filter { $0.source.name == current.name }.sorted { $0.source.year > $1.source.year }) { edition in
             let year = edition.source.year
-            let title = year.isEmpty ? words("年份未知", "Unknown year") : words("\(year) 年", year)
+            let title = year.isEmpty ? words("年份未知", "Unknown year") : words("\(year)年", year)
             row(title, count: edition.items.count, active: current == edition.source, unit: .meeting) {
                 catalog.show(edition.source, in: place)
             }

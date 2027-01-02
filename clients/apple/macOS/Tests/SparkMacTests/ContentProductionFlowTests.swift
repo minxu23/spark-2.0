@@ -79,7 +79,7 @@ import Testing
         #expect(completed.articles.count == 1 && item.documents.first?.path == row.path)
         #expect(try result(in:completed).needsSummary != true)
         #expect(text.contains(timing) && text.contains("&t=3s)"))
-        #expect(text.contains(first + "\n\n> 爱丽丝提到 12 笔交易。\n\n" + last + "\n\n> 鲍勃提到 USD 7 million。"))
+        #expect(text.contains(first + "\n\n> 爱丽丝提到12笔交易。\n\n" + last + "\n\n> 鲍勃提到 USD 7 million。"))
         try await PodcastEditionTests.checkReader(completed,count:2)
     }
 

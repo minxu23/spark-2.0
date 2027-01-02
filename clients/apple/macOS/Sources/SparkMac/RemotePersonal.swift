@@ -284,9 +284,9 @@ struct PersonalSheet: View {
             }
             .scrollPosition(id:Binding<Int?>(get:{ index },set:{ if let place = $0, lines.indices.contains(place) { index = place } }),anchor:.top)
             .id(area)
-            Text("当前为\(area == "body" ? "正文" : "小结") · 第 \(index + 1) 段")
+            Text("当前为\(area == "body" ? "正文" : "小结") · 第\(index + 1)段")
             if conflict == .progress {
-                Button("采用远端位置（\(item.section == "body" ? "正文" : "小结")第 \(item.paragraph + 1) 段）") {
+                Button("采用远端位置（\(item.section == "body" ? "正文" : "小结")第\(item.paragraph + 1)段）") {
                     area = item.section; index = item.paragraph; conflict = nil; notice = ""
                 }
             }
@@ -318,7 +318,7 @@ struct PersonalSheet: View {
         if takesMarks {
             VStack(alignment:.leading) {
                 Picker("",selection:$tab) {
-                    Text(exact.marks.isEmpty ? "划线" : "划线 \(exact.marks.count)").tag(Tab.marks)
+                    Text(exact.marks.isEmpty ? "划线" : "划线\(exact.marks.count)").tag(Tab.marks)
                     Text("个人状态").tag(Tab.state)
                 }.labelsHidden().pickerStyle(.segmented)
                 if tab == .marks {
@@ -396,10 +396,10 @@ struct PersonalSheet: View {
                     get:{ (draft.tags ?? []).joined(separator:"\n") },
                     set:{ draft.tags = $0.isEmpty ? [] : $0.components(separatedBy:"\n") }
                 ),axis:.vertical)
-                if !draft.valid { Text("备注最多 4000 字，标签最多 50 个，每个 1–64 字且不可重复。") }
+                if !draft.valid { Text("备注最多4000字，标签最多50个，每个1–64字且不可重复。") }
                 if conflict == .fields {
                     let f = state.fields
-                    Text("远端 · 星标 \(f.starred == true ? "是" : "否") · 稍后再读 \(f.later == true ? "是" : "否") · 已读 \(f.read == true ? "是" : "否")")
+                    Text("远端 · 星标\(f.starred == true ? "是" : "否") · 稍后再读\(f.later == true ? "是" : "否") · 已读\(f.read == true ? "是" : "否")")
                     Text(f.remark ?? "")
                     Text((f.tags ?? []).joined(separator:"、"))
                     Button("采用远端标记") { draft = f; conflict = nil; notice = "" }

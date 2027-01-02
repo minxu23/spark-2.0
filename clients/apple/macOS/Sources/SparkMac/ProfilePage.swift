@@ -36,14 +36,14 @@ struct ProfileSources {
     var toolbarLabel: String {
         if connections.isEmpty { return local == nil ? "示例资料" : "仅本机" }
         let count = connections.count + (local == nil ? 0 : 1)
-        return "\(count) 个位置"
+        return "\(count)个位置"
     }
 
     var localName: String { local?.location.folder.lastPathComponent ?? "示例资料" }
     var localSummary: String {
         guard let local else { return "内置示例库" }
-        let skipped = local.skipped > 0 ? " · 跳过 \(local.skipped) 项" : ""
-        return "本机 · \(local.articles.count) 篇资料" + skipped
+        let skipped = local.skipped > 0 ? " · 跳过\(local.skipped)项" : ""
+        return "本机 · \(local.articles.count)篇资料" + skipped
     }
 }
 
@@ -214,7 +214,7 @@ struct ProfilePage: View {
 
     @ViewBuilder private var subscriptions: some View {
         if let jobs = workspace.jobs {
-            PageStatus(text: "\(jobs.subscriptions.count) 个订阅") {
+            PageStatus(text: "\(jobs.subscriptions.count)个订阅") {
                 if jobs.busy { Text("更新中…").foregroundStyle(Theme.muted) }
                 PageLink("检查更新") {
                     jobs.presentedFeeds = []
@@ -280,7 +280,7 @@ struct ProfilePage: View {
         ProfileRow(title: "阅读与外观", subtitle: prefs.palette.title, symbol: "circle.lefthalf.filled",
                    id: "profile.appearance") { present(.appearance) }
         HStack {
-            ProfileFact(title: "正文字号", detail: "\(Int(prefs.layout.size)) 点", ruled: false)
+            ProfileFact(title: "正文字号", detail: "\(Int(prefs.layout.size))点", ruled: false)
             Stepper("正文字号", value: Binding(get: { prefs.layout.size }, set: {
                 prefs.layout.size = $0
                 prefs.layout.explicitSize = true
@@ -417,7 +417,7 @@ struct ProfilePage: View {
         }
         .sheet(isPresented: $confirmingExit) {
             ProfilePanelFrame(title: "退出当前连接？", id: "profile.signOut.title") {
-                Text("退出后，这个窗口将停止访问 \(account.host)。本机资料和远端账号仍会保留。")
+                Text("退出后，这个窗口将停止访问\(account.host)。本机资料和远端账号仍会保留。")
                     .fixedSize(horizontal: false, vertical: true)
                 let unsent = workspace.unsent(with: account.link)
                 if !unsent.isEmpty {
@@ -478,7 +478,7 @@ private struct FeedSwitch: View {
     }
 
     private var detail: String {
-        [feed.kind, feed.automatic ? feed.minutes == 1440 ? "每天更新" : "每 \(feed.minutes / 60) 小时更新" : "手动更新", feed.result ?? ""]
+        [feed.kind, feed.automatic ? feed.minutes == 1440 ? "每天更新" : "每\(feed.minutes / 60)小时更新" : "手动更新", feed.result ?? ""]
             .filter { !$0.isEmpty }.joined(separator: "，")
     }
 }

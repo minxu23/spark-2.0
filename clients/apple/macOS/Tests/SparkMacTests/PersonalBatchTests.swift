@@ -93,7 +93,7 @@ import Testing
         mac.answers[one.items[0].id] = .done
         await batches.settled()
         let progress = try #require(batches.progress([one.request], of: "phone").first)
-        #expect(progress.done == 1 && progress.failed == 1 && progress.isOver && progress.note?.contains("合成 1") == true)
+        #expect(progress.done == 1 && progress.failed == 1 && progress.isOver && progress.note?.contains("合成1") == true)
         #expect(mac.done.count > 3)
     }
 

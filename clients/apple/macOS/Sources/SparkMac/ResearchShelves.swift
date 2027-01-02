@@ -42,7 +42,7 @@ extension ShelfPage {
             }
             more(folding.rows.count,"篇")
         } rail:{
-            heading("订阅来源"){link("查看全部 \(names.count)　›"){catalog.directory=true}}
+            heading("订阅来源"){link("查看全部\(names.count)　›"){catalog.directory=true}}
             HStack { Text("分组"); Spacer(); Text("未读") }.font(.system(size:12)).foregroundStyle(Theme.muted)
                 .padding(.horizontal,9).padding(.top,17).padding(.bottom,8)
             railItem("全部信息",remaining.count,on:view.source.isEmpty && view.group.isEmpty) {
@@ -74,7 +74,7 @@ extension ShelfPage {
         let groups = Dictionary(grouping:all,by:\.shelfSubject)
         let resume = ws.recentlyRead.lazy.compactMap { id in all.first { $0.id==id } }.first ?? all.first { !ws.extracts($0).isEmpty }
         return columns {
-            heading("研究论文","\(items.count) 篇"){
+            heading("研究论文","\(items.count)篇"){
                 link(view.orderByYear ? "发表年份 ↓":"收录时间 ↓"){change { $0.orderByYear.toggle() }}
                 link(catalog.dense ? "展开摘要":"紧凑列表"){ catalog.toggleDensity() }
             }
@@ -173,7 +173,7 @@ struct ShelfDirectory:View {
         VStack(alignment:.leading,spacing:14) {
             HStack {
                 Text(podcast ? "固定节目":"订阅来源").font(.title2.bold())
-                Text("\(grouped.count) 个").foregroundStyle(Theme.muted)
+                Text("\(grouped.count)个").foregroundStyle(Theme.muted)
                 Spacer()
                 Button("关闭",systemImage:"xmark"){dismiss()}.labelStyle(.iconOnly).keyboardShortcut(.cancelAction)
             }
@@ -187,7 +187,7 @@ struct ShelfDirectory:View {
                     }
                 }
             }.scrollIndicators(.never).fixedSize(horizontal:false,vertical:true)
-            HStack { Text("\(names.count) 个匹配"); Spacer(); Text("已固定 \(pins.count) / \(limit)") }.foregroundStyle(Theme.muted)
+            HStack { Text("\(names.count)个匹配"); Spacer(); Text("已固定\(pins.count) / \(limit)") }.foregroundStyle(Theme.muted)
             ScrollView {
                 LazyVStack(spacing:0) {
                     if names.isEmpty { Text("未找到匹配项").padding(26) }

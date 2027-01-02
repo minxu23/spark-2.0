@@ -127,14 +127,14 @@ globalThis.createPdfText = ({ load = again => import("/pdf.mjs" + again), maps =
         if (missed) throw refuse("没能载入这份 PDF 要用的字符表，请检查网络后重试。");
         if (!text) empty++;
         else {
-          const part = `## 第 ${page} 页\n\n${text}`;
+          const part = `## 第${page}页\n\n${text}`;
           filled += size(part) + 2;
           if (filled > mostText) { page--; break; }
           parts.push(part);
         }
         progress(page, file.numPages);
       }
-      if (!parts.length && filled) throw refuse("这份 PDF 一页里的文字太多，超过了 2 MB。");
+      if (!parts.length && filled) throw refuse("这份 PDF 一页里的文字太多，超过了2 MB。");
       if (!parts.length) throw refuse("这份 PDF 没有文字层，可能是扫描件，没有可以导入的文字。");
       const { info } = await file.getMetadata().catch(() => ({ info: null }));
       const named = String(info?.Title ?? "").replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();

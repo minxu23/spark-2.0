@@ -93,7 +93,7 @@ struct ShowWritingTests {
         let path = try #require(await run(desk, first) { _ in answer })
         #expect(path == folder + "/示例节目.md" && desk.jobs.importSummary == "已保存 示例节目.md")
         let text = try read(desk.location, path)
-        #expect(text.contains("资料分类: \"节目综述\"") && text.contains("## 节目总结") && text.contains("## 全部单集（共 3 期）"))
+        #expect(text.contains("资料分类: \"节目综述\"") && text.contains("## 节目总结") && text.contains("## 全部单集（共3期）"))
         #expect(text.contains("- [第二期](<20260201_第二期.md>)") && !text.contains("【99】"))
         #expect(ShowSummary.untouched(text))
         // It is found as the summary of the programme, and is no episode of it.
@@ -128,7 +128,7 @@ struct ShowWritingTests {
         let text = try read(desk.location, path)
         #expect(text.contains("如[第二期](<20260201_第二期.md>)所说。") && text.contains("见[第一期](<20260101_第一期.md>)。"))
         #expect(!text.contains("【") && ShowSummary.Page(text).topics(in: first.show).first?.ids.count == 2)
-        #expect(text.contains("依据 2 期的小结生成"))
+        #expect(text.contains("依据2期的小结生成"))
 
         try write(desk.location, folder + "/20260301_没有小结.md", note("没有小结", quote: "后来的一句话", points: "后来补上的要点"))
         desk.workspace.reload(try await LocalLibrary.load(LocalLibrary.scan(desk.location), replacing: desk.workspace.local!))
@@ -139,7 +139,7 @@ struct ShowWritingTests {
         let bare = "### 内容总结\n新。\n\n### 长期主线\n#### 甲线\n新。"
         #expect(await run(desk, update) { _ in bare } == path)
         let next = try read(desk.location, path)
-        #expect(next.contains("并入 1 期") && ShowSummary.Page(next).topics(in: update.show).first?.ids.count == 2)
+        #expect(next.contains("并入1期") && ShowSummary.Page(next).topics(in: update.show).first?.ids.count == 2)
 
         let ids = Set(update.show.material.map(\.id))
         let roundup = try #require(try plan(desk, .roundup(topic: "乙", episodes: ids)))
@@ -362,7 +362,7 @@ struct ShowWritingTests {
         let first = try #require(try plan(desk, .summary(full: false)))
         let ledger = ModelUsage.Store(directory: desk.location.folder.appendingPathComponent(".ledger"))
         let unpriced = ShowSummaryCost.text(first, target: desk.jobs.meetingTarget, ledger: ledger)
-        #expect(unpriced.contains("example/report") && unpriced.contains("调用 1 次") && unpriced.contains("2 期") && unpriced.contains("无法估算"))
+        #expect(unpriced.contains("example/report") && unpriced.contains("调用1次") && unpriced.contains("2期") && unpriced.contains("无法估算"))
         let priced = ShowSummaryCost.text(first, target: .init(provider: .router, model: "anthropic/claude-sonnet-5.5", podcast: true), ledger: ledger)
         #expect(priced.contains("估计费用约 $0.07，最多约 $0.48"))
         #expect(ShowSummary.tokens("中文abcdefgh") == 4)

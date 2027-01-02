@@ -55,8 +55,8 @@ struct InvestmentImportTests {
         #expect(find(["资料", "云川半导体"], "年报") == "a")
         #expect(find([], "示例科技年报") == "b")
         #expect(find([], "EXMP 10-K") == "b" && find([], "EXMPLE 10-K") == nil)
-        #expect(find([], "600123 年报") == "d" && find([], "1600123") == nil)
-        #expect(find([], "2026 年报") == nil)
+        #expect(find([], "600123年报") == "d" && find([], "1600123") == nil)
+        #expect(find([], "2026年报") == nil)
         #expect(find([], "云川半导体与示例科技对比") == nil)
         #expect(find([], "年报", "云川半导体公布业绩") == "a")
         #expect(find([], "年报") == nil)
@@ -65,15 +65,15 @@ struct InvestmentImportTests {
         let codes = [target("s", "丙公司", "丙", "COST"), target("t", "戊公司", "戊", "1810")]
         func code(_ file: String, _ text: String = "") -> String? { InvestmentSorting.project(among: codes, folders: [], file: file, text: text)?.id }
         #expect(code("COST 10-K") == "s" && code("Cost of revenue") == nil && code("a", "COST OF REVENUE") == nil && code("a", "（NASDAQ：COST）") == "s")
-        #expect(code("1810 年报") == "t" && code("规模1810亿元") == nil && code("a", "收入 1810 万") == nil && code("a", "股票代码：1810") == "t")
+        #expect(code("1810年报") == "t" && code("规模1810亿元") == nil && code("a", "收入1810万") == nil && code("a", "股票代码：1810") == "t")
     }
 
     @Test func onlyWrittenDatesAreUsed() {
-        for name in ["公告 2026-10-28", "20261028公告", "2026年10月28日 公告", "2026.10.28"] { #expect(InvestmentSorting.date(in: name) == "2026-10-28", "\(name)") }
-        for name in ["2026年报", "2026-13-40", "1202610281", "2026-10-28 至 2026-11-01", "2026-10"] { #expect(InvestmentSorting.date(in: name) == nil, "\(name)") }
+        for name in ["公告2026-10-28", "20261028公告", "2026年10月28日 公告", "2026.10.28"] { #expect(InvestmentSorting.date(in: name) == "2026-10-28", "\(name)") }
+        for name in ["2026年报", "2026-13-40", "1202610281", "2026-10-28至2026-11-01", "2026-10"] { #expect(InvestmentSorting.date(in: name) == nil, "\(name)") }
         #expect(InvestmentSorting.published(in: "# 标题\n发布日期：2026年10月8日\n正文") == "2026-10-08")
         #expect(InvestmentSorting.published(in: "发布日期：（更正后，北京时间） 2026-12-15") == "2026-12-15")
-        #expect(InvestmentSorting.published(in: "截至 2026-09-30 的三个月") == nil)
+        #expect(InvestmentSorting.published(in: "截至2026-09-30的三个月") == nil)
     }
 
     // MARK: Figures
@@ -109,12 +109,12 @@ struct InvestmentImportTests {
     @Test func linesThatCannotBeReadAreNamed() throws {
         let read = try #require(table("指标,单位,期间,类型,数值,币种,口径\n毛利率,,2026Q3,,1,,\n毛利率,%,三季度,,1,,\n毛利率,%,2026Q3,估计,1,,\n毛利率,%,2026Q3,,(12),,\n毛利率,%,2026Q3,,,,\n毛利率,%,2027Q1,,1,,\n收入,亿元,2026Q3,,1,人民币,\n收入,亿元,2026Q3,,1,,全部\n收入,亿元,2026Q3,,1,234,,,\n收入,亿元,2026Q3,,1,CNY,合并\n"))
         #expect(read.rows.count == 1)
-        #expect(read.problems.map { String($0.prefix { $0 != "：" }) } == (2...10).map { "第 \($0) 行" })
+        #expect(read.problems.map { String($0.prefix { $0 != "：" }) } == (2...10).map { "第\($0)行" })
         #expect(read.problems[1].contains("三季度") && read.problems[5].contains("还没有结束"))
     }
 
     @Test func nothingThatLooksLikeANumberIsMisread() throws {
-        let read = try #require(table("指标,单位,期间,数值,备注\n毛利率,%,2025,38.2²,\n毛利率,%,2025,38.2①,\n收入,万元,2025,1,234\n收入,万元,２０２５,１２,\n收入,万元,2024,1,見第 234 页\n"))
+        let read = try #require(table("指标,单位,期间,数值,备注\n毛利率,%,2025,38.2²,\n毛利率,%,2025,38.2①,\n收入,万元,2025,1,234\n收入,万元,２０２５,１２,\n收入,万元,2024,1,見第234页\n"))
         #expect(read.rows.map(\.value) == ["12", "1"] && read.problems.count == 3 && read.problems[2].contains("「1,234」"))
         let european = try #require(table("指标;单位;期间;数值\n毛利率;%;2025;1,234\n毛利率;%;2024;12.5\n"))
         #expect(european.rows.map(\.value) == ["12.5"] && european.problems.count == 1)
@@ -123,9 +123,9 @@ struct InvestmentImportTests {
     @Test func aQuoteThatIsNotClosedIsNamed() throws {
         let head = "指标,单位,期间,数值,备注\n甲,个,2025,1,\n"
         let open = try #require(table(head + "乙,个,2025,2,\"重点\n丙,个,2025,3,\n"))
-        #expect(open.rows.map(\.metric) == ["甲"] && open.problems.count == 1 && open.problems[0].contains("第 3 行") && open.problems[0].contains("引号"))
+        #expect(open.rows.map(\.metric) == ["甲"] && open.problems.count == 1 && open.problems[0].contains("第3行") && open.problems[0].contains("引号"))
         let later = try #require(table(head + "乙,个,2025,2,\"重点\n丙,个,2025,3,\"好\"\n丁,个,2025,4,\n"))
-        #expect(later.rows.map(\.metric) == ["甲", "丁"] && later.problems.count == 1 && later.problems[0].contains("到第 4 行"))
+        #expect(later.rows.map(\.metric) == ["甲", "丁"] && later.problems.count == 1 && later.problems[0].contains("到第4行"))
     }
 
     @Test func whatWasChangedAfterwardsStays() throws {
@@ -154,7 +154,7 @@ struct InvestmentImportTests {
 
     @Test func pagesWrittenByHandKeepTheirText() {
         func text(_ html: String) -> String { InvestmentFilings.text(html: Data(html.utf8)) }
-        #expect(text("<p>毛利率 < 30%，收入 5 亿元。</p>") == "毛利率 < 30%，收入 5 亿元。")
+        #expect(text("<p>毛利率 < 30%，收入5亿元。</p>") == "毛利率 < 30%，收入5亿元。")
         #expect(text("<html><head><title>x</title><script>if (a<p) {}</script><body><p>正文</p>") == "正文")
         for tag in ["<script src=\"a.js\"/>", "<style/>"] {
             #expect(text("<head>\(tag)<title>x</title></head><body><p>正文</p></body>") == "正文")
@@ -177,9 +177,9 @@ struct InvestmentImportTests {
         let merge = InvestmentTable.merge([("甲.csv", file)], into: project, confirmed: false)
         #expect(merge.added == 3 && merge.metrics == ["收入（亿元）"])
         #expect(merge.problems.count == 4)
-        #expect(merge.problems.contains { $0.contains("第 2 行") && $0.contains("37") } && merge.problems.contains { $0.contains("第 5 行") && $0.contains("单位") })
+        #expect(merge.problems.contains { $0.contains("第2行") && $0.contains("37") } && merge.problems.contains { $0.contains("第5行") && $0.contains("单位") })
         #expect(merge.changes.allSatisfy { $0.type == "metric" || $0.data?["confirmed"]?.flag == false })
-        #expect(merge.changes.contains { $0.data?.text("note") == "从「甲.csv」第 3 行导入" })
+        #expect(merge.changes.contains { $0.data?.text("note") == "从「甲.csv」第3行导入" })
         try store(merge.changes, &project)
         #expect(project.record("observation", "o1")?.text("value") == "37")
         let again = InvestmentTable.merge([("甲.csv", file)], into: project, confirmed: true)

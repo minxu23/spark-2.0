@@ -20,7 +20,7 @@ struct PublicationEditor: View {
                 Text(verbatim: preview.kind.title + " · 公开昵称 " + preview.nickname)
                 if preview.anchor != nil { Text("位置 · 广场，以及同一篇文章的这一段旁边") }
                 if recommends || composer.isMark {
-                    Text(preview.pictures.isEmpty ? "不含图片和附件" : "含下面 \(preview.pictures.count) 张图片，不含其他附件")
+                    Text(preview.pictures.isEmpty ? "不含图片和附件" : "含下面\(preview.pictures.count)张图片，不含其他附件")
                         .foregroundStyle(Theme.muted)
                 }
                 if !preview.url.isEmpty { Text(verbatim: "原文 · " + preview.url).textSelection(.enabled) }
@@ -40,10 +40,10 @@ struct PublicationEditor: View {
                 Text(composer.isMark ? "公开这条划线或批注" : (composer.copy == nil ? "手工发布一条内容" : "推荐剪藏到广场"))
                     .font(.headline).accessibilityAddTraits(.isHeader)
                 if let copy = composer.copy {
-                    Text("已去掉 \(copy.notes) 处私人批注或划线标记，\(composer.placed ? "「［图片 1］」这样的标记是图片的位置，公开后显示为图片。" : "正文里的 \(copy.images) 处图片引用也已去掉。")请通读正文，确认没有其他私人内容。")
+                    Text("已去掉\(copy.notes)处私人批注或划线标记，\(composer.placed ? "「［图片 1］」这样的标记是图片的位置，公开后显示为图片。" : "正文里的\(copy.images)处图片引用也已去掉。")请通读正文，确认没有其他私人内容。")
                         .accessibilityIdentifier("public.recommend.removed")
                     if let heic = copy.heic, heic > 0 {
-                        Text("附件里有 \(heic) 张 HEIC 照片不能公开。请重新分享这篇文章，发送时会转成 JPEG。需要勾选「替换以前发过的图片和附件」才能换掉原来的 HEIC。")
+                        Text("附件里有\(heic)张 HEIC 照片不能公开。请重新分享这篇文章，发送时会转成 JPEG。需要勾选「替换以前发过的图片和附件」才能换掉原来的 HEIC。")
                             .font(.callout).foregroundStyle(Theme.muted)
                             .publicSceneIdentifier("public.recommend.heic", label: "附件里有 HEIC 照片不能公开")
                     }
@@ -82,7 +82,7 @@ struct PublicationEditor: View {
                 Toggle("我拥有公开发布这段内容的权利", isOn: $composer.draft.confirmsRights)
                     .publicSceneIdentifier("public.history.rights", label: "我拥有公开发布这段内容的权利")
                 if composer.draft.confirmsRights && composer.draft.invalidFields {
-                    Text("请填写三项内容。标题最多 256 字，公开昵称最多 64 字，剪藏正文最多 30 万字，批注最多 5 万字。标题和昵称需为单行。")
+                    Text("请填写三项内容。标题最多256字，公开昵称最多64字，剪藏正文最多30万字，批注最多5万字。标题和昵称需为单行。")
                         .font(.callout).foregroundStyle(Theme.muted)
                 }
                 Button("预览内容与受众") {
@@ -97,11 +97,11 @@ struct PublicationEditor: View {
 
     private var pictures: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("随正文公开的图片（不想公开的取消勾选，最多 \(composer.pictureLimit) 张）").font(.headline)
+            Text("随正文公开的图片（不想公开的取消勾选，最多\(composer.pictureLimit)张）").font(.headline)
             Text("拍摄地点、设备等附带信息会去掉。画面里的人脸、文字和地点不会处理，请看一遍。")
                 .font(.callout).foregroundStyle(Theme.muted)
             ForEach(composer.offered.indices, id: \.self) { index in
-                let name = (composer.placed ? "图片 \(index + 1) · " : "") + composer.offered[index].name
+                let name = (composer.placed ? "图片\(index + 1) · " : "") + composer.offered[index].name
                     + (composer.loose.contains(index) ? "（正文没有引用）" : "")
                 Toggle(isOn: Binding(get: { composer.picked.contains(index) }, set: { composer.pick(index, $0) })) {
                     Text(verbatim: name)
@@ -120,7 +120,7 @@ struct PublicationEditor: View {
                 }
             }
             if composer.picked.count == composer.pictureLimit, composer.offered.count > composer.pictureLimit {
-                Text("已选满 \(composer.pictureLimit) 张。").font(.callout).foregroundStyle(Theme.muted)
+                Text("已选满\(composer.pictureLimit)张。").font(.callout).foregroundStyle(Theme.muted)
             }
         }
     }

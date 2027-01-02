@@ -373,7 +373,7 @@ struct ExactMarksList: View {
                 .padding(4).background(Theme.soft, in: .rect(cornerRadius: 6))
                 .overlay { RoundedRectangle(cornerRadius: 6).stroke(Theme.field) }
                 .accessibilityLabel("笔记")
-            if count > ExactMarksModel.noteLimit { remark("笔记最多 \(ExactMarksModel.noteLimit) 字，现在 \(count) 字。") }
+            if count > ExactMarksModel.noteLimit { remark("笔记最多\(ExactMarksModel.noteLimit)字，现在\(count)字。") }
             HStack {
                 Button("取消") { model.editing = nil }
                 Button("保存笔记") { if let note = model.written() { change(note) } else { model.editing = nil } }

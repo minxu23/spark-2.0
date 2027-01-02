@@ -23,7 +23,7 @@ struct InvestmentSource: Identifiable, Hashable {
 
     static func all(_ article: Article) -> [Self] {
         article.documents.enumerated().flatMap { index, document -> [Self] in
-            let name = article.documents.count == 1 ? "正文" : document.label.isEmpty ? "正文 \(index + 1)" : document.label
+            let name = article.documents.count == 1 ? "正文" : document.label.isEmpty ? "正文\(index + 1)" : document.label
             var result: [Self] = []
             if document.markdown.contains(where: { !$0.isWhitespace }) {
                 result.append(.init(article: article.id, part: index, pdf: false, label: name))

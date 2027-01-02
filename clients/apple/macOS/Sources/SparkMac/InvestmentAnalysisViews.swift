@@ -15,7 +15,7 @@ extension InvestmentLabel {
     static func result(_ key: String) -> String { results[key] ?? key }
 
     static func input(_ key: String, method: String) -> String {
-        if let year = InvestmentAnalysis.flowNumber(key) { return year == 0 ? "期初现金流" : "第 \(year) 年现金流" }
+        if let year = InvestmentAnalysis.flowNumber(key) { return year == 0 ? "期初现金流" : "第\(year)年现金流" }
         return switch key {
         case "rate": "折现率"
         case "growth": "永续增长率"
@@ -43,11 +43,11 @@ extension InvestmentLabel {
         if case .list(let items) = value { return items.compactMap(\.string).map { short($0) + "%" }.joined(separator: "、") }
         let text = short(value.string ?? "")
         return switch key {
-        case "payback", "discountedPayback": text + " 年"
+        case "payback", "discountedPayback": text + "年"
         case "terminalShare": text + "%"
-        case _ where key.hasPrefix("multiple"): text + " 倍"
+        case _ where key.hasPrefix("multiple"): text + "倍"
         case _ where key.hasPrefix("perShare"): text
-        default: text + " " + unit
+        default: text + (unit.first?.isASCII == false ? "" : " ") + unit
         }
     }
 
@@ -61,7 +61,7 @@ extension InvestmentLabel {
         case "unconfirmed": "\(name)引用的数值还没有确认。"
         case "withdrawn": "\(name)依据的材料已撤回，或你无权查看。"
         case "irr_none": "现金流没有由负转正或由正转负，算不出内部回报率。"
-        case "irr_range": "内部回报率不在 −90% 到 1000% 之间，没有给出。"
+        case "irr_range": "内部回报率不在 −90% 到1000% 之间，没有给出。"
         case "irr_multiple": "现金流不止一次变号，有多个内部回报率，不能只看其中一个。"
         case "not_recovered": (parts.last == "payback" ? "" : "折现后") + "在预测期内没有收回投入。"
         case "growth_too_high": "永续增长率不低于折现率，终值没有意义。"
@@ -86,7 +86,7 @@ extension InvestmentLabel {
     static func change(_ change: String?, _ ratio: String?, _ metric: InvestmentRecord?) -> String {
         guard let change else { return "" }
         func signed(_ text: String) -> String { text.hasPrefix("-") ? "−" + text.dropFirst() : text == "0" ? "0" : "+" + text }
-        if metric?.text("unit") == "%" { return signed(short(change)) + " 个百分点" }
+        if metric?.text("unit") == "%" { return signed(short(change)) + "个百分点" }
         return signed(short(change)) + (ratio.map { "（" + signed(short($0)) + "%）" } ?? "")
     }
 }
@@ -544,8 +544,8 @@ struct InvestmentCalculationForm: View {
             }
         }
         if method == "multiple" { comparable(entry) } else {
-            Stepper("预测到第 \(years) 年", value: $years, in: first...InvestmentAnalysis.lastPeriod).fixedSize()
-            Text(method == "cashflow" ? "投入填负数，收回填正数。确实没有现金流的一年填 0。" : "填写每年的自由现金流。确实没有的一年填 0。").font(.caption).foregroundStyle(Theme.muted)
+            Stepper("预测到第\(years)年", value: $years, in: first...InvestmentAnalysis.lastPeriod).fixedSize()
+            Text(method == "cashflow" ? "投入填负数，收回填正数。确实没有现金流的一年填0。" : "填写每年的自由现金流。确实没有的一年填0。").font(.caption).foregroundStyle(Theme.muted)
         }
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
             ForEach(flows + parameters.filter { $0 != "scale" }, id: \.self) { key in input(key, entry) }
@@ -632,7 +632,7 @@ struct InvestmentCalculationForm: View {
                         HStack {
                             keyPicker("改动的项目", $change.key)
                             if change.observation.isEmpty {
-                                TextField("改为", text: $change.value, prompt: Text(change.key == "scale" ? "例如 85，表示八五折" : "改为")).textFieldStyle(.roundedBorder).labelsHidden()
+                                TextField("改为", text: $change.value, prompt: Text(change.key == "scale" ? "例如85，表示八五折" : "改为")).textFieldStyle(.roundedBorder).labelsHidden()
                             } else { Text(entry.project.label("observation:" + change.observation)).font(.callout) }
                             Button("去掉") { scenario.changes.removeAll { $0.id == change.id } }.buttonStyle(.link).foregroundStyle(Theme.accent).disabled(scenario.changes.count < 2)
                         }
@@ -648,9 +648,9 @@ struct InvestmentCalculationForm: View {
         scenarioList(entry)
         Toggle("计算敏感性", isOn: $sensitive)
         if sensitive {
-            HStack { keyPicker("纵向", $row); TextField("纵向取值", text: $rows, prompt: Text("例如 8, 10, 12")).textFieldStyle(.roundedBorder).labelsHidden() }
-            HStack { keyPicker("横向", $column); TextField("横向取值", text: $columns, prompt: Text("例如 80, 100, 120")).textFieldStyle(.roundedBorder).labelsHidden() }
-            Text("每个方向最多 7 个取值，用逗号隔开。现金流系数 100 表示不变。").font(.caption).foregroundStyle(Theme.muted)
+            HStack { keyPicker("纵向", $row); TextField("纵向取值", text: $rows, prompt: Text("例如8, 10, 12")).textFieldStyle(.roundedBorder).labelsHidden() }
+            HStack { keyPicker("横向", $column); TextField("横向取值", text: $columns, prompt: Text("例如80, 100, 120")).textFieldStyle(.roundedBorder).labelsHidden() }
+            Text("每个方向最多7个取值，用逗号隔开。现金流系数100表示不变。").font(.caption).foregroundStyle(Theme.muted)
         }
     }
 

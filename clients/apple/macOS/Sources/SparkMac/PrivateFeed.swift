@@ -77,7 +77,7 @@ extension LocalTasks {
             do { return try await fetch(place, "audio/", limit) } catch let moved as MediaMoved {
                 guard feed.allowsMedia(moved.url) else {
                     // Without the rest of the address, which may hold a key.
-                    throw LibraryWriter.Failure("音频放在 \(moved.url.host ?? "其他网站")，请在这个订阅的菜单里把它加到音频托管域名。")
+                    throw LibraryWriter.Failure("音频放在\(moved.url.host ?? "其他网站")，请在这个订阅的菜单里把它加到音频托管域名。")
                 }
                 place = moved.url
             }

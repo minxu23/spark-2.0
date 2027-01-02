@@ -97,7 +97,7 @@ struct GiveUpButton: View {
             .confirmationDialog("放弃这个连接？", isPresented: $asking, titleVisibility: .visible) {
                 Button("放弃连接", role: .destructive) { Task { await session.disconnect() } }
             } message: {
-                Text("以后要重新配对，服务上的资料不受影响。" + (session.unsaved > 0 ? "这台设备上有 \(session.unsaved) 篇没保存的修改，会一起删掉。" : ""))
+                Text("以后要重新配对，服务上的资料不受影响。" + (session.unsaved > 0 ? "这台设备上有\(session.unsaved)篇没保存的修改，会一起删掉。" : ""))
             }
     }
 }

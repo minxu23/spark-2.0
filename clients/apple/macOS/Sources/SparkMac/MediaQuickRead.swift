@@ -79,8 +79,8 @@ struct MediaQuickRead: View {
         let dateText = date?.formatted(.dateTime.year().month().day()
             .locale(Locale(identifier: "zh_CN"))) ?? ""
         let duration = item.meta.seconds
-        let length = duration >= 60 ? "\(duration / 60) 分钟" : duration > 0 ? "\(duration) 秒" : ""
-        let order = item.meta.agendaOrder.flatMap { $0 > 0 ? "第 \($0) 篇" : nil } ?? ""
+        let length = duration >= 60 ? "\(duration / 60)分钟" : duration > 0 ? "\(duration)秒" : ""
+        let order = item.meta.agendaOrder.flatMap { $0 > 0 ? "第\($0)篇" : nil } ?? ""
         return [dateText, item.meta.speaker, isPodcast ? item.meta.subject : item.meta.format, length,
                 isPodcast ? "" : order]
             .filter { !$0.isEmpty }

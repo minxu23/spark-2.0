@@ -23,7 +23,7 @@ struct ReviewMarkdownExport: Sendable {
     var url: URL { destination.folder.appendingPathComponent(filename) }
 
     var confirmation: String {
-        "将导出 \(article.documents.count) 份稿件的完整 Markdown，保留原稿中的划线和脚注，另附 \(notes.count) 条本机私人划线与批注。任何能打开文件的人都能看到这些内容。\n\n不含附件。原文中的图片、音视频和 PDF 链接可能无法打开。\n\n" + url.path
+        "将导出\(article.documents.count)份稿件的完整 Markdown，保留原稿中的划线和脚注，另附\(notes.count)条本机私人划线与批注。任何能打开文件的人都能看到这些内容。\n\n不含附件。原文中的图片、音视频和 PDF 链接可能无法打开。\n\n" + url.path
     }
 
     init(article: Article, journal: ReadingJournal?, source: LibraryLocation?, folder: URL) throws {
@@ -44,7 +44,7 @@ struct ReviewMarkdownExport: Sendable {
     private func partTitle(_ index: Int) -> String {
         let document = article.documents[index]
         let name = document.label.isEmpty ? (document.path as NSString).lastPathComponent : document.label
-        return name.isEmpty ? "稿件 \(index + 1)" : name
+        return name.isEmpty ? "稿件\(index + 1)" : name
     }
 
     var markdown: String {

@@ -62,7 +62,7 @@ struct CollectTests {
             https://www.youtube.com/playlist?list=PL0123456789
             """)
         #expect(links.isReady && links.pages.map(\.path) == ["/a"])
-        #expect(links.summary == "1 个网页，1 期节目，1 个播放列表")
+        #expect(links.summary == "1个网页，1期节目，1个播放列表")
         #expect(!LinkIntake("").isReady && LinkIntake("").problem.isEmpty)
         for wrong in ["随便写的", "http://example.com/a", "https://www.youtube.com/@example"] {
             #expect(!LinkIntake("https://example.com/a\n" + wrong).isReady)
@@ -79,7 +79,7 @@ struct CollectTests {
         workspace.reload(try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: library))
         let jobs = try #require(workspace.jobs)
         let mixed = LinkIntake([short + "，", short, signed, signed + "#top"].joined(separator: "\n"))
-        #expect(mixed.summary == "2 个网页")
+        #expect(mixed.summary == "2个网页")
         #expect(mixed.pages.map(\.absoluteString) == [short, signed])
         var read = [String]()
         jobs.collect(mixed, LinkFiling(), workspace: workspace, approval: nil, read: { url in
@@ -88,14 +88,14 @@ struct CollectTests {
         })
         await jobs.waitUntilIdle()
         #expect(read == [signed])
-        #expect(jobs.importSummary == "网页：已收录 1 · 原来就有 1 · 未完成 0")
+        #expect(jobs.importSummary == "网页：已收录1 · 原来就有1 · 未完成0")
         #expect(workspace.articles.filter { $0.title == "签名文章" }.map { $0.meta.episodeURL?.absoluteString } == [signed])
         jobs.collect(LinkIntake(short + "，\n" + signed), LinkFiling(), workspace: workspace, approval: nil, read: { url in
             Issue.record("Already archived: \(url)")
             throw URLError(.unsupportedURL)
         })
         await jobs.waitUntilIdle()
-        #expect(jobs.importSummary == "网页：已收录 0 · 原来就有 2 · 未完成 0")
+        #expect(jobs.importSummary == "网页：已收录0 · 原来就有2 · 未完成0")
         #expect(workspace.articles.count == 3 && jobs.linkDraft.isEmpty)
     }
 
@@ -119,7 +119,7 @@ struct CollectTests {
         #expect(workspace.articles.filter { $0.title == "新文章" }.map(\.kind) == ["剪藏"])
         #expect(workspace.articles.count == 2)
         #expect(jobs.linkDraft == "https://example.com/broken")
-        #expect(jobs.importSummary.hasPrefix("网页：已收录 1 · 原来就有 1 · 未完成 1\nexample.com · "))
+        #expect(jobs.importSummary.hasPrefix("网页：已收录1 · 原来就有1 · 未完成1\nexample.com · "))
         #expect(jobs.importSummary.contains(CapturePolicy.HTTPFailure(status: 404).localizedDescription))
     }
 

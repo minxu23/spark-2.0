@@ -105,10 +105,10 @@ extension InvestmentStore {
                                                         small: { try await ask(small, $0, $1, $2) },
                                                         large: { try await ask(large, $0, $1, $2) }) { step in
                     switch step {
-                    case let .cards(done, total): report.step = "逐篇做摘要卡 \(done)/\(total)"
+                    case let .cards(done, total): report.step = "逐篇做摘要卡\(done)/\(total)"
                     case .outline: report.step = "归纳骨架"
-                    case let .writing(done, total): report.step = "分章撰写 \(done + 1)/\(total)"
-                    case let .checking(done, total): report.step = "核对出处 \(done + 1)/\(total)"
+                    case let .writing(done, total): report.step = "分章撰写\(done + 1)/\(total)"
+                    case let .checking(done, total): report.step = "核对出处\(done + 1)/\(total)"
                     }
                 }
                 report.used = chosen

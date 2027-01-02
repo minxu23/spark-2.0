@@ -35,11 +35,11 @@ public struct Review: Codable, Sendable, Equatable {
     /// The name of its job until it has a title of its own.
     public var title: String {
         switch kind {
-        case .reading: "阅读复盘：近 \(days) 天"
-        case .clips: "剪藏复盘：近 \(days) 天"
+        case .reading: "阅读复盘：近\(days)天"
+        case .clips: "剪藏复盘：近\(days)天"
         case .topic: "主题来龙去脉：\(topic)"
-        case .claims: topic.isEmpty ? "观点检验：\(months) 个月前的判断" : "观点检验：\(topic)"
-        case .picked: "综合小结：\(articles.count) 篇"
+        case .claims: topic.isEmpty ? "观点检验：\(months)个月前的判断" : "观点检验：\(topic)"
+        case .picked: "综合小结：\(articles.count)篇"
         case .tag: "主题综述：\(topic)"
         }
     }
@@ -137,7 +137,7 @@ public struct Review: Codable, Sendable, Equatable {
         Draft(prompt: prompt, prefix: prefix, title: title ?? prefix + period, titled: titled, facts: facts, lead: lead, sources: items.map(\.id), names: items.map(ReviewPrompt.source), seen: seen)
     }
 
-    private static func used(_ count: Int, of all: Int) -> String { count < all ? "，用了其中 \(count) 篇" : "" }
+    private static func used(_ count: Int, of all: Int) -> String { count < all ? "，用了其中\(count)篇" : "" }
 
     /// Gathers what the last question needs. `keep` stores what earlier steps chose.
     @concurrent func draft(_ texts: [LibraryText], _ states: [String: LocalLibrary.State], ask: @escaping SpeechScript.Ask, keep: Keeper, tell: @Sendable (String) async -> Void) async throws -> Draft {
@@ -148,7 +148,7 @@ public struct Review: Codable, Sendable, Equatable {
             let all = read(texts, states), items = try items(Array(all.suffix(ReviewPrompt.maxReadItems)), states), known = Set(all.map(\.id))
             let first = LibraryText.day(since), unread = texts.count { $0.collected >= first && !known.contains($0.id) }
             return draft(ReviewPrompt.reading(items, total: all.count, period: period), prefix: "阅读复盘：", titled: ["时间范围：\(period)"],
-                         facts: ["读了 \(all.count) 篇\(Self.used(items.count, of: all.count))；这段时间新进来但没读的 \(unread) 篇"], lead: ReviewLead.reading(period: period, readTotal: all.count, unreadTotal: unread), items)
+                         facts: ["读了\(all.count)篇\(Self.used(items.count, of: all.count))；这段时间新进来但没读的\(unread)篇"], lead: ReviewLead.reading(period: period, readTotal: all.count, unreadTotal: unread), items)
         case .clips:
             let all = clipped(texts), items = try items(all.suffix(ReviewPrompt.maxClipItems), states), known = Set(all.map(\.id))
             let old = texts.filter { $0.category == "剪藏" && !known.contains($0.id) }, tags = Set(all.flatMap { states[$0.id]?.tags ?? [] }).filter { $0.count >= 2 }, first = LibraryText.day(since)
@@ -158,27 +158,27 @@ public struct Review: Codable, Sendable, Equatable {
             })
             let related = try self.items(Array(near.prefix(ReviewPrompt.maxRelatedItems)), states), earlier = old.count
             return draft(ReviewPrompt.clips(items, period: period, earlier: Topics.ranked(old.lazy.map { states[$0.id]?.tags ?? [] }), related: related), prefix: "剪藏复盘：", titled: ["时间范围：\(period)"],
-                         facts: ["这段时间存了 \(all.count) 篇\(Self.used(items.count, of: all.count))，更早的 \(earlier) 篇；资料库里相关的新内容 \(related.count) 篇"], lead: ReviewLead.clips(period: period, count: all.count), seen: related.map(\.id) + old.map(\.id), items)
+                         facts: ["这段时间存了\(all.count)篇\(Self.used(items.count, of: all.count))，更早的\(earlier)篇；资料库里相关的新内容\(related.count)篇"], lead: ReviewLead.clips(period: period, count: all.count), seen: related.map(\.id) + old.map(\.id), items)
         case .picked:
             let items = try items(picked(texts), states, withText: true)
             guard items.count > 1 else { throw Nothing("综合小结至少要选2篇有正文的文章。") }
             return draft(ReviewPrompt.picked(items), prefix: "综合小结：", title: ReviewPrompt.pickedTitle(items[0].title, count: items.count),
-                         facts: ["选了 \(items.count) 篇"], lead: ReviewLead.picked(count: items.count, written: written), items)
+                         facts: ["选了\(items.count)篇"], lead: ReviewLead.picked(count: items.count, written: written), items)
         case .tag:
             let all = Topics.on(topic, texts, states), kinds = Dictionary(all.map { ($0.id, $0.kind) }) { first, _ in first }
             let items = try items(Array(all.prefix(ReviewPrompt.maxTagItems)), states), dates = items.map(\.date).filter { !$0.isEmpty }
             guard items.count >= SparkTags.least else { throw Nothing("这个主题下不到\(SparkTags.least)篇，先不写综述。") }
             return draft(ReviewPrompt.tag(topic, items, kinds: items.map { kinds[$0.id] ?? "文章" }, total: all.count), prefix: "主题综述：", title: title,
-                         facts: ["主题：\(topic)", "读了 \(items.count) 篇" + (all.count > items.count ? "（\(ReviewPrompt.limitNote(all.count))）" : "")],
+                         facts: ["主题：\(topic)", "读了\(items.count)篇" + (all.count > items.count ? "（\(ReviewPrompt.limitNote(all.count))）" : "")],
                          lead: ReviewLead.tag(topic, count: items.count, written: written, first: ReviewLead.zhCompact(dates.min() ?? ""), last: ReviewLead.zhCompact(dates.max() ?? "")), items)
         case .topic:
             let (found, sought) = try await search(texts, ask, keep, tell), remark = sought.remark, items = try items(Array(found.prefix(ReviewPrompt.maxTopicItems)), states)
             guard items.count >= 3 else { throw Nothing(items.isEmpty ? "资料库里没有找到跟「\(topic)」相关的内容。" : "资料库里跟「\(topic)」相关的内容只有\(items.count)篇，不够复盘。") }
             await tell("正在用\(items.count)篇写来龙去脉")
             let dates = items.map(\.date).filter { !$0.isEmpty }.sorted()
-            let span = dates.isEmpty ? "日期不详" : "\(ReviewPrompt.fmtDate(dates[0])) 到 \(ReviewPrompt.fmtDate(dates[dates.count - 1]))"
+            let span = dates.isEmpty ? "日期不详" : "\(ReviewPrompt.fmtDate(dates[0]))到\(ReviewPrompt.fmtDate(dates[dates.count - 1]))"
             return draft(ReviewPrompt.topic(topic, items), prefix: "来龙去脉：", title: title, titled: ["检索的主题：\(topic)"],
-                         facts: ["材料 \(items.count) 篇，时间跨度 \(ReviewLead.zhSpan(span))"] + (remark.isEmpty ? [] : [remark]),
+                         facts: ["材料\(items.count)篇，时间跨度\(ReviewLead.zhSpan(span))"] + (remark.isEmpty ? [] : [remark]),
                          lead: ReviewLead.topic(topic, count: items.count, span: span, written: written), seen: sought.sampled, items)
         case .claims:
             struct Sides: Codable { let old, new: [ReviewPrompt.Item]; let remark: String; let seen: [String] }
@@ -196,7 +196,7 @@ public struct Review: Codable, Sendable, Equatable {
             await tell("正在对照之后的\(sides.new.count)篇检验\(claims.count)条判断")
             let day = ReviewLead.zhCompact(cutoff.replacing("-", with: ""))
             return draft(ReviewPrompt.verdict(claims, sides.new, topic), prefix: "", title: title,
-                         facts: ["判断取自 \(day) 以前的 \(sides.old.count) 篇，对照之后的 \(sides.new.count) 篇，共 \(claims.count) 条"] + (sides.remark.isEmpty ? [] : [sides.remark]),
+                         facts: ["判断取自\(day)以前的\(sides.old.count)篇，对照之后的\(sides.new.count)篇，共\(claims.count)条"] + (sides.remark.isEmpty ? [] : [sides.remark]),
                          lead: ReviewLead.claims(topic, cutoff: day, old: sides.old.count, new: sides.new.count, claims: claims.count, written: written), seen: sides.seen, sides.old + sides.new)
         }
     }

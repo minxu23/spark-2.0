@@ -89,7 +89,7 @@ struct CaptionRelayPanel: View {
                 }
             }
             if let refused = status?.refusedAt {
-                Text("YouTube 在 \(Self.when(refused)) 拒绝了这台 Mac。如果开着 VPN，请关掉，或让 youtube.com 不走 VPN。被拒绝的节目 10 分钟后会再试。")
+                Text("YouTube 在\(Self.when(refused))拒绝了这台 Mac。如果开着 VPN，请关掉，或让 youtube.com 不走 VPN。被拒绝的节目10分钟后会再试。")
                     .foregroundStyle(Theme.gold).fixedSize(horizontal: false, vertical: true)
             }
             if let title = status?.delivered, let date = status?.deliveredAt {
@@ -98,7 +98,7 @@ struct CaptionRelayPanel: View {
             if let contact = status?.contact {
                 Text("最近联系：\(Self.when(contact))").font(.callout).foregroundStyle(Theme.muted)
             }
-            if let computers { Text("你有 \(computers.waiting) 期节目在等代取。").font(.callout).foregroundStyle(Theme.muted) }
+            if let computers { Text("你有\(computers.waiting)期节目在等代取。").font(.callout).foregroundStyle(Theme.muted) }
             Text("Mac 睡眠时不会代取。").font(.callout).foregroundStyle(Theme.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Theme.soft, in: .rect(cornerRadius: 8))
@@ -140,7 +140,7 @@ struct CaptionRelayPanel: View {
         if status.phase == .revoked { return "密钥已被撤销，代取已停止。请关掉再打开。" }
         guard status.isAlive else { return "没有在运行，稍后会自动启动。" }
         return switch status.phase {
-        case .preparing: "正在准备取字幕的工具，第一次要下载约 100 MB…"
+        case .preparing: "正在准备取字幕的工具，第一次要下载约100 MB…"
         case .waiting: "已连接，等待任务"
         case .fetching: (status.audio ? "正在取音频：" : "正在取字幕：") + (status.title ?? status.video ?? "")
         case .offline: "暂时连不上 Spark Cloud，会自动重试。"
@@ -186,7 +186,7 @@ struct CaptionRelayPanel: View {
             defer { busy = false }
             do { try await operation() } catch {
                 feedback = (error as? ServiceConnection.Failure)?.reason == "relay_limit"
-                    ? "最多添加 5 台电脑，请先撤销不用的。" : "没有完成。" + error.localizedDescription
+                    ? "最多添加5台电脑，请先撤销不用的。" : "没有完成。" + error.localizedDescription
             }
             look()
             await ask()

@@ -188,7 +188,7 @@ extension Workspace {
                     case let .cards(done, total): (draft.step, draft.detail) = (1, "\(done)/\(total)")
                     case .outline: (draft.step, draft.detail) = (2, "")
                     case let .writing(done, total): (draft.step, draft.detail) = (3, "\(done + 1)/\(total)")
-                    case let .checking(done, total): (draft.step, draft.detail) = (3, "核对出处 \(done + 1)/\(total)")
+                    case let .checking(done, total): (draft.step, draft.detail) = (3, "核对出处\(done + 1)/\(total)")
                     }
                 }
                 guard self?.local?.location == library.location else { throw LibraryIssue.changed }

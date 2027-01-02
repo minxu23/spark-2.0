@@ -93,9 +93,9 @@ struct TodayView: View {
     }
 
     private func status(_ edition: TodayEdition, _ now: Date) -> String {
-        let date = workspace.isLocal ? now.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN"))) : "12 月 15 日"
+        let date = workspace.isLocal ? now.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN"))) : "12月15日"
         let unread = workspace.unreadByKind["全部"] ?? 0
-        return date + (workspace.articles.isEmpty ? "" : unread > 0 ? "，\(unread) 篇未读" : "，全部已读")
+        return date + (workspace.articles.isEmpty ? "" : unread > 0 ? "，\(unread)篇未读" : "，全部已读")
     }
 
     private func open(_ brief: Article, read: Bool) {
@@ -116,7 +116,7 @@ struct TodayView: View {
     /// Episodes that wait for a choice. They are neither read nor unread yet.
     private func waiting(_ edition: TodayEdition, _ jobs: LibraryJobs) -> some View {
         HStack(spacing: 8) {
-            Text("\(edition.pendingCount) 期节目待选，来自 \(edition.pending.count) 个订阅").font(.system(size: 14)).foregroundStyle(Theme.muted)
+            Text("\(edition.pendingCount)期节目待选，来自\(edition.pending.count)个订阅").font(.system(size: 14)).foregroundStyle(Theme.muted)
             Spacer(minLength: 0)
             PageLink("选择节目") {
                 jobs.presentedFeeds = edition.pending
@@ -133,7 +133,7 @@ struct TodayView: View {
         let unread = workspace.unreadByKind
         ColumnHeading("分类").padding(.top, 8)
         ForEach(Article.todayKinds, id: \.self) { kind in
-            ColumnLine(title: kind, detail: unread[kind].map { "\($0) 篇未读" } ?? "", id: "today.category." + kind) {
+            ColumnLine(title: kind, detail: unread[kind].map { "\($0)篇未读" } ?? "", id: "today.category." + kind) {
                 workspace.resetFilters()
                 workspace.libraryScope = kind
                 workspace.go(.library)
@@ -147,7 +147,7 @@ struct TodayView: View {
             if !workspace.isLocal {
                 ColumnHeading("上次留下的问题")
                 Text(workspace.previousQuestion).font(.system(size: 14.5)).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
-                Text("摘自 12 月 8 日的复盘").font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                Text("摘自12月8日的复盘").font(.system(size: 12.5)).foregroundStyle(Theme.muted)
                 PageLink("继续讨论") { workspace.resumeDiscussion() }
             }
             if let report {

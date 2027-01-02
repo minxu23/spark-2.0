@@ -184,11 +184,11 @@ struct BrainTodayPanel: View {
             if count == 0 && missing == 0 {
                 message = ""
             } else if items.isEmpty && missing == 0 && !incomplete {
-                message = "已自动核对最近收录，暂无影响现有判断的新证据" + (silenced > 0 ? "（已静默归并 \(silenced) 篇同源转载）" : "")
+                message = "已自动核对最近收录，暂无影响现有判断的新证据" + (silenced > 0 ? "（已静默归并\(silenced)篇同源转载）" : "")
             } else {
-                message = "核对 \(scanned)/\(input.count) 篇最近收录、\(count) 份跟踪档案 · \(items.count) 项待复核"
-                if silenced > 0 { message += " · 已归并 \(silenced) 篇同源转载" }
-                if missing > 0 { message += " · \(missing) 份旧档案缺少证据索引" }
+                message = "核对\(scanned)/\(input.count)篇最近收录、\(count)份跟踪档案 · \(items.count)项待复核"
+                if silenced > 0 { message += " · 已归并\(silenced)篇同源转载" }
+                if missing > 0 { message += " · \(missing)份旧档案缺少证据索引" }
                 if incomplete || input.count > scanned { message += " · 部分资料未覆盖，请检查来源与权限。" }
             }
         } catch {

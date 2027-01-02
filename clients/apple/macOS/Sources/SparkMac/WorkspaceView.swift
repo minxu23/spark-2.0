@@ -460,7 +460,7 @@ struct WorkspaceView: View {
         if workspace.jobs?.busy == true { Button("更新中…") { workspace.tools("订阅") }.foregroundStyle(prefs.accent) }
         if !workspace.selection.isEmpty, workspace.route.space != .review {
             Button { workspace.askAboutSelection() } label: {
-                Text("本次复盘 \(workspace.selection.count)").foregroundStyle(prefs.accent).padding(.horizontal, 8).frame(height: 36).contentShape(Rectangle())
+                Text("本次复盘\(workspace.selection.count)").foregroundStyle(prefs.accent).padding(.horizontal, 8).frame(height: 36).contentShape(Rectangle())
             }
         }
         if hasPageSearch { searchField.frame(width: min(280, width * 0.34)) }
@@ -643,7 +643,7 @@ struct WorkspaceView: View {
                         let alerts = workspace.research.active.reduce(0) { $0 + $1.project.openSignals.count }
                         let project = workspace.route.project
                         navigation("研究", systemImage: "研究项目", selected: project == ProjectsPage.route || project == InvestmentPortfolioPage.route || project != nil && !Self.pages.contains(project),
-                                   status: alerts == 0 ? nil : "\(alerts) 条提醒") {
+                                   status: alerts == 0 ? nil : "\(alerts)条提醒") {
                             workspace.open(project: ProjectsPage.route, fresh: true)
                         }
                     }
@@ -1057,7 +1057,7 @@ struct WorkspaceView: View {
     private func preview(_ title: String) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(title).font(.title2.bold())
-            Text("示例预览 · 近 7 天 · \(workspace.previewMaterials.count) 篇资料").foregroundStyle(Theme.muted)
+            Text("示例预览 · 近7天 · \(workspace.previewMaterials.count)篇资料").foregroundStyle(Theme.muted)
             Text("评估算力成本，要同时看单次推理的能耗和需求增长。")
             Divider()
             ScrollView {

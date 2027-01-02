@@ -151,7 +151,7 @@ import Testing
     }
 
     @Test func numbersStandCloseToTheWords() {
-        #expect(PhoneBrief.tight("1 月 8 日增长 30% 以上 [1]。\n1. 甲\n- 3 篇") == "1月8日增长30%以上 [1]。\n1. 甲\n- 3篇")
+        #expect(PhoneBrief.tight("1月8日增长30% 以上 [1]。\n1. 甲\n- 3篇") == "1月8日增长30%以上 [1]。\n1. 甲\n- 3篇")
     }
 
     @Test func aLongFirstSentenceIsMadeShorterOnce() async throws {

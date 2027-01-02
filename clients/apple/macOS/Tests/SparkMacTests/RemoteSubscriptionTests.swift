@@ -184,7 +184,7 @@ struct RemoteSubscriptionTests {
             .utf8)).startNote
     }
     let own = try note(2, #""model":"M-1","paidModel":true,"payer":"member""#)
-    #expect(own.contains("3 篇") && own.contains("2 次任务额度"))
+    #expect(own.contains("3篇") && own.contains("2次任务额度"))
     #expect(own.contains("M-1") && own.contains("费用由模型服务商向你收取"))
     let free = try note(2, #""model":"服务端本地整理","paidModel":false"#)
     #expect(free.contains("服务端本地整理") && free.contains("模型费用为零") && !free.contains("收取"))

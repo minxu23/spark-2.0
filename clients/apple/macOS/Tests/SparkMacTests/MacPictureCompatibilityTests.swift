@@ -280,7 +280,7 @@ struct MacPictureCompatibilityTests {
         })
         await jobs.waitUntilIdle()
 
-        #expect(jobs.importSummary.contains("1 张图片未存到本地"))
+        #expect(jobs.importSummary.contains("1张图片未存到本地"))
         #expect(jobs.log.contains { $0.contains("合成图片剪藏") && $0.contains("已保留原地址") })
         #expect(jobs.linkDraft.isEmpty)
         let article = try #require(workspace.articles.first { $0.title == "合成图片剪藏" })

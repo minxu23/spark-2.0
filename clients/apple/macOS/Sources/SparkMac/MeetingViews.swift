@@ -77,7 +77,7 @@ struct MeetingSheet: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField("会议名称，例如 示例大会 2026", text: $name).textFieldStyle(.roundedBorder).accessibilityIdentifier("meeting.name")
+            TextField("会议名称，例如 示例大会2026", text: $name).textFieldStyle(.roundedBorder).accessibilityIdentifier("meeting.name")
             Text("YouTube 播放列表或视频链接，可以粘贴带链接的整段记录").font(.callout)
             TextEditor(text: $text).font(.body).scrollContentBackground(.hidden).padding(6)
                 .overlay { RoundedRectangle(cornerRadius: 6).stroke(Theme.field) }.accessibilityIdentifier("meeting.links")
@@ -92,7 +92,7 @@ struct MeetingSheet: View {
             HStack {
                 Button("‹ 修改链接") { self.source = nil }.buttonStyle(.link).disabled(jobs.busy)
                 Spacer()
-                Text("已选 \(chosen.count) / \(source.topics.count)").foregroundStyle(Theme.muted)
+                Text("已选\(chosen.count) / \(source.topics.count)").foregroundStyle(Theme.muted)
                 Button("全选未收录") { chosen = Set(source.topics.map(\.id).filter(open)) }.disabled(jobs.busy)
                 Button("全不选") { chosen = [] }.disabled(jobs.busy)
             }
@@ -114,8 +114,8 @@ struct MeetingSheet: View {
 
     private func details(_ topic: MeetingTopic) -> String {
         if let failure = failures[topic.id] { return failure }
-        let state = switch rows[topic.id]?.status { case .known, .stored: "已收录"; case .link: "已存链接"; case .pending: ""; case nil: "1.0 记为没有内容" }
-        return [state, topic.place?.label ?? "", topic.place?.speaker ?? "", topic.seconds > 0 ? "\(max(1, topic.seconds / 60)) 分钟" : ""]
+        let state = switch rows[topic.id]?.status { case .known, .stored: "已收录"; case .link: "已存链接"; case .pending: ""; case nil: "1.0记为没有内容" }
+        return [state, topic.place?.label ?? "", topic.place?.speaker ?? "", topic.seconds > 0 ? "\(max(1, topic.seconds / 60))分钟" : ""]
             .filter { !$0.isEmpty }.joined(separator: "　·　")
     }
 
@@ -133,7 +133,7 @@ struct MeetingSheet: View {
                 Picker("内容", selection: $mode) { ForEach(EpisodeMode.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                     .fixedSize().disabled(jobs.busy)
                 if let target { Text(target.disclosure).font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
-                if mode == .fallback { Text("无字幕时下载音轨并在本机转写，每个视频最多 120 MiB。").font(.caption).foregroundStyle(Theme.muted) }
+                if mode == .fallback { Text("无字幕时下载音轨并在本机转写，每个视频最多120 MiB。").font(.caption).foregroundStyle(Theme.muted) }
                 HStack {
                     if jobs.busy { ProgressView().controlSize(.small) }
                     Text(verbatim: jobs.busy ? jobs.importProgress : jobs.importSummary).lineLimit(2).foregroundStyle(Theme.muted)
@@ -239,12 +239,12 @@ struct MeetingSummarySheet: View {
                     if on { chosen.insert(topic.id) } else { chosen.remove(topic.id) }
                 }) { Text(verbatim: topic.title).lineLimit(2) }.disabled(jobs.busy)
             }.scrollContentBackground(.hidden).background(Theme.sidebar, in: .rect(cornerRadius: 8))
-            if missing > 0 { Text("\(missing) 个议题还没有小结，没有列出。").font(.callout).foregroundStyle(Theme.muted) }
+            if missing > 0 { Text("\(missing)个议题还没有小结，没有列出。").font(.callout).foregroundStyle(Theme.muted) }
             Text(target.provider == .local
                 ? "用本机的 \(target.description) 生成，会问两次。"
                 : "将所选议题的标题和小结节选发送至 \(target.description)，会问两次，可能产生费用。不会发送文字记录和音视频。")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
-            if chosen.count > room.topics { Text("当前模型一次最多总结 \(room.topics) 个议题，请少选一些。").foregroundStyle(Theme.gold) }
+            if chosen.count > room.topics { Text("当前模型一次最多总结\(room.topics)个议题，请少选一些。").foregroundStyle(Theme.gold) }
             HStack {
                 if jobs.busy { ProgressView().controlSize(.small) }
                 Text(verbatim: jobs.busy ? jobs.importProgress : jobs.importSummary).lineLimit(3).foregroundStyle(Theme.muted)

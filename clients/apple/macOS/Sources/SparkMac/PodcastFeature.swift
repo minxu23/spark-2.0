@@ -113,7 +113,7 @@ struct PodcastFeature: View {
             } else {
                 Text("读文稿").foregroundStyle(actionInk).fontWeight(.semibold)
                 if episode.meta.seconds > 0 {
-                    Text("\(episode.meta.seconds / 60) 分钟").foregroundStyle(secondaryInk)
+                    Text("\(episode.meta.seconds / 60)分钟").foregroundStyle(secondaryInk)
                 }
             }
         }.font(.system(size: 13))

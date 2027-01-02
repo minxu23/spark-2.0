@@ -101,7 +101,7 @@ struct ShelfServiceResults: View {
                 Text("部分空间无法访问，已隐藏该空间的结果。").foregroundStyle(.secondary)
             }
             if let readError = search.readError { Text(readError).foregroundStyle(.secondary) }
-            Text(hits.isEmpty && !search.loading ? (location == nil && query.isEmpty ? "暂无文章" : "没有匹配的资料") : "\(hits.count) 篇资料")
+            Text(hits.isEmpty && !search.loading ? (location == nil && query.isEmpty ? "暂无文章" : "没有匹配的资料") : "\(hits.count)篇资料")
                 .font(.caption).foregroundStyle(.secondary)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {

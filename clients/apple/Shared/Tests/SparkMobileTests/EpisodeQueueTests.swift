@@ -37,7 +37,7 @@ import Testing
         let library = LocalLibrary(root)
         let subs = try await feed(library: library)
         #expect(subs.pending().count == 3)
-        #expect(subs.result == "新增 3 期待选。")
+        #expect(subs.result == "新增3期待选。")
         #expect(await library.entries.isEmpty)
         let second = subs.pending()[1]
         #expect(await subs.collect([second, second]) == 1)

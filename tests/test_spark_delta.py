@@ -119,7 +119,7 @@ class Migration(unittest.TestCase):
         self.assertEqual(self.apply()["files_written"], 0)
         out = self.state.parent / "library-links.json"
         links(self.state, out)
-        self.assertEqual(json.loads(out.read_text())["numbers"][folder + "20270102 合成一期.md"], uid)
+        self.assertEqual(json.loads(out.read_text())["numbers"][folder + "20270102合成一期.md"], uid)
         rollback(self.state, result["batch"])
         self.assertFalse(f.exists())
 
@@ -135,7 +135,7 @@ class Migration(unittest.TestCase):
         )
         result = self.apply()
         self.assertEqual((result["added"], result.get("pending", 0)), (1, 0))
-        self.assertTrue((self.new / "播客/合成来信社/20270101 合成来信.md").is_file())
+        self.assertTrue((self.new / "播客/合成来信社/20270101合成来信.md").is_file())
 
     def test_a_report_keeps_the_names_of_documents_outside(self):
         put(self.old, "Spark/报告/合成/报告.md", "# 合成报告\n\n见[项目说明](../../../docs/说明.md#一)，以及正文。\n")

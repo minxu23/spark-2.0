@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 extension Subscription {
     func showsNewResults(_ rows:[FeedResult])->Bool {
         // A resumed run or an audio retry can leave older rows beside this batch.
-        !isYouTube && failed != true && !rows.isEmpty && result == "新增 \(rows.count) 篇"
+        !isYouTube && failed != true && !rows.isEmpty && (result == "新增\(rows.count)篇" || result == "新增\(rows.count)篇")
     }
 }
 
@@ -62,7 +62,7 @@ struct SubscriptionDesk:View {
         VStack(alignment:.leading,spacing:0) {
             HStack(spacing:18) {
                 Text("订阅").font(.system(size:26,weight:.bold))
-                Text("\(jobs.subscriptions.count) 个来源").foregroundStyle(Theme.muted)
+                Text("\(jobs.subscriptions.count)个来源").foregroundStyle(Theme.muted)
                 Spacer()
                 Button {panel = .add} label:{Label("添加订阅",systemImage:"plus")}
                 if jobs.busy {
@@ -93,7 +93,7 @@ struct SubscriptionDesk:View {
                     Image(systemName:jobs.subscriptions.isEmpty ? "dot.radiowaves.left.and.right":"magnifyingglass").font(.system(size:28)).foregroundStyle(Theme.muted)
                     Text(jobs.subscriptions.isEmpty ? "本资料库还没有订阅" : (kind=="失败" && query.isEmpty ? "没有刷新失败的来源":"没有匹配的订阅")).font(.title3.bold())
                     if jobs.subscriptions.isEmpty {
-                        Button("导入 Spark 1.0 订阅清单…"){importList()}.buttonStyle(.link)
+                        Button("导入 Spark 1.0订阅清单…"){importList()}.buttonStyle(.link)
                     } else { Button("查看全部"){query="";kind="全部"}.buttonStyle(.link) }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             } else {
@@ -137,9 +137,9 @@ struct SubscriptionDesk:View {
                     Text(jobs.currentFeed==nil ? "正在处理任务…" : "刷新中  \(min(jobs.total,jobs.completed+1)) / \(jobs.total)")
                     if let active=jobs.subscriptions.first(where:{$0.id==jobs.currentFeed}) {Text(active.title).lineLimit(1)}
                 } else {
-                    Text("显示 \(rows.count) 个").foregroundStyle(Theme.muted).fixedSize()
+                    Text("显示\(rows.count)个").foregroundStyle(Theme.muted).fixedSize()
                     if !jobs.unfinished.isEmpty {
-                        Button("继续未完成的 \(jobs.unfinished.count) 个"){refresh(jobs.unfinished)}.foregroundStyle(prefs.accent)
+                        Button("继续未完成的\(jobs.unfinished.count)个"){refresh(jobs.unfinished)}.foregroundStyle(prefs.accent)
                     } else if let last=jobs.log.first { Text(last).foregroundStyle(Theme.muted).lineLimit(1) }
                 }
                 Spacer()
@@ -169,13 +169,13 @@ struct SubscriptionDesk:View {
                 }
             }
         }
-        .confirmationDialog("刷新 \(batch.count) 个订阅？新内容直接进书架，不调用模型，不下载音视频。",isPresented:$confirm) {
+        .confirmationDialog("刷新\(batch.count)个订阅？新内容直接进书架，不调用模型，不下载音视频。",isPresented:$confirm) {
             Button("开始刷新"){jobs.checkSubscriptions(batch,workspace:workspace)}
         }
         .confirmationDialog("从本机订阅中移除该来源？打开了「同步订阅」的手机和平板也会退订。已收录文章和旧版设置都会保留。",isPresented:Binding(get:{removing != nil},set:{if !$0 {removing=nil}}),presenting:removing){ row in
             Button("退订「"+row.title+"」",role:.destructive){jobs.subscriptions.removeAll{$0.id==row.id}}
         }
-        .confirmationDialog("将 \(pendingImport.count) 个 Spark 1.0 订阅加入本资料库？导入后默认手动刷新。",isPresented:$showImport) {
+        .confirmationDialog("将\(pendingImport.count)个 Spark 1.0订阅加入本资料库？导入后默认手动刷新。",isPresented:$showImport) {
             Button("导入"){jobs.mergeFeeds(pendingImport);jobs.acknowledgeLegacy();jobs.subscriptionWarning="";query="";kind="全部"}
         } message:{Text(SourceReach.importNote)}
         .alert("信息分组",isPresented:Binding(get:{editing != nil},set:{if !$0 {editing=nil}}),presenting:editing) { feed in
@@ -203,10 +203,10 @@ struct SubscriptionDesk:View {
     private func overviewLinks(_ pending:[Subscription],_ saved:[Subscription],_ failed:[Subscription],compact:Bool)->some View {
         HStack(spacing:compact ? 10:18) {
                 if !compact { Text("工作概览").foregroundStyle(Theme.muted) }
-                Button("需处理 \(pending.count)"){show(pending,scope:"待选")}.disabled(pending.isEmpty)
-                Button("失败 \(failed.count)"){query="";kind="失败";collapsed=[]}
+                Button("需处理\(pending.count)"){show(pending,scope:"待选")}.disabled(pending.isEmpty)
+                Button("失败\(failed.count)"){query="";kind="失败";collapsed=[]}
                 Button("任务"){panel = .tasks}
-                Button("成果 \(saved.count)"){show(saved,scope:"已收录")}.disabled(saved.isEmpty)
+                Button("成果\(saved.count)"){show(saved,scope:"已收录")}.disabled(saved.isEmpty)
             }.buttonStyle(.plain).foregroundStyle(prefs.accent).padding(.horizontal,14).padding(.vertical,8)
                 .background(Theme.sidebar,in:.rect(cornerRadius:9))
     }
@@ -260,7 +260,7 @@ private struct SubscriptionLine:View {
             if let results=jobs.results[feed.id],!results.isEmpty {
                 let n=results.pendingIDs.count
                 let label=feed.isYouTube ? "查看节目":(feed.showsNewResults(results) ? "查看新增":"最近收录")
-                Button(n>0 ? "待选 \(n) 期":label,action:show)
+                Button(n>0 ? "待选\(n)期":label,action:show)
                     .buttonStyle(.link).foregroundStyle(prefs.accent)
             }
 
@@ -278,7 +278,7 @@ private struct SubscriptionLine:View {
             Menu {
                 Menu("自动更新") {
                     ForEach([0,60,360,1440],id:\.self) { minutes in
-                        Button((feed.minutes==minutes ? "✓ ":"")+(minutes==0 ? "关闭":"每\(minutes/60) 小时")) {
+                        Button((feed.minutes==minutes ? "✓ ":"")+(minutes==0 ? "关闭":"每\(minutes/60)小时")) {
                             schedule(minutes,captions:feed.captionsSince != nil)
                         }
                     }
@@ -356,7 +356,7 @@ private struct SubscriptionActions:View {
                     }.frame(maxWidth:.infinity,alignment:.leading)
                 }.frame(height:285)
             } else {
-                Button("导入 Spark 1.0 订阅清单…",action:importAction)
+                Button("导入 Spark 1.0订阅清单…",action:importAction)
                 Toggle("退出后每小时检查到期来源",isOn:Binding(get:{background},set:{ enabled in
                     background=enabled
                     changing=true
@@ -399,7 +399,7 @@ private struct SubscriptionActions:View {
                     if panel.runModal() == .OK,let file=panel.url {jobs.run([],workspace:workspace,media:file);dismiss()}
                 }.disabled(jobs.busy)
                 Toggle("更新时自动转写其他音视频（跳过 YouTube 和已有文字稿）",isOn:$jobs.autoTranscribe).disabled(jobs.busy)
-                Text("已有稿件可用「转写音视频」手动补做分角色稿。音频下载每源上限 250 MB，单集上限 120 MB。").font(.callout).foregroundStyle(Theme.muted)
+                Text("已有稿件可用「转写音视频」手动补做分角色稿。音频下载每源上限250 MB，单集上限120 MB。").font(.callout).foregroundStyle(Theme.muted)
                 if !error.isEmpty {Text(error).foregroundStyle(.red)}
             }
         }.padding(26).frame(width:480).background(Theme.paper)

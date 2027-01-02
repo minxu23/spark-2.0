@@ -88,7 +88,7 @@ struct ChapterBackfillView: View {
             if target?.model.isEmpty == true {
                 secondary("请先在「我的 → 助手与模型」设置节目整理模型。")
             }
-            Text("已选 \(selection.count) / \(plans.count) 期").font(.callout)
+            Text("已选\(selection.count) / \(plans.count)期").font(.callout)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { pickerButtons }
                 VStack(alignment: .leading, spacing: 8) { pickerButtons }
@@ -125,7 +125,7 @@ struct ChapterBackfillView: View {
     private func previewPage(_ approval: Preview) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("待补标题预览").font(.headline).accessibilityAddTraits(.isHeader)
-            Text("\(approval.limit) 期 · \(approval.plans.reduce(0) { $0 + $1.titles.count }) 个章节")
+            Text("\(approval.limit)期 · \(approval.plans.reduce(0) { $0 + $1.titles.count })个章节")
                 .font(.callout)
             if approval.target.provider == .local {
                 secondary("将在本机使用 \(modelLabel(approval.target))。模型仅接收下列章节标题，按单集串行处理，每期最多调用一次。")
@@ -186,7 +186,7 @@ struct ChapterBackfillView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: plan.title).font(.callout.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
-            secondary(plan.source.isEmpty ? "\(plan.titles.count) 个章节" : "\(plan.source) · \(plan.titles.count) 个章节")
+            secondary(plan.source.isEmpty ? "\(plan.titles.count)个章节" : "\(plan.source) · \(plan.titles.count)个章节")
         }
     }
 
@@ -202,7 +202,7 @@ struct ChapterBackfillView: View {
     }
 
     private func cloudDisclosure(_ approval: Preview) -> String {
-        "将仅把预览中的原章节标题发送给 \(modelLabel(approval.target))。单集名、节目来源、正文和附件留在本机。章节标题可能含私人信息，服务商可能保留请求并收取费用。按单集串行处理，每期最多 1 次，本批最多 \(approval.limit) 次请求。"
+        "将仅把预览中的原章节标题发送给 \(modelLabel(approval.target))。单集名、节目来源、正文和附件留在本机。章节标题可能含私人信息，服务商可能保留请求并收取费用。按单集串行处理，每期最多1次，本批最多\(approval.limit)次请求。"
     }
 
     private func loadPlans() async {

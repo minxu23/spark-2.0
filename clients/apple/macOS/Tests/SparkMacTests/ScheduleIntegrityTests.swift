@@ -361,8 +361,8 @@ import Testing
         let stamp = String(format:"%04d-%02d-%02d",parts.year ?? 0,parts.month ?? 0,parts.day ?? 0)
         #expect(report.title == PeriodicReview.editionTitle(weekly: true, stamp: stamp) && report.title.hasPrefix("周复盘："))
         let text = try #require(report.originals.values.first)
-        #expect(text.contains("第 6 天"))
-        #expect(!text.contains("第 7 天"))
+        #expect(text.contains("第6天"))
+        #expect(!text.contains("第7天"))
         #expect(text.contains("spark_period_through: \(lastWake.timeIntervalSince1970)"))
         #expect(text.contains(nextWake.ISO8601Format()))
 
@@ -447,7 +447,7 @@ import Testing
         #expect(checks == 2)
         #expect(try FileManager.default.contentsOfDirectory(atPath:reportFolder.path).isEmpty)
         let reopened = try await LocalLibrary.load(LocalLibrary.scan(fixture.location))
-        #expect(reopened.articles.map(\.title) == ["第 0 天"])
+        #expect(reopened.articles.map(\.title) == ["第0天"])
     }
 
     private func seed(_ location:LibraryLocation,day:Int,date:Date) throws {

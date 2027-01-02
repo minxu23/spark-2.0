@@ -28,12 +28,12 @@ struct MeetingScopeTests {
         let index = MeetingIndex(items, all: visible)
         let detail = index.detail(talk.edition, format: "", searching: false, order: [:],
                                   seen: Set(items.map(\.id)))
-        #expect(index.caption(talk) == "1 篇资料")
+        #expect(index.caption(talk) == "1篇资料")
         #expect(index.recent.map(\.id) == [talk.id])
         #expect(detail.summary?.id == summary.id)
         #expect(detail.sections.isEmpty)
         #expect(detail.readCount == 1)
-        #expect(MeetingIndex.title(talk) == "开放硬件大会 · 亚太场 2026")
+        #expect(MeetingIndex.title(talk) == "开放硬件大会 · 亚太场2026")
     }
 
     @Test func zeroTalkMatchesKeepsTheDetailAndShowsTheEmptyState() {

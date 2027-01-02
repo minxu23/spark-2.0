@@ -78,7 +78,7 @@ struct ThesisLine: View {
         let evidence = context.project.evidence(for: "thesis", thesis.id).map(\.evidence)
         let sources = context.project.sources(evidence).count
         return ([InvestmentLabel.value("status", thesis.text("status")), InvestmentLabel.date(thesis.at, in: context.zone),
-                 evidence.isEmpty ? "暂无证据" : "\(evidence.count) 条证据，\(sources) 个独立来源"]
+                 evidence.isEmpty ? "暂无证据" : "\(evidence.count)条证据，\(sources)个独立来源"]
             + [thesis.data?["nextReview"]?.string.map { "下次复核 " + $0 }].compactMap { $0 }).joined(separator: "，")
     }
 
@@ -150,7 +150,7 @@ struct JudgementPage<Notices: View>: View {
         let rows = pairs.filter { $0.link.text("relation") == relation }
         return VStack(alignment: .leading, spacing: 0) {
             PageHeading(text: InvestmentLabel.value("relation", relation)) {
-                Text("\(rows.count) 条").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Text("\(rows.count)条").font(.system(size: 13)).foregroundStyle(Theme.muted)
             }
             if rows.isEmpty { Text(empty).foregroundStyle(Theme.muted).padding(.vertical, 8) }
             ForEach(rows, id: \.link.id) { InvestmentEvidenceRow(context: context, evidence: $0.evidence, relation: nil) }
@@ -195,7 +195,7 @@ private struct ThesisReviewForm: View {
             Text("下次复核").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted)
             Spacer()
             Menu("选择日期") {
-                ForEach([(7, "1 周后"), (30, "1 个月后"), (91, "3 个月后")], id: \.0) { days, name in
+                ForEach([(7, "1周后"), (30, "1个月后"), (91, "3个月后")], id: \.0) { days, name in
                     Button(name) { review.wrappedValue.next = InvestmentClock.day(InvestmentStore.today + days * 86_400, in: context.zone) }
                 }
             }.menuStyle(.button).buttonStyle(.plain).fixedSize().foregroundStyle(prefs.accent).font(.system(size: 13.5, weight: .semibold))

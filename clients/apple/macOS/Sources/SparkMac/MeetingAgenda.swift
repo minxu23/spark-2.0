@@ -351,7 +351,7 @@ struct MeetingSource: Sendable {
         var result = MeetingSource()
         for (index, url) in links.enumerated() {
             try Task.checkCancellation()
-            await progress("正在读取链接 \(index + 1) / \(links.count)")
+            await progress("正在读取链接\(index + 1) / \(links.count)")
             do {
                 try result.add(await list(url), from: url)
             } catch {
@@ -381,8 +381,8 @@ struct MeetingSource: Sendable {
         }
         guard let entries else { return }
         let total = object["playlist_count"] as? Int ?? entries.count
-        if total > entries.count, entries.count >= Self.limit { problems.append("播放列表有 \(total) 个视频，只列出前 \(Self.limit) 个。") }
-        else if hidden + max(0, total - entries.count) > 0 { problems.append("播放列表里有 \(hidden + max(0, total - entries.count)) 个视频已删除或不公开，没有列出。") }
+        if total > entries.count, entries.count >= Self.limit { problems.append("播放列表有\(total)个视频，只列出前\(Self.limit)个。") }
+        else if hidden + max(0, total - entries.count) > 0 { problems.append("播放列表里有\(hidden + max(0, total - entries.count))个视频已删除或不公开，没有列出。") }
     }
 
     /// Adds order, time and speakers. Videos that only the page links to are added as well.
@@ -405,7 +405,7 @@ struct MeetingSource: Sendable {
         topics = agenda.placing(topics)
         let placed = topics.count { $0.place != nil }
         if placed == 0 { problems.append("议程页面里没有找到对应的视频，保留原来的顺序。") }
-        else if placed < topics.count { problems.append("\(topics.count - placed) 个视频没有对上议程，排在最后。") }
+        else if placed < topics.count { problems.append("\(topics.count - placed)个视频没有对上议程，排在最后。") }
         topics = topics.enumerated().sorted { ($0.element.place?.order ?? .max, $0.offset) < ($1.element.place?.order ?? .max, $1.offset) }.map(\.element)
     }
 }

@@ -125,7 +125,7 @@ struct ResearchReading: View {
             Text(verbatim:text).font(.system(size:16)).lineSpacing(6)
         }
         if !refs.isEmpty && ["摘要","洞见","全文"].contains(page) {
-            DisclosureGroup("核对原文 · \(refs.count) 段") {
+            DisclosureGroup("核对原文 · \(refs.count)段") {
                 ForEach(refs.indices,id:\.self) { i in Text(verbatim:refs[i]).padding(.vertical,4) }
             }.font(.callout).foregroundStyle(.secondary)
         }

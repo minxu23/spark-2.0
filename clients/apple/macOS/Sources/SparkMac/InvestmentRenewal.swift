@@ -113,7 +113,7 @@ struct InvestmentRenewForm: View {
     static func problem(_ text: String) -> String? {
         if !SparkText.hasVisibleText(text) { return "请先写自己的看法。" }
         let count = SparkText.trimECMAScriptWhitespace(text).unicodeScalars.count
-        return count > 4000 ? "最多 4000 字，现在有 \(count) 字。" : nil
+        return count > 4000 ? "最多4000字，现在有\(count)字。" : nil
     }
 
     static func request(_ decision: InvestmentRecord, _ afresh: String) -> InvestmentForm.Request {

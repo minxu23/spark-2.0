@@ -3,7 +3,7 @@ import Foundation
 /// A question to the library before it is sent, with the materials that would go along.
 @MainActor @Observable final class ReviewAsk {
     enum Scope: String, CaseIterable {
-        case all = "全部资料", recent = "近 30 天", noted = "有笔记的文章", chosen = "本次复盘"
+        case all = "全部资料", recent = "近30天", noted = "有笔记的文章", chosen = "本次复盘"
     }
 
     static let most = 8
@@ -164,7 +164,7 @@ extension Workspace {
     func askProblem(_ route: ReviewScope.Targets) -> String? {
         let chosen = askSelection
         if chosen.isEmpty { return askMaterials.isEmpty ? nil : "请至少保留一篇资料。" }
-        if chosen.count > ReviewAsk.most { return "一次最多 \(ReviewAsk.most) 篇，请再去掉 \(chosen.count - ReviewAsk.most) 篇。" }
+        if chosen.count > ReviewAsk.most { return "一次最多\(ReviewAsk.most)篇，请再去掉\(chosen.count - ReviewAsk.most)篇。" }
         if route.usesCloud, chosen.contains(where: { ReviewPermission.forArticle($0, localLibrary: true) != .modelAllowed }) { return "有资料只能在本机使用。" }
         return nil
     }

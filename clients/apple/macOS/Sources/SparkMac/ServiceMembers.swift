@@ -248,7 +248,7 @@ private struct ServiceMembershipPage: View {
                         if let member = invitation.recoveryMember {
                             Text("恢复对象：\(member)").font(.caption).foregroundStyle(Theme.muted)
                         }
-                        Text("有效至 \(date(invitation.expires))").font(.caption).foregroundStyle(Theme.muted)
+                        Text("有效至\(date(invitation.expires))").font(.caption).foregroundStyle(Theme.muted)
                     }
                     Spacer()
                     Button("撤回…") { confirm(.withdraw(invitation), in:.withdraw) }.disabled(model.busy)
@@ -269,7 +269,7 @@ private struct ServiceMembershipPage: View {
             }
             if let pending = model.pendingPair {
                 HStack {
-                    Text("配对码有效至 \(date(pending.expires))").foregroundStyle(Theme.muted)
+                    Text("配对码有效至\(date(pending.expires))").foregroundStyle(Theme.muted)
                     Spacer()
                     Button("撤销配对码…") { confirm(.cancelPair(pending.id), in:.cancelPair) }.disabled(model.busy)
                 }
@@ -304,7 +304,7 @@ private struct ServiceMembershipPage: View {
                 .disabled(model.busy && !revealed)
                 Button("关闭") { dismissCredential() }
             }
-            Text("限使用一次，有效至 \(date(grant.expires))。").foregroundStyle(Theme.muted)
+            Text("限使用一次，有效至\(date(grant.expires))。").foregroundStyle(Theme.muted)
             if revealed {
                 Text(verbatim:grant.code).font(.system(.body, design:.monospaced)).textSelection(.enabled)
             }
@@ -442,7 +442,7 @@ private struct ServiceMembershipPage: View {
 
     @ViewBuilder private func guestDetails(_ guest: ServiceMembership.Member) -> some View {
         if guest.expires > 0 {
-            detailBox("到期时间 \(accessDate(guest.expires))")
+            detailBox("到期时间\(accessDate(guest.expires))")
         }
         Text("单项授权").font(.subheadline.bold())
         if !guest.available(at:model.now) {
@@ -457,7 +457,7 @@ private struct ServiceMembershipPage: View {
                         ForEach(current) { grant in
                             VStack(alignment:.leading, spacing:3) {
                                 Text(verbatim:grant.title)
-                                Text("可查看至 \(accessDate(grant.expires))")
+                                Text("可查看至\(accessDate(grant.expires))")
                                     .font(.caption).foregroundStyle(Theme.muted)
                             }
                             .frame(maxWidth:.infinity, alignment:.leading)
@@ -465,7 +465,7 @@ private struct ServiceMembershipPage: View {
                             .background(Theme.sidebar, in:RoundedRectangle(cornerRadius:8))
                         }
                         if access.otherCount > 0 {
-                            Text("其他成员授予 \(access.otherCount) 项资料")
+                            Text("其他成员授予\(access.otherCount)项资料")
                                 .foregroundStyle(Theme.muted)
                         }
                     }.frame(maxWidth:.infinity, alignment:.leading)
@@ -576,7 +576,7 @@ struct PairRequestCard: View {
                 Text(verbatim:request.digits).font(.system(.title, design:.monospaced).bold())
                     .accessibilityLabel(request.digits.map(String.init).joined(separator:" "))
             }
-            Text("和手机上显示的数字一致才点「允许」。数字不同，或不是你的手机，请点「拒绝」。\(pairingTime(request.expires)) 前有效。")
+            Text("和手机上显示的数字一致才点「允许」。数字不同，或不是你的手机，请点「拒绝」。\(pairingTime(request.expires))前有效。")
                 .foregroundStyle(Theme.muted).fixedSize(horizontal:false, vertical:true)
             HStack {
                 Button("允许") { answer(.allow(request)) }.buttonStyle(.borderedProminent)
@@ -605,7 +605,7 @@ struct PairingCard: View {
                 Text("用手机扫码配对").font(.headline)
                 Text("先在手机上安装 Spark，再用 Spark 里的扫码或系统相机扫描。" +
                      (link.route.certificate == nil ? "" : "手机要和这台电脑在同一个局域网。"))
-                Text("限使用一次，有效至 \(pairingTime(expires))。手机扫码后，要回到这里核对数字并允许。请勿转发或截图留存。")
+                Text("限使用一次，有效至\(pairingTime(expires))。手机扫码后，要回到这里核对数字并允许。请勿转发或截图留存。")
                     .foregroundStyle(Theme.muted)
                 // The fingerprint cannot be checked by hand, so typing is offered only for a public certificate.
                 if link.route.certificate == nil, let address = link.route.addresses.first {

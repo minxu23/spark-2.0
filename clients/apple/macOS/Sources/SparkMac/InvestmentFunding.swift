@@ -97,7 +97,7 @@ struct InvestmentTranches: View {
                 Text(InvestmentLabel.cash(item)).monospacedDigit().textSelection(.enabled)
                 Spacer()
                 if context.current, !conditions.isEmpty, !["paid", "cancelled"].contains(status) {
-                    InvestmentChip(text: waiting.isEmpty ? "条件已满足" : "还有 \(waiting.count) 项条件没有满足", strong: !waiting.isEmpty)
+                    InvestmentChip(text: waiting.isEmpty ? "条件已满足" : "还有\(waiting.count)项条件没有满足", strong: !waiting.isEmpty)
                 }
                 InvestmentChip(text: InvestmentLabel.value("status", status, of: "tranche"))
                 InvestmentRecordMenu(context: context, record: item)

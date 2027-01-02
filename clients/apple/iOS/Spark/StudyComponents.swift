@@ -18,7 +18,7 @@ struct StudyWords {
 
     func status(_ version: ResearchVersions.Version?) -> String {
         if let tally = version?.tally {
-            return self("部分签发 \(tally.signed)/\(tally.total)", "Partly signed \(tally.signed)/\(tally.total)")
+            return self("部分签发\(tally.signed)/\(tally.total)", "Partly signed \(tally.signed)/\(tally.total)")
         }
         return status(version?.status)
     }

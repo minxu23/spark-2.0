@@ -197,7 +197,7 @@ struct PublicMarksBeside: View {
     var body: some View {
         let count = marks.count(at: paragraph), notes = marks.notes(at: paragraph)
         VStack(alignment: .leading, spacing: 8) {
-            if count > 0 { Text("\(count) 人划过").font(.callout).foregroundStyle(Theme.muted) }
+            if count > 0 { Text("\(count)人划过").font(.callout).foregroundStyle(Theme.muted) }
             if !notes.isEmpty {
                 Text("公开批注 · \(notes.count)").font(.callout.bold())
                 ForEach(notes) { PublicNoteRow(note: $0) }
@@ -266,7 +266,7 @@ struct PublicMarksPanel: View {
             .publicSceneIdentifier("public.marks.count", label: "人数统计")
             if !marks.places.isEmpty {
                 Menu("有公开划线的段落 · \(marks.places.count)") {
-                    ForEach(marks.places, id: \.self) { place in Button("第 \(place + 1) 段") { go(place) } }
+                    ForEach(marks.places, id: \.self) { place in Button("第\(place + 1)段") { go(place) } }
                 }
             }
             if !marks.loose.isEmpty {

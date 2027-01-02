@@ -71,7 +71,7 @@ class Writer(unittest.TestCase):
             asked.append(prompt)
             return '{"brief":"归纳"}' if "600 字" in prompt else model(prompt)
         writer.write("\n\n".join(["中文段落。" * 200] * 20), ask, "m", "w")
-        self.assertGreater(sum("600 字" in prompt for prompt in asked), 1)
+        self.assertGreater(sum("600字" in prompt for prompt in asked), 1)
         self.assertIn("归纳", asked[-1])
 
     def test_answers_with_foreign_links_or_without_a_translation_are_refused(self):

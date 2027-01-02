@@ -106,7 +106,7 @@ import Testing
 
     @Test func whatWouldNotBeKnownAgainIsNoTranslation() {
         let pieces = ArticleTranslation.pieces("## Introducing GPT-5\n\nSome more words here")
-        #expect(!ArticleTranslation.fits("GPT-5", pieces[0]) && ArticleTranslation.fits("GPT-5 来了", pieces[0]) && ArticleTranslation.fits("Introducing GPT-5", pieces[0]))
+        #expect(!ArticleTranslation.fits("GPT-5", pieces[0]) && ArticleTranslation.fits("GPT-5来了", pieces[0]) && ArticleTranslation.fits("Introducing GPT-5", pieces[0]))
         #expect(ArticleTranslation.missing("日本語の文章がここにあります。\n\n> これは引用された文です。") == 2)
     }
 
@@ -529,7 +529,7 @@ import Testing
         let talk = episodes.discussion(.article(id))
         #expect(await talk.ask("在哪？"))
         let all = 45_000 * 9 - 2
-        #expect(talk.turns[0].remark.contains("前 \(EpisodePrompt.most * 100 / all)%"), "\(talk.turns[0].remark)")
+        #expect(talk.turns[0].remark.contains("前\(EpisodePrompt.most * 100 / all)%"), "\(talk.turns[0].remark)")
     }
 
     @Test func aQuestionToTheLibraryNamesItsSourcesAndBecomesAReport() async throws {

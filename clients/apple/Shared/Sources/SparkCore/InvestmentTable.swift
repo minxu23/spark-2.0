@@ -40,14 +40,14 @@ public struct InvestmentTable: Sendable {
             func cell(_ n: Int) -> String { places[n].first.flatMap { cells.indices.contains($0) ? cells[$0] : nil } ?? "" }
             do {
                 guard cells.count <= header.count || cells[header.count...].allSatisfy(\.isEmpty) else { throw Problem("列数比表头多。数值里有逗号时，请加上引号") }
-                guard !broken else { throw Problem("引号没有成对" + (last > line ? "，到第 \(last) 行为止都没有读取" : "")) }
+                guard !broken else { throw Problem("引号没有成对" + (last > line ? "，到第\(last)行为止都没有读取" : "")) }
                 // 1,234 without quotes would be read as 1, with 234 in the next column.
                 if let place = places[5].first, mark == ",", cells.indices.contains(place + 1), cells[place].wholeMatch(of: /[-+]?[0-9]{1,3}/) != nil,
                    cells[place + 1].wholeMatch(of: /[0-9]{3}(?:\.[0-9]+)?/) != nil {
                     throw Problem("「\(cells[place]),\(cells[place + 1])」可能是一个带逗号的数值。请去掉逗号。如果是两列，请把「数值」放在最后一列")
                 }
                 rows.append(try row(line, cell, today, grouped: mark != ";"))
-            } catch { problems.append("第 \(line) 行：" + ((error as? Problem)?.text ?? "内容不正确") + "。") }
+            } catch { problems.append("第\(line)行：" + ((error as? Problem)?.text ?? "内容不正确") + "。") }
         }
         return .init(rows: rows, problems: problems, unused: unknown)
     }
@@ -56,10 +56,10 @@ public struct InvestmentTable: Sendable {
 
     private static func row(_ line: Int, _ cell: (Int) -> String, _ today: String, grouped: Bool) throws -> Row {
         let metric = cell(0), unit = cell(1).replacingOccurrences(of: "％", with: "%"), currency = InvestmentSorting.fold(cell(2)).uppercased()
-        guard !metric.isEmpty, metric.count <= 120 else { throw Problem("没有指标名称，或名称超过 120 字") }
-        guard !unit.isEmpty, unit.count <= 40 else { throw Problem("没有单位，或单位超过 40 字") }
+        guard !metric.isEmpty, metric.count <= 120 else { throw Problem("没有指标名称，或名称超过120字") }
+        guard !unit.isEmpty, unit.count <= 40 else { throw Problem("没有单位，或单位超过40字") }
         guard currency.isEmpty || currency.wholeMatch(of: /[A-Z]{3}/) != nil else { throw Problem("币种「\(cell(2))」不是三个字母的代码，例如 CNY") }
-        guard let period = period(cell(3)) else { throw Problem("看不懂期间「\(cell(3))」。请写成 2026Q3、2026H1、2026-09 或 2026") }
+        guard let period = period(cell(3)) else { throw Problem("看不懂期间「\(cell(3))」。请写成2026Q3、2026H1、2026-09或2026") }
         guard let kind = kinds[InvestmentSorting.fold(cell(4))] else { throw Problem("类型「\(cell(4))」不是「实际」或「预测」") }
         guard kind == "forecast" || period.text("end") <= today else { throw Problem("期间还没有结束，不能记为实际数值。预测请在「类型」里写明") }
         guard let value = number(cell(5), percent: unit == "%", grouped: grouped) else { throw Problem(cell(5).isEmpty ? "没有数值" : "看不懂数值「\(cell(5))」。负数请用减号") }
@@ -70,7 +70,7 @@ public struct InvestmentTable: Sendable {
             return value
         }
         let note = cell(8)
-        guard note.unicodeScalars.count <= 1500 else { throw Problem("备注超过 1500 字") }
+        guard note.unicodeScalars.count <= 1500 else { throw Problem("备注超过1500字") }
         return .init(line: line, metric: metric, unit: unit, currency: currency, kind: kind, value: value, note: note, period: period,
                      scope: try choice(6, scopes, "口径"), span: try choice(7, spans, "单季或累计"))
     }
@@ -169,7 +169,7 @@ public struct InvestmentTable: Sendable {
         }) { first, _ in first }
         var result = Merge(), fresh: [String: (id: String, row: Row, data: InvestmentValue)] = [:], order: [String] = [], placed: [Placed] = []
         for (number, file) in files.enumerated() {
-            func refuse(_ row: Row, _ text: String) { result.left.append((number, "\(file.name) 第 \(row.line) 行：" + text)) }
+            func refuse(_ row: Row, _ text: String) { result.left.append((number, "\(file.name) 第\(row.line)行：" + text)) }
             for row in file.table.rows {
                 // A metric made by an earlier import is still the same one after somebody renamed it.
                 let made = "csv-" + InvestmentText.digest([row.metric, row.unit, row.currency].joined(separator: "|")).prefix(24)
@@ -203,7 +203,7 @@ public struct InvestmentTable: Sendable {
         let twins = Dictionary(grouping: placed, by: \.key)
         for item in placed {
             func refuse(_ text: String) { result.left.append((item.file, place + text)) }
-            let row = item.row, place = "\(files[item.file].name) 第 \(row.line) 行：", value = InvestmentSchema.decimal(row.value)
+            let row = item.row, place = "\(files[item.file].name) 第\(row.line)行：", value = InvestmentSchema.decimal(row.value)
             // Two lines that disagree about one figure: neither is taken.
             guard twins[item.key]?.allSatisfy({ InvestmentSchema.decimal($0.row.value) == value }) == true else {
                 refuse("同一指标和期间有几个不同的数值，都没有导入。")
@@ -213,7 +213,7 @@ public struct InvestmentTable: Sendable {
             if let own = item.own {
                 if project.isLocked(own) { refuse("项目里已有这一期的数值，它依据的材料你无权查看。没有改动。") }
                 else if InvestmentSchema.decimal(own.text("value")) == value { result.same += 1 }
-                else { refuse("项目里已有这一期的数值 \(own.data?["value"]?.string ?? "（没有数值）")，这里是 \(row.value)。没有改动，需要时请在「指标」里更正。") }
+                else { refuse("项目里已有这一期的数值\(own.data?["value"]?.string ?? "（没有数值）")，这里是\(row.value)。没有改动，需要时请在「指标」里更正。") }
                 continue
             }
             let id = "csv-" + InvestmentText.digest(item.key).prefix(24), metric = project.record("metric", item.metric)?.data ?? fresh[row.metric]?.data
@@ -222,7 +222,7 @@ public struct InvestmentTable: Sendable {
                 refuse("这个数值以前导入过，后来被改成了别的期间、类型或口径。没有改动。")
                 continue
             }
-            let source = "从「\(files[item.file].name)」第 \(row.line) 行导入"
+            let source = "从「\(files[item.file].name)」第\(row.line)行导入"
             var data: InvestmentValue = ["metric": .text(item.metric), "period": row.period, "kind": .text(row.kind), "value": .text(row.value), "confirmed": .bool(confirmed),
                                          "note": .text(row.note.isEmpty ? source : row.note + "\n" + source)]
             if item.scope != metric?.text("scope") { data = data.setting("scope", .text(item.scope)) }

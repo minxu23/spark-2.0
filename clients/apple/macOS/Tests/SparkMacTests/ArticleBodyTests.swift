@@ -167,7 +167,7 @@ import WebKit
         let page = try await WebCapture().capture(feedURL,requiresBody:true,fixture:html)
         #expect(page.title == "新的并网规则")
         for kept in ["提前两年提交负载预测","低了大约百分之十五","figures/load.png","接近的结果","论文甲"] {
-            #expect(page.markdown.contains(kept),"缺少 \(kept)")
+            #expect(page.markdown.contains(kept),"缺少\(kept)")
         }
         for clutter in ["首页","立即购买","广告","相关阅读","另一篇文章","读者留言"] {
             #expect(!page.markdown.contains(clutter),"多出 \(clutter)")
@@ -191,7 +191,7 @@ import WebKit
         let page = try await WebCapture().capture(feedURL,requiresBody:true,fixture:html)
         #expect(page.title == "新的并网规则")
         for kept in ["/tool>","/chart.png>","1. 提交预测","2. 等待审核","http://papers.example.org/t.pdf","subscribe to them","Subscribe to events"] {
-            #expect(page.markdown.contains(kept),"缺少 \(kept)")
+            #expect(page.markdown.contains(kept),"缺少\(kept)")
         }
         for clutter in ["Related posts","另一篇文章","Learn more","Sign up"] {
             #expect(!page.markdown.contains(clutter),"多出 \(clutter)")

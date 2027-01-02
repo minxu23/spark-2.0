@@ -83,7 +83,7 @@ struct VaultPanel: View {
             Image(systemName: "lock").font(.system(size: 34)).foregroundStyle(prefs.signal).accessibilityHidden(true)
             if let box = session.box {
                 Text("保险箱已锁定").font(.system(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
-                Text("输入在 Spark 1.0 设置的保险箱密码").foregroundStyle(Theme.muted)
+                Text("输入在 Spark 1.0设置的保险箱密码").foregroundStyle(Theme.muted)
                 Text(verbatim: box.folder.path).font(.caption).foregroundStyle(Theme.muted).textSelection(.enabled)
                     .lineLimit(2).truncationMode(.middle)
                 HStack(spacing: 8) {
@@ -111,9 +111,9 @@ struct VaultPanel: View {
                 if session.busy { ProgressView().controlSize(.small) }
             } else {
                 Text("当前资料库里没有保险箱").font(.headline)
-                Text("迁移资料库时不会复制保险箱。请选择 1.0 正在使用的资料库文件夹，Spark 2.0 只读取，不会改动。")
+                Text("迁移资料库时不会复制保险箱。请选择1.0正在使用的资料库文件夹，Spark 2.0只读取，不会改动。")
                     .foregroundStyle(Theme.muted).multilineTextAlignment(.center)
-                PageButton("选择 1.0 的资料库…", action: choose)
+                PageButton("选择1.0的资料库…", action: choose)
                     .accessibilityIdentifier("vault.choose")
             }
             if !session.message.isEmpty { Text(session.message).foregroundStyle(Theme.gold) }
@@ -127,13 +127,13 @@ struct VaultPanel: View {
     private var list: some View {
         PageFrame(column: false) { _ in
             PageTitle("保险箱")
-            PageStatus(text: "\(session.items.count) 篇，只读，10 分钟无操作后自动锁定") {
+            PageStatus(text: "\(session.items.count)篇，只读，10分钟无操作后自动锁定") {
                 if session.busy { ProgressView().controlSize(.small).accessibilityLabel("正在读取标题") }
                 PageLink("锁定") { session.lock() }.accessibilityIdentifier("vault.lock")
             }.padding(.bottom, 8)
             if !session.message.isEmpty { Text(session.message).foregroundStyle(Theme.gold).padding(.vertical, 6) }
-            if session.damaged > 0 { Text("\(session.damaged) 篇打不开，文件可能已损坏或来自更新版本。").foregroundStyle(Theme.muted).padding(.vertical, 4) }
-            if session.waiting > 0 { Text("\(session.waiting) 篇还没从 iCloud 下载到这台 Mac。").foregroundStyle(Theme.muted).padding(.vertical, 4) }
+            if session.damaged > 0 { Text("\(session.damaged)篇打不开，文件可能已损坏或来自更新版本。").foregroundStyle(Theme.muted).padding(.vertical, 4) }
+            if session.waiting > 0 { Text("\(session.waiting)篇还没从 iCloud 下载到这台 Mac。").foregroundStyle(Theme.muted).padding(.vertical, 4) }
             ForEach(session.items) { item in
                 Button { Task { await session.open(item.id) } } label: {
                     VStack(alignment: .leading, spacing: 5) {
@@ -202,7 +202,7 @@ struct VaultPanel: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.prompt = "选择"
-        panel.message = "选择 Spark 1.0 的资料库文件夹。"
+        panel.message = "选择 Spark 1.0的资料库文件夹。"
         if panel.runModal() == .OK, let url = panel.url { session.choose(url) }
     }
 

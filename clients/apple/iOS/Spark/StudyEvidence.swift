@@ -113,11 +113,11 @@ struct StudyMaterials: View {
                 Button(t("逐条核对", "Check passages")) { desk.detail = .proofs }.buttonStyle(RoomyButton())
             }
             if let excerpts = archive.excerpts {
-                FormWords(t("本版引用 \(excerpts.count) 份资料。新选材只用于下一次研究。", "This report used \(excerpts.count) sources. New selections apply to future research only."))
+                FormWords(t("本版引用\(excerpts.count)份资料。新选材只用于下一次研究。", "This report used \(excerpts.count) sources. New selections apply to future research only."))
                 ForEach(excerpts.indices, id: \.self) { n in
                     let excerpt = excerpts[n]
                     let origin = archive.inputs.flatMap { $0.ids.indices.contains(n) ? origins[$0.ids[n]] : nil }
-                    StudyLine(label: origin ?? t("材料 \(n + 1)", "Source \(n + 1)"), title: excerpt.title,
+                    StudyLine(label: origin ?? t("材料\(n + 1)", "Source \(n + 1)"), title: excerpt.title,
                               detail: excerpt.paragraphs.first ?? "", passageDetail: true,
                               icon: expanded == n ? "chevron.down" : "chevron.right") {
                         if expanded == n { expanded = nil } else { expanded = nil; checking = n }

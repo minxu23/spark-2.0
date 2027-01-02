@@ -58,7 +58,7 @@ struct ReferencePicker: View {
         Task {
             defer { pending = false }
             do {
-                let text = try await target.structured("将这个公开主题分解为三个互补的英文论文检索词组，其中一组专查相反证据。只返回 JSON 字符串数组，每项最多 80 字。", query)
+                let text = try await target.structured("将这个公开主题分解为三个互补的英文论文检索词组，其中一组专查相反证据。只返回 JSON 字符串数组，每项最多80字。", query)
                 let terms = try JSONDecoder().decode([String].self,from:Data(text.utf8))
                 guard (1...3).contains(terms.count), terms.allSatisfy({ (2...80).contains($0.count) }) else {
                     throw ResearchFailure("检索词不符合要求。")
@@ -76,7 +76,7 @@ struct ReferencePicker: View {
                 results = []
                 for term in terms.isEmpty ? [query] : terms {
                 let (data,status) = try await ModelConnection.send(ResearchReference.search(term))
-                guard status == 200 else { throw ResearchFailure("OpenAlex 返回 \(status)，请稍后再试。") }
+                guard status == 200 else { throw ResearchFailure("OpenAlex 返回\(status)，请稍后再试。") }
                 for result in try ResearchReference.parse(data) where !results.contains(where:{ $0.id == result.id }) {
                     results.append(result)
                 }
@@ -150,12 +150,12 @@ struct ResearchHistory: View {
                                               original:{ topicCitation(item,$0) }).id(item.id).disabled(busy)
                             }
                             if let versions = item.versions, let version = versions.current {
-                                Text(version.label+" · "+String(versions.versions.count)+" 个版本").font(.headline)
+                                Text(version.label+" · "+String(versions.versions.count)+"个版本").font(.headline)
                                 if !item.affectedClaims.isEmpty {
                                     Text("新增证据影响 "+item.affectedClaims.sorted().joined(separator:"、")+"，请在新版中复核。").foregroundStyle(.orange)
                                 }
                                 ForEach(versions.versions.indices.dropLast(),id:\.self) { index in
-                                    DisclosureGroup(index == 0 ? "查看初稿" : "查看第 \(index+1) 稿") {
+                                    DisclosureGroup(index == 0 ? "查看初稿" : "查看第\(index+1)稿") {
                                         Text(verbatim:versions.versions[index].markdown)
                                     }
                                 }
@@ -175,11 +175,11 @@ struct ResearchHistory: View {
                                 HStack {
                                     Text(candidate.article.title).lineLimit(2)
                                     Spacer()
-                                    Button(candidate.discoveryOnly ? "发现新问题" : "核对 \(candidate.claims.count) 条判断") { alsoDiscover = false; approval = candidate }.disabled(busy)
+                                    Button(candidate.discoveryOnly ? "发现新问题" : "核对\(candidate.claims.count)条判断") { alsoDiscover = false; approval = candidate }.disabled(busy)
                                 }
                             }
                             if longDocuments > 0 {
-                                Text("其中 \(longDocuments) 篇需要分九批以上核对。确认前可查看批次数与发送内容。").foregroundStyle(.secondary)
+                                Text("其中\(longDocuments)篇需要分九批以上核对。确认前可查看批次数与发送内容。").foregroundStyle(.secondary)
                             } else if candidates.isEmpty { Text("暂无匹配的未核对资料。").foregroundStyle(.secondary) }
                             ForEach(item.reviews.filter { canReadReview($0) }.reversed()) { review in
                                 Divider()
@@ -196,10 +196,10 @@ struct ResearchHistory: View {
                                     }
                                     if !change.quote.isEmpty { Text(change.quote).foregroundStyle(.secondary) }
                                     if let readings = review.readings {
-                                        DisclosureGroup("对照 \(readings.count) 批原段") {
+                                        DisclosureGroup("对照\(readings.count)批原段") {
                                             ForEach(readings.indices,id:\.self) { index in
                                                 if let row = readings[index].first(where:{ $0.claim == change.claim }) {
-                                                    Text("第 \(index+1) 批 · "+effect(row.effect)+"　"+row.reason)
+                                                    Text("第\(index+1)批 · "+effect(row.effect)+"　"+row.reason)
                                                     if !row.quote.isEmpty { Text(row.quote).foregroundStyle(.secondary) }
                                                 }
                                             }
@@ -234,11 +234,11 @@ struct ResearchHistory: View {
                                 Text("没有可复核的原段，未发送资料。")
                             } else {
                                 let calls = parts.count * (alsoDiscover && !c.discoveryOnly ? 2 : 1)
-                                Text("共 \(parts.count) 批，最多调用 \(calls) 次。仅发送下方内容，云端可能计费。")
+                                Text("共\(parts.count)批，最多调用\(calls)次。仅发送下方内容，云端可能计费。")
                             }
                             ScrollView {
                                 ForEach(parts.indices,id:\.self) { index in
-                                    if parts.count > 1 { Text("第 \(index+1) 批").font(.headline) }
+                                    if parts.count > 1 { Text("第\(index+1)批").font(.headline) }
                                     if !c.discoveryOnly { Text(verbatim:(try? item.calibration(c.claims,passage:parts[index])) ?? "无法校准") }
                                     if c.discoveryOnly || alsoDiscover { Text(verbatim:(try? item.discovery(passage:parts[index])) ?? "无法发现新问题") }
                                 }

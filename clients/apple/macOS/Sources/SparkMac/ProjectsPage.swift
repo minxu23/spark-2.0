@@ -26,7 +26,7 @@ struct ProjectsPage: View {
             }
             CloudResearchSection(links: workspace.services).padding(.top, 8)
             PageHeading("长期项目")
-            PageStatus(text: store.loaded ? "\(store.active.count) 个项目" : "") {
+            PageStatus(text: store.loaded ? "\(store.active.count)个项目" : "") {
                 PageLink("组合与复盘") { workspace.open(project: InvestmentPortfolioPage.route) }
                 Menu("更多") {
                     Button("批量新建…") { store.listing = true }
@@ -73,7 +73,7 @@ struct ProjectsPage: View {
         let next = store.upcoming(on: .now).prefix(4).map { Row(id: $0.id, project: $0.project, title: $0.title, detail: $0.date + "，" + $0.name) }
         ColumnHeading("待复核")
         rows(Array(due.prefix(6)))
-        if due.count > 6 { Text("另有 \(due.count - 6) 项").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 6) }
+        if due.count > 6 { Text("另有\(due.count - 6)项").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 6) }
         ColumnRule()
         ColumnHeading("下一事件")
         rows(next)
@@ -104,7 +104,7 @@ private struct ProjectLine: View {
                 }
                 HStack(spacing: 0) {
                     Text(facts)
-                    if due > 0 { Text("，\(due) 项待复核").foregroundStyle(Theme.gold) }
+                    if due > 0 { Text("，\(due)项待复核").foregroundStyle(Theme.gold) }
                 }.font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1).padding(.top, 6)
             }
             .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14).contentShape(Rectangle())
@@ -124,7 +124,7 @@ private struct ProjectLine: View {
         let project = entry.project
         // A project of a service that was not reached yet has only its name.
         guard entry.loaded else { return [InvestmentLabel.topic(project.info), entry.remote?.place].compactMap { $0 }.joined(separator: "，") }
-        return ([InvestmentLabel.topic(project.info), "\(project.current("thesis").count) 个判断", "\(project.current("evidence").count) 条证据"]
+        return ([InvestmentLabel.topic(project.info), "\(project.current("thesis").count)个判断", "\(project.current("evidence").count)条证据"]
             + [entry.remote?.place].compactMap { $0 }).joined(separator: "，")
     }
 }

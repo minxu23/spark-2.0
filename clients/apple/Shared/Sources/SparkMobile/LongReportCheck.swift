@@ -129,7 +129,7 @@ extension LongReport {
             // Only what names a source says it comes from one. The rest may be worked out from all of them.
             let missing = unfound(in: line, sources: cited.isEmpty ? materials : cited.sorted().map { materials[$0 - 1] })
             if !missing.isEmpty {
-                doubts.append("\(missing.joined(separator: "、"))：" + (cited.isEmpty ? "所选资料里没有找到" : "所引资料 \(cited.sorted().map { "[\($0)]" }.joined()) 里没有找到"))
+                doubts.append("\(missing.joined(separator: "、"))：" + (cited.isEmpty ? "所选资料里没有找到" : "所引资料\(cited.sorted().map { "[\($0)]" }.joined())里没有找到"))
             }
         }
         var start = 0

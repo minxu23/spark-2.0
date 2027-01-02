@@ -58,7 +58,7 @@ struct InvestmentFilesTests {
 
         let read = try #require(try files.list().folders.first)
         #expect(read.project.seq == saved.project.seq && read.project.materials == saved.project.materials)
-        #expect(read.project.record("thesis", "t1")?.text("statement") == "毛利率稳定在 40% 以上")
+        #expect(read.project.record("thesis", "t1")?.text("statement") == "毛利率稳定在40% 以上")
         #expect(read.damaged == 0)
 
         let scan = try await LocalLibrary.scan(root)

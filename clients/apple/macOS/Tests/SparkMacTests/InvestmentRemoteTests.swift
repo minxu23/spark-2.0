@@ -114,7 +114,7 @@ struct InvestmentRemoteTests {
         let intake = InvestmentIntake(store: a.store, project: id)
         await intake.load([chosen])
         a.network.mode = .full
-        await #expect(throws: InvestmentProblem(507, "storage_full")) { try await a.store.write(id, [thesis("扩产后毛利率回到 40%", me: a.link.info.member)]) }
+        await #expect(throws: InvestmentProblem(507, "storage_full")) { try await a.store.write(id, [thesis("扩产后毛利率回到40%", me: a.link.info.member)]) }
         await intake.run()
         #expect(a.store.drafts(id).isEmpty && a.store.entry(id)?.remote?.offline == false)
         #expect(intake.interruption.contains("存储空间不足") && intake.items.count { $0.outcome != nil } == 1)
@@ -373,7 +373,7 @@ struct InvestmentRemoteTests {
         await again.store.load(open: id)
         let entry = try #require(again.store.entry(id)), found = entry.project
         #expect(entry.outlook && found.metricName("g1") == "净利率（甲）" && found.record("outlook", "u1")?.text("downside") == "投入全部损失")
-        #expect(found.interviews?.contains("没买的客户 1") == true)
+        #expect(found.interviews?.contains("没买的客户1") == true)
         do {
             try await again.store.save(id, base: found.info.seq, data: found.info.data.setting("subjects", [["id": "s2", "name": "乙"]]))
             Issue.record("应当拒绝")

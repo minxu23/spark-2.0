@@ -164,7 +164,7 @@ public struct KeychainKeys: KeyStore {
     public func objection(_ new: ModelChoice, key: String) -> String? {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if new.model.isEmpty { return "请选一个模型，或填模型名。" }
-        if new.provider == .compatible, ModelClient.address(new.base) == nil { return "接口地址要以 https:// 开头，到 /v1 为止。" }
+        if new.provider == .compatible, ModelClient.address(new.base) == nil { return "接口地址要以 https:// 开头，到 /v1为止。" }
         if key.isEmpty, !hasKey(new.provider) { return "请填密钥。" }
         if key.contains(where: \.isWhitespace) || !key.allSatisfy(\.isASCII) { return "密钥里夹着空格或别的字符，请检查一下。" }
         // The old key belongs to the old address.

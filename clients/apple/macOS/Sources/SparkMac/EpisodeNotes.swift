@@ -89,7 +89,7 @@ extension EpisodeNotes {
         guard !model.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {return nil}
         return try await processLocal(model:model) { generate in
             return try await EpisodeService.summarize(paragraphs,progress:progress) { part,final in
-                let task = final ? "综合材料，用简体中文写一段不超过 180 字的节目摘要，说明主题、核心观点和理由。" : "用简体中文记录本段的要点、理由和关键数字，保留原文专有名词，限 180 字。"
+                let task = final ? "综合材料，用简体中文写一段不超过180字的节目摘要，说明主题、核心观点和理由。" : "用简体中文记录本段的要点、理由和关键数字，保留原文专有名词，限180字。"
                 return try await generate(task,part)
             }
         }

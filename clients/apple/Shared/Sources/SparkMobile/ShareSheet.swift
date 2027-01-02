@@ -233,7 +233,7 @@ public struct ShareSheet<Later: View>: View {
                     Text(verbatim: page.text).font(font(16)).lineSpacing(7).lineLimit(4)
                 }
                 if page.imageCount > 0 {
-                    words("页面图片 \(page.imageCount) 张。未存下的图片可在阅读页手动补取。", colour: colours.muted)
+                    words("页面图片\(page.imageCount)张。未存下的图片可在阅读页手动补取。", colour: colours.muted)
                 }
                 if page.kind == .partial {
                     Toggle("确认保存已显示部分", isOn: $confirmedPartial).font(font(14))

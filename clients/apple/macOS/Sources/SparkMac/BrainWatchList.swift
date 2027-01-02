@@ -165,7 +165,7 @@ struct BrainWatchList: View {
         let brief = state.preview(signals,expected:expected,grants:grants,at:now,freshness:60)
         cards = brief.cards
         due = brief.due
-        coverage = "检查 \(grants.count)/\(expected.count) 篇 · "+now.formatted(date:.omitted,time:.shortened)
+        coverage = "检查\(grants.count)/\(expected.count)篇 · "+now.formatted(date:.omitted,time:.shortened)
         if !brief.incomplete.isEmpty { coverage += " · 部分资料不可用，请刷新后补查。" }
         else if brief.quiet { coverage += " · 范围内未命中关注词。" }
         update { $0 = state }

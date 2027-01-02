@@ -56,7 +56,7 @@ struct InvestmentCaptureSheet: View {
                 }
             }
             if let article { single(article) } else {
-                Text("\(capture.articles.count) 篇资料会作为背景材料放入。之后可以在项目里逐段引用。")
+                Text("\(capture.articles.count)篇资料会作为背景材料放入。之后可以在项目里逐段引用。")
                 ForEach(capture.articles) { Text("· " + $0.title).lineLimit(1) }
                 permissions
             }
@@ -198,7 +198,7 @@ struct InvestmentCaptureSheet: View {
                         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
-                if matches.count > 8 { Text("另有 \(matches.count - 8) 段，请输入文字缩小范围。").font(.caption).foregroundStyle(Theme.muted) }
+                if matches.count > 8 { Text("另有\(matches.count - 8)段，请输入文字缩小范围。").font(.caption).foregroundStyle(Theme.muted) }
                 if matches.isEmpty { Text("没有包含这些文字的段落。").foregroundStyle(Theme.muted) }
             }
         }
@@ -449,11 +449,11 @@ struct InvestmentToday: View {
         var parts: [String] = []
         if let first = review.signals.first {
             parts.append(InvestmentLabel.value("result", first.text("result")) + "：" + project.label(first))
-            if review.signals.count > 1 { parts.append("另有 \(review.signals.count - 1) 条提醒") }
+            if review.signals.count > 1 { parts.append("另有\(review.signals.count - 1)条提醒") }
         }
-        if !review.due.isEmpty { parts.append(review.due.count == 1 ? (project.isReady(review.due[0]) ? "条件已满足：" : "到期：") + project.label(review.due[0].record) : "\(review.due.count) 项到期") }
+        if !review.due.isEmpty { parts.append(review.due.count == 1 ? (project.isReady(review.due[0]) ? "条件已满足：" : "到期：") + project.label(review.due[0].record) : "\(review.due.count)项到期") }
         if let gap = gaps.first { parts.append(gap.name + gap.gapText) }
-        if !review.updates.isEmpty { parts.append("来源有 \(review.updates.count) 条新内容") }
+        if !review.updates.isEmpty { parts.append("来源有\(review.updates.count)条新内容") }
         return parts.joined(separator: "　·　")
     }
 }

@@ -154,7 +154,7 @@ class Digests(Server):
         self.assertNotEqual(page["id"], first)
         # The replaced one is in the trash with its words, and counts as untouched when it is taken back.
         self.call(self.alice, "restore", id=first, rev=made + 1)
-        self.assertIn("依据 2 期", self.body(first))
+        self.assertIn("依据2期", self.body(first))
         self.assertEqual(len(self.view()["pages"]), 2)
         self.refused("nothing_new", self.alice, "digest_plan", category="播客", source=SHOW, kind="show")
         self.call(self.alice, "archive", id=first, rev=self.call(self.alice, "reader", kind="doc", id=first)["rev"])

@@ -22,9 +22,9 @@ import Testing
         func left(_ first: String) -> Set<Int> { said(first + "\n\n正文。\n\n再一段。") }
         #expect(left("发表于：2026-12-25 · 时长：12:00 · 作者：小林") == [0])
         #expect(left("原网页：https://a.example/1") == [0])
-        for line in ["作者：[小林](https://a.example)", "发表于：昨天", "时长：约两小时", "作者：小林\n一行别的话", "发表于：2026-12-25 上午修订过"] { #expect(left(line).isEmpty, "\(line)") }
+        for line in ["作者：[小林](https://a.example)", "发表于：昨天", "时长：约两小时", "作者：小林\n一行别的话", "发表于：2026-12-25上午修订过"] { #expect(left(line).isEmpty, "\(line)") }
         // What is told about the author at the end of a long article is known from nowhere else.
-        #expect(said((1...30).map { "第 \($0) 段。" }.joined(separator: "\n\n") + "\n\n作者：小林，某大学教授。").isEmpty)
+        #expect(said((1...30).map { "第\($0)段。" }.joined(separator: "\n\n") + "\n\n作者：小林，某大学教授。").isEmpty)
     }
 
     @Test func whatStandsBeforeTheTextGoesBehindIt() {

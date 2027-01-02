@@ -327,7 +327,7 @@ globalThis.createExactMarks = host => {
           entry.ops = entry.ops.filter(each => each !== op);
           if (op.type === "add") for (const mark of op.marks.values()) keep(entry, mark);
           if (op.type === "note") keep(entry, entry.marks.get(op.id), op.note);
-          entry.problem = error.message === "storage_limit" ? "你的存储空间已满，没有保存。文字留在下面，可以复制。" : error.status === 413 ? `每篇最多 ${most} 条划线，这一条没有保存。` : "服务没有接受这处改动，文字留在下面，可以复制。";
+          entry.problem = error.message === "storage_limit" ? "你的存储空间已满，没有保存。文字留在下面，可以复制。" : error.status === 413 ? `每篇最多${most}条划线，这一条没有保存。` : "服务没有接受这处改动，文字留在下面，可以复制。";
           continue;
         }
         entry.problem = "有划线或笔记还没有保存，内容留在这个页面。";
@@ -380,7 +380,7 @@ globalThis.createExactMarks = host => {
     if (!editing) return true;
     const note = editing.text.trim();
     if ([...note].length > noteLimit) {
-      notify(`笔记最多 ${noteLimit} 字。`, true);
+      notify(`笔记最多${noteLimit}字。`, true);
       return false;
     }
     entry.editing = null;
@@ -489,7 +489,7 @@ globalThis.createExactMarks = host => {
       marks.set(id, { ...found, note: "" });
       first ??= id;
     }
-    if (known.size + marks.size > most) return notify(`每篇最多 ${most} 条划线。`, true);
+    if (known.size + marks.size > most) return notify(`每篇最多${most}条划线。`, true);
     if (marks.size) push(entry, { type: "add", marks });
     if (missed) notify(marks.size ? "有一部分文字在原文里对不上，没有划线。" : "这些文字在原文里对不上，不能划线。可以少选一些再试。", true);
     if (first && (writes || same && !marks.size)) edit(entry, first);
@@ -651,12 +651,12 @@ globalThis.createExactMarks = host => {
         ${editing ? form(entry) : `<div class="actions reader-tools">${mark.state === "moved" && !stale ? button("位置没错", "exact-confirm", id) : ""}
           ${button(mark.note ? "改笔记" : "写笔记", "exact-edit", id)}</div>`}</li>`;
     }).join("");
-    const html = `<h3>笔记${list.length ? ` ${list.length}` : ""}</h3><p role="status" id="exact-status">${stale ? "原文刚更新过，重新打开后才能对上位置。" : esc(entry.problem)}</p>
+    const html = `<h3>笔记${list.length || ""}</h3><p role="status" id="exact-status">${stale ? "原文刚更新过，重新打开后才能对上位置。" : esc(entry.problem)}</p>
       <div class="actions">${stale ? button("重新打开", "reader-reload") : ""}${entry.ops.length && !entry.running ? button("重试保存", "exact-retry") : ""}</div>
       ${entry.kept.length ? `<div class="exact-kept">${entry.kept.map(({ quote, note }, index) =>
         `<label>没有保存的文字<textarea rows="2" readonly data-exact-kept="${index}"></textarea></label>`).join("")}
         ${button("清除这些文字", "exact-forget")}</div>` : ""}
-      ${rows ? `<ul>${rows}</ul>${folds && (entry.all || seen.length < list.length) ? button(entry.all ? "收起" : `全部 ${list.length} 条`, "exact-all", "", "link") : ""}` : '<p class="muted">在正文里选中文字，就能划线或写笔记。手机和 Mac 上的划线也在这里。</p>'}`;
+      ${rows ? `<ul>${rows}</ul>${folds && (entry.all || seen.length < list.length) ? button(entry.all ? "收起" : `全部${list.length}条`, "exact-all", "", "link") : ""}` : '<p class="muted">在正文里选中文字，就能划线或写笔记。手机和 Mac 上的划线也在这里。</p>'}`;
     if (panel.exactHTML === html && panel.childNodes.length) return;
     const focused = panel.contains(document.activeElement) ? document.activeElement.dataset : null;
     panel.exactHTML = html;
@@ -674,7 +674,7 @@ globalThis.createExactMarks = host => {
     toggle.hidden = !entry || host.side();
     if (!entry) return;
     const marks = [...current(entry).values()], check = marks.filter(mark => mark.state !== "current").length;
-    toggle.textContent = [marks.length ? `划线 ${marks.length}` : "划线", ...(check ? [`待核对 ${check}`] : []),
+    toggle.textContent = [marks.length ? `划线${marks.length}` : "划线", ...(check ? [`待核对${check}`] : []),
       ...(entry.kept.length || dirty(entry) || entry.ops.length && !entry.running ? ["未保存"] : [])].join(" · ");
   }
 

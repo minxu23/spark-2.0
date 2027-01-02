@@ -161,8 +161,8 @@ struct InvestmentRenewalTests {
         let project = Self.reviewed(try f.entry.project), entry = try Self.shared(project, renewal: true)
         let round = try #require(project.record("round", "r1")), state = project.state(of: round, at: InvestmentStore.today), tally = try #require(state.tally)
         let lines = InvestmentTallyView(tally: tally, total: state.total).lines.map(\.text)
-        #expect(lines.first?.hasPrefix("评审人 1 / 2　") == true && lines.contains("反方 1 / 1，由评审发起时指定，不计入上面的人数"))
-        #expect(lines.contains("有 1 人没有在截止前提交。") && !lines.contains { $0.hasPrefix("指定的反方没有") })
+        #expect(lines.first?.hasPrefix("评审人1 / 2　") == true && lines.contains("反方1 / 1，由评审发起时指定，不计入上面的人数"))
+        #expect(lines.contains("有1人没有在截止前提交。") && !lines.contains { $0.hasPrefix("指定的反方没有") })
         #expect(InvestmentRoundView.ordered(project.firstOpinions("r1")).map(\.id) == ["o2", "o1"])
 
         let stored = InvestmentRecord(type: "memo", id: "b1", rev: 1, at: InvestmentStore.today, author: "local", seq: project.seq + 1,
@@ -182,7 +182,7 @@ struct InvestmentRenewalTests {
         let tally = try JSONDecoder().decode(InvestmentTally.self, from: Data(#"{"people":2,"models":0,"stances":{"support":[2,0]},"evidence":0,"sources":0,"late":[],"challenged":[0,1]}"#.utf8))
         #expect(InvestmentTallyView(tally: tally, total: 3).lines.filter { $0.tone == .warning }.map(\.text) == ["指定的反方没有在截止前提交，这一轮缺少专门的反对意见。"])
         let older = try JSONDecoder().decode(InvestmentTally.self, from: Data(#"{"people":2,"models":0,"stances":{"support":[2,0]},"evidence":0,"sources":0,"late":[]}"#.utf8))
-        #expect(InvestmentTallyView(tally: older, total: 3).lines.filter { $0.tone == .warning }.map(\.text) == ["有 1 人没有在截止前提交。"])
+        #expect(InvestmentTallyView(tally: older, total: 3).lines.filter { $0.tone == .warning }.map(\.text) == ["有1人没有在截止前提交。"])
         #expect(!InvestmentTallyView(tally: older, total: 3).lines.contains { $0.text.hasPrefix("反方") })
     }
 
@@ -203,7 +203,7 @@ struct InvestmentRenewalTests {
         #expect(lines.count == 3)
         // Named as it read then, with both versions of what changed.
         let changed = try #require(lines.first { $0.contains("毛利率") })
-        #expect(changed.hasPrefix("判断「扩产后毛利率回到 40%」\n") && changed.contains("扩产后毛利率回到 40% → 扩产后毛利率回到 38%") && !changed.contains("实际数值"))
+        #expect(changed.hasPrefix("判断「扩产后毛利率回到40%」\n") && changed.contains("扩产后毛利率回到40% → 扩产后毛利率回到38%") && !changed.contains("实际数值"))
         #expect(lines.contains { $0.hasSuffix("「客户会签长期协议」：后来删除") } && lines.last == "后来新增：" + InvestmentLabel.type("option") + " 1")
 
         #expect(InvestmentRenewForm.problem(" \n") == "请先写自己的看法。" && InvestmentRenewForm.problem("会") == nil)
@@ -243,7 +243,7 @@ struct InvestmentRenewalTests {
         #expect(passed.map(\.name) == ["封装产线投资", "海外工厂"])
         let first = try #require(passed.first)
         #expect(first.due && first.archived && first.corrections == ["其实有两家客户"] && first.outcome == nil)
-        #expect(InvestmentPassedList.schedule(first) == "应在 2026-09-30 回看。项目已归档，先恢复才能记录")
+        #expect(InvestmentPassedList.schedule(first) == "应在2026-09-30回看。项目已归档，先恢复才能记录")
         #expect(InvestmentPassedList.schedule(passed[1]) == "没有定回看日期")
     }
 

@@ -227,7 +227,7 @@ struct CatalogShelf: View {
                 Button {
                     openStudy(report, section: .materials)
                 } label: {
-                    Text(verbatim: report.studyTitle + " · " + words("相关资料 \(count.formatted())", "\(count.formatted()) related materials"))
+                    Text(verbatim: report.studyTitle + " · " + words("相关资料\(count.formatted())", "\(count.formatted()) related materials"))
                         .foregroundStyle(Color.tone(.muted))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -452,7 +452,7 @@ struct CatalogShelf: View {
             if let topic = options.topic { terms.append(topic) }
             if options.scope != .all { terms.append(options.scope.title(locale)) }
         }
-        if let year = options.year, !directory || base.category != "会议" { terms.append(words("\(year) 年", String(year))) }
+        if let year = options.year, !directory || base.category != "会议" { terms.append(words("\(year)年", String(year))) }
         if let month = options.month { terms.append(words("\(month)月", "Month \(month)")) }
         if options.opened { terms.append(words("已打开", "Read")) }
         if list.filter.list == .unread && list.base.list != .unread { terms.append(words("未读", "Unread")) }

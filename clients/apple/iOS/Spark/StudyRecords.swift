@@ -69,7 +69,7 @@ struct StudyOverview: View {
                 let number = revisions.count + 1
                 // Nothing unverified is headlined as a judgement.
                 StudyQuote(label: claim.needsReview && revisions.isEmpty ? t("待核假设", "Unverified assumption")
-                               : t("当前判断 · 第 \(number) 版", "Current judgment · Version \(number)"),
+                               : t("当前判断 · 第\(number)版", "Current judgment · Version \(number)"),
                            text: revisions.last?.text ?? archive.studyText(claim))
                 StudyActions {
                     Button(t("复核新证据", "Review evidence")) { desk.openReview(claim: claim.id) }.buttonStyle(RoomyButton())
@@ -84,11 +84,11 @@ struct StudyOverview: View {
             VStack(alignment: .leading, spacing: 0) {
                 StudyLine(label: archive.created.formatted(date: .abbreviated, time: .shortened),
                           title: t.status(archive.versions?.current),
-                          detail: t("\(archive.claims.count) 项判断 · \(pending.count) 项待复核", "\(archive.claims.count) claims · \(pending.count) to review")) {
+                          detail: t("\(archive.claims.count)项判断 · \(pending.count)项待复核", "\(archive.claims.count) claims · \(pending.count) to review")) {
                     desk.show(.report)
                 }
                 StudyLine(label: t("研究材料", "Sources"), title: t("核对原段", "Check passages"),
-                          detail: t("本版使用 \(archive.excerpts?.count ?? 0) 份资料", "\(archive.excerpts?.count ?? 0) sources used")) {
+                          detail: t("本版使用\(archive.excerpts?.count ?? 0)份资料", "\(archive.excerpts?.count ?? 0) sources used")) {
                     desk.show(.materials)
                 }
             }
@@ -128,8 +128,8 @@ struct StudyReport: View {
                 Button {
                     desk.openReview(.history, claim: claim.id)
                 } label: {
-                    Text(included ? t("研究报告 · 判断第 \(number) 版", "Report · Judgment v\(number)") :
-                            t("本机判断已修订 · 第 \(number) 版", "Local judgment revised · v\(number)"))
+                    Text(included ? t("研究报告 · 判断第\(number)版", "Report · Judgment v\(number)") :
+                            t("本机判断已修订 · 第\(number)版", "Local judgment revised · v\(number)"))
                         .font(.footnote.weight(.semibold)).foregroundStyle(Color.sparkGreen)
                 }.buttonStyle(.plain)
                 if !included {
@@ -328,8 +328,8 @@ struct StudyRecord: View {
                 ForEach(Array(versions.indices.reversed()), id: \.self) { n in
                     let item = versions[n]
                     StudyLine(label: n == versions.count - 1 ? t("当前稿", "Current") : t("历史稿", "Earlier"),
-                              title: t("第 \(n + 1) 稿", "Revision \(n + 1)") + " · " + t.status(item),
-                              detail: t("\(item.items.count) 项判断", "\(item.items.count) claims"),
+                              title: t("第\(n + 1)稿", "Revision \(n + 1)") + " · " + t.status(item),
+                              detail: t("\(item.items.count)项判断", "\(item.items.count) claims"),
                               icon: version == n ? "chevron.down" : "chevron.right") {
                         version = version == n ? nil : n
                     }

@@ -174,7 +174,7 @@ import Testing
         await episodes.finished()
         #expect(world.asked.count == 1)
         let prompt = try #require(world.asked.first)
-        #expect(prompt.contains("[1] 剪藏　《第0篇》") && prompt.contains("第二行单独写一句：「这个主题共 43 篇，这里只读了最近 40 篇。」") && !prompt.contains("不相干") && !prompt.contains("《第40篇》"))
+        #expect(prompt.contains("[1] 剪藏　《第0篇》") && prompt.contains("第二行单独写一句：「这个主题共43篇，这里只读了最近40篇。」") && !prompt.contains("不相干") && !prompt.contains("《第40篇》"))
         let report = try #require(try await session.library?.all().first { $0.category == "报告" })
         #expect(report.title == "主题综述：机器人的几条主线" && report.sources?.count == 40)
     }
@@ -189,7 +189,7 @@ import Testing
         episodes.start(Review(.clips, days: 30))
         await episodes.finished()
         let prompt = try #require(world.asked.first)
-        #expect(prompt.contains("标签：机器人") && prompt.contains("机器人（1 篇）、芯片（1 篇）"))
+        #expect(prompt.contains("标签：机器人") && prompt.contains("机器人（1篇）、芯片（1篇）"))
         #expect(prompt.contains("共 1 篇）=====\n- 《机器人量产》") && prompt.contains("年底前量产") && !prompt.contains("谈谈晚饭"))
     }
 

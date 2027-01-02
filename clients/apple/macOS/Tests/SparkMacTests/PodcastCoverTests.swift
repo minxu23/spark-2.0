@@ -37,7 +37,7 @@ struct PodcastCoverTests {
         #expect(PodcastCoverColor.adjusted(0x0B294B) == 0x0B294B)
         #expect(PodcastCoverColor.fallback("A Show") == PodcastCoverColor.fallback("ashow"))
         for i in 0..<100 {
-            #expect(contrast(PodcastCoverColor.fallback("节目 \(i)")) >= 4.5)
+            #expect(contrast(PodcastCoverColor.fallback("节目\(i)")) >= 4.5)
         }
     }
 

@@ -25,7 +25,7 @@ extension ShelfPage {
                         Text([index.subject(x), x.eventYear].filter { !$0.isEmpty }.joined(separator: "　·　"))
                             .foregroundStyle(Theme.muted)
                         Text(MeetingIndex.title(x)).font(.system(size: 23, weight: .bold)).fixedSize(horizontal: false, vertical: true)
-                        Text("\(entries.count) 篇资料　·　已读 \(detail.readCount) 篇演讲").foregroundStyle(Theme.muted)
+                        Text("\(entries.count)篇资料　·　已读\(detail.readCount)篇演讲").foregroundStyle(Theme.muted)
                         HStack {
                             if let resume {
                                 link("继续阅读") { ws.open(resume) }
@@ -50,7 +50,7 @@ extension ShelfPage {
                     }.padding(.bottom, 24)
                 }
                 if detail.showSessions {
-                    heading(view.meetingFormat.isEmpty ? "会议演讲" : view.meetingFormat, "\(detail.shown.count) 篇") {
+                    heading(view.meetingFormat.isEmpty ? "会议演讲" : view.meetingFormat, "\(detail.shown.count)篇") {
                         if !view.meetingFormat.isEmpty {
                             link("全部类型") { change { $0.meetingFormat = "" } }
                         }
@@ -60,13 +60,13 @@ extension ShelfPage {
                     } else { meetingRows(detail.shown) }
                 }
                 if !detail.sections.isEmpty {
-                    heading("总结与小结", "\(detail.sections.count) 篇") { EmptyView() }.padding(.top, 24)
+                    heading("总结与小结", "\(detail.sections.count)篇") { EmptyView() }.padding(.top, 24)
                     ForEach(detail.sections) { item in details(item).id(item.id) }
                 }
             } rail: {
                 heading("同系列会议") { EmptyView() }.padding(.bottom, 10)
                 ForEach(history) { item in
-                    railItem(item.eventYear.isEmpty ? "年份未知" : item.eventYear + " 年",
+                    railItem(item.eventYear.isEmpty ? "年份未知" : item.eventYear + "年",
                              index.all[item.edition]?.count ?? 0, on: item.edition == x.edition) {
                         openMeeting(item.edition)
                     }

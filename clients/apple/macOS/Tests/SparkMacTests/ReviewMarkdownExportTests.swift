@@ -31,7 +31,7 @@ struct ReviewMarkdownExportTests {
             try LibraryWriter.write(source, path: path, text: text)
         }
         let plan = try ReviewMarkdownExport(article: item, journal: journal, source: source, folder: folder)
-        #expect(plan.confirmation.contains("2 条本机私人划线与批注"))
+        #expect(plan.confirmation.contains("2条本机私人划线与批注"))
         #expect(plan.confirmation.contains("不含附件"))
         #expect(plan.confirmation.contains(plan.url.path))
         let selectedFolder = try LibraryLocation(folder)

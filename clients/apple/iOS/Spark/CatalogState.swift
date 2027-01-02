@@ -156,11 +156,11 @@ enum CatalogKind: String, Hashable, Codable {
     func count(_ count: Int, locale: Locale, groups: Bool, more: Bool = false) -> String {
         let n = count.formatted() + (more ? "+" : "")
         switch (self, groups) {
-        case (.podcast, true): return catalogWords(locale, "\(n) 档节目", "\(n) shows")
-        case (.podcast, false): return catalogWords(locale, "\(n) 期", "\(n) episodes")
-        case (.meeting, true): return catalogWords(locale, "\(n) 场会议", "\(n) conferences")
-        case (.information, true): return catalogWords(locale, "\(n) 个订阅源", "\(n) sources")
-        default: return catalogWords(locale, "\(n) 篇", "\(n) articles")
+        case (.podcast, true): return catalogWords(locale, "\(n)档节目", "\(n) shows")
+        case (.podcast, false): return catalogWords(locale, "\(n)期", "\(n) episodes")
+        case (.meeting, true): return catalogWords(locale, "\(n)场会议", "\(n) conferences")
+        case (.information, true): return catalogWords(locale, "\(n)个订阅源", "\(n) sources")
+        default: return catalogWords(locale, "\(n)篇", "\(n) articles")
         }
     }
 }

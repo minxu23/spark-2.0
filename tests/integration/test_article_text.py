@@ -63,7 +63,7 @@ class ArticleTextTests(unittest.TestCase):
         <div class="caption" id="caption-30d32ded-091f-4e2d-bf5b-0ad21ede66e3">图注一</div><div id="x-0ad21ede">图注二</div>
         <div id="ad-300x250">立即购买</div><form class="rate"><p>给文章评分</p></form>
         <article class="card"><h3><a href="/2">别的文章</a></h3><p>摘要。</p></article></article>"""
-        self.assertEqual(paragraphs(page), ["版本 0.5 发布"] + BODY + ["图注一", "图注二"])
+        self.assertEqual(paragraphs(page), ["版本0.5发布"] + BODY + ["图注一", "图注二"])
 
     def test_structures_of_real_pages(self):
         for name, (_, title, kept, left) in PAGES.items():

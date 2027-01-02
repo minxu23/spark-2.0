@@ -174,7 +174,7 @@ struct CatalogMediaShelf: View {
 
     private var scopeTitle: String {
         if kind == .meeting {
-            return options.year.map { words("\($0) 年", String($0)) } ?? words("全部年份", "All years")
+            return options.year.map { words("\($0)年", String($0)) } ?? words("全部年份", "All years")
         }
         if options.scope != .all { return options.scope.title(locale) }
         if let topic = options.topic { return topic }

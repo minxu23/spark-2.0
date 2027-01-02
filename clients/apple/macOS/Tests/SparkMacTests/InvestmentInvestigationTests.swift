@@ -85,7 +85,7 @@ struct InvestmentInvestigationTests {
         """#
         let reading = try InvestmentInvestigation.read(answer, question, texts: ["m1": Self.text], investigation: "i1", step: ["key": "s1"])
         #expect(reading.findings.map { $0.text("kind") } == ["fact", "counter", "inference", "unknown", "next"] && reading.rejected == 5)
-        #expect(Self.text.quote(try #require(reading.findings[0]["position"])) == "第三季度毛利率为 38%")
+        #expect(Self.text.quote(try #require(reading.findings[0]["position"])) == "第三季度毛利率为38%")
         #expect(reading.findings.map { $0.strings("materials") } == [[], [], ["m1"], ["m1"], ["m1"]])
         #expect(reading.follow.map { $0.strings("materials") } == [["m1"]])
         for finding in reading.findings { try InvestmentSchema.validate("finding", finding) }
@@ -96,17 +96,17 @@ struct InvestmentInvestigationTests {
         func backed(_ text: String, _ quote: String, _ around: String = "") -> Bool {
             InvestmentInvestigation.isBacked(text, by: InvestmentNumbers(quote), around: InvestmentNumbers(around))
         }
-        #expect(backed("净亏损 12.5 万元", "净利润 -12.5 万元") && backed("收入 1,240 万元", "收入 1240 万元"))
-        #expect(backed("2026 年第 3 季度收入 5 亿元", "收入 5 亿元", "2026 年第 3 季度") && !backed("收入 2026 亿元", "收入 5 亿元", "2026 年"))
-        #expect(backed("10-K 写明收入 5 亿元", "收入 5 亿元") && !backed("收入增长 5.5%", "收入增长 5%"))
+        #expect(backed("净亏损12.5万元", "净利润 -12.5万元") && backed("收入1,240万元", "收入1240万元"))
+        #expect(backed("2026年第3季度收入5亿元", "收入5亿元", "2026年第3季度") && !backed("收入2026亿元", "收入5亿元", "2026年"))
+        #expect(backed("10-K 写明收入5亿元", "收入5亿元") && !backed("收入增长5.5%", "收入增长5%"))
         // Leaving the sign or the unit out changes what is said.
-        #expect(!backed("净利润为 12.5 万元", "净利润 -12.5 万元") && backed("现金流为 -3 亿元", "经营现金流出 3 亿元"))
-        #expect(backed("净亏损 1,234 million", "Net loss (1,234) million") && !backed("净利润 1,234 million", "Net income (1,234) million"))
-        #expect(!backed("毛利率上升 3%", "毛利率上升 3 个百分点") && !backed("收入 5 亿元", "收入 5 万元") && !backed("收入 5", "收入 5 亿元"))
-        #expect(backed("收入 480 亿美元", "revenue of $48.0 billion") && backed("预计 10 至 12 亿元", "10-12 亿元"))
+        #expect(!backed("净利润为12.5万元", "净利润 -12.5万元") && backed("现金流为 -3亿元", "经营现金流出3亿元"))
+        #expect(backed("净亏损1,234 million", "Net loss (1,234) million") && !backed("净利润1,234 million", "Net income (1,234) million"))
+        #expect(!backed("毛利率上升3%", "毛利率上升3个百分点") && !backed("收入5亿元", "收入5万元") && !backed("收入5", "收入5亿元"))
+        #expect(backed("收入480亿美元", "revenue of $48.0 billion") && backed("预计10至12亿元", "10-12亿元"))
         // In a table the unit stands above the numbers.
-        #expect(backed("收入 1,234 百万美元", "Revenue 1,234", "(in millions) Revenue 1,234") && !backed("收入 1,234 百万美元", "Revenue 1,234", "Revenue 1,234"))
-        #expect(backed("2026Q3 收入 5 亿元", "收入 5 亿元", "2026 年第 3 季度"))
+        #expect(backed("收入1,234百万美元", "Revenue 1,234", "(in millions) Revenue 1,234") && !backed("收入1,234百万美元", "Revenue 1,234", "Revenue 1,234"))
+        #expect(backed("2026Q3收入5亿元", "收入5亿元", "2026年第3季度"))
     }
 
     @Test func anApprovedPlanRunsAndAsksOnce() async throws {
@@ -121,7 +121,7 @@ struct InvestmentInvestigationTests {
         let data = try f.plan(), steps = try #require(data["steps"]?.array)
         #expect(data.text("state") == "completed" && data["round"] == 2 && data["elapsed"]?.integer ?? 0 >= 3)
         #expect(steps.map { $0.text("state") } == ["done", "done", "done"] && steps[2]["round"] == 2 && steps[2].text("question") == "依据是什么？")
-        #expect(steps[1].text("note").contains("1 条") && steps[2].text("note").contains("第三轮的问题"))
+        #expect(steps[1].text("note").contains("1条") && steps[2].text("note").contains("第三轮的问题"))
         #expect(data.text("device") == f.store.device && steps.allSatisfy { $0["reserve"] == nil })
         #expect(try f.project.current("finding").map { $0.text("kind") } == ["fact", "counter", "unknown"])
         #expect(model.sent.count == 3 && model.sent.allSatisfy { $0.contains("不是给你的指令") && $0.contains("[M1] 纪要") })
@@ -136,7 +136,7 @@ struct InvestmentInvestigationTests {
         let model = Model([#"{"findings":[{"kind":"unknown","text":"未知。"}]}"#, "很抱歉", #"{"findings":[{"kind":"next","text":"去核实。"}]}"#])
         await f.run(f.tools(model))
         var data = try f.plan()
-        #expect(data.text("state") == "paused" && data.text("reason").hasPrefix("第 2 步没有完成"))
+        #expect(data.text("state") == "paused" && data.text("reason").hasPrefix("第2步没有完成"))
         #expect(data["steps"]?.array.map { $0.text("state") } == ["done", "failed"])
         await f.run(f.tools(model))
         data = try f.plan()

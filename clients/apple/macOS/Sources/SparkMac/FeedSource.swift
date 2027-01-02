@@ -12,7 +12,7 @@ enum FeedSource {
     struct IncompleteArticles: Error {
         let entries:[FeedParser.Entry]
         let failures:Int
-        var message:String {"有 \(failures) 篇网页正文读取失败，可重新刷新。"}
+        var message:String {"有\(failures)篇网页正文读取失败，可重新刷新。"}
     }
 
     static func legacy(_ data:Data,location:LibraryLocation,explicit:Bool=false) throws -> [Subscription] {

@@ -35,11 +35,11 @@ struct CloudAccountPanel: View {
             if let status {
                 if status.deletionState == "active" {
                     Text("导出个人资料").font(.headline)
-                    Text("包含本人未归档的 Markdown 正文和已完成节目的小结、文稿与要点。附件、音视频、原始字幕、私人批注和他人分享的资料不在包内。最多 1,000 份，合计 8 MiB。")
+                    Text("包含本人未归档的 Markdown 正文和已完成节目的小结、文稿与要点。附件、音视频、原始字幕、私人批注和他人分享的资料不在包内。最多1,000份，合计8 MiB。")
                     Button("保存 ZIP…") { start { try await export() } }
                     Divider()
                     Text("申请注销").font(.headline)
-                    Text("申请后立即停止账号业务并取消未完成任务。30 天内可撤回，已取消的任务不会自动重跑。到期后冻结账号，后续由管理员处理，不自动清除数据。")
+                    Text("申请后立即停止账号业务并取消未完成任务。30天内可撤回，已取消的任务不会自动重跑。到期后冻结账号，后续由管理员处理，不自动清除数据。")
                     if confirming {
                         SecureField("重新输入此账号的主凭据", text: $credential)
                         HStack {
@@ -58,7 +58,7 @@ struct CloudAccountPanel: View {
                     }
                 } else if status.deletionState == "pending" {
                     let date = Date(timeIntervalSince1970: Double(status.deletionDueAt))
-                    Text("注销等待中 · 可在 \(date.formatted()) 前撤回。")
+                    Text("注销等待中 · 可在\(date.formatted())前撤回。")
                     Button("撤回注销申请") {
                         start { statusUpdate(try await link.api.call("account_delete_cancel")) }
                     }
@@ -117,6 +117,6 @@ struct CloudAccountPanel: View {
         let bytes = try archive.validated()
         try Task.checkCancellation()
         try bytes.write(to: url, options: .withoutOverwriting)
-        feedback = "已保存 \(archive.documents) 篇资料和 \(archive.programs) 期节目。"
+        feedback = "已保存\(archive.documents)篇资料和\(archive.programs)期节目。"
     }
 }

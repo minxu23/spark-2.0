@@ -138,7 +138,7 @@ enum ModelUsage {
                 row.status = response.1
                 var estimate: Decimal?
                 if let input, let output {
-                    row.tokens = "输入 \(input) · 输出 \(output)"
+                    row.tokens = "输入\(input) · 输出\(output)"
                     if let rate, input + output > 0,
                        let creation = count(usage["cache_creation_input_tokens"] ?? 0),
                        let read = count(usage["cache_read_input_tokens"] ?? 0) {
@@ -251,11 +251,11 @@ struct UsagePanel: View {
                     }.labelsHidden().secondaryPicker().frame(width:116)
                     Button("刷新", action: reload).fixedSize()
                 }
-                Text("\(rows.count) 次调用 · 已知费用及预留 $\(String(describing: total)) · 金额未知 \(unknown) 次")
+                Text("\(rows.count)次调用 · 已知费用及预留 $\(String(describing: total)) · 金额未知\(unknown)次")
                     .foregroundStyle(Theme.accent)
                 HStack {
                     Text("月预算（美元）").fixedSize()
-                    TextField("月预算", text: $budget, prompt:Text("留空不限，0 停用云端")).labelsHidden().textFieldStyle(.roundedBorder)
+                    TextField("月预算", text: $budget, prompt:Text("留空不限，0停用云端")).labelsHidden().textFieldStyle(.roundedBorder)
                     Button("保存预算") {
                         save { ledger in
                             if budget.isEmpty { ledger.limit = nil }
@@ -264,7 +264,7 @@ struct UsagePanel: View {
                         }
                     }
                 }
-                Text("上限每月沿用。按请求字节数加 64 和最大输出量预留，实际收费可能超出估算。启用上限后，缺价或当月有未知金额时暂停云端调用。")
+                Text("上限每月沿用。按请求字节数加64和最大输出量预留，实际收费可能超出估算。启用上限后，缺价或当月有未知金额时暂停云端调用。")
                     .font(.caption).foregroundStyle(Theme.muted)
                 Divider()
                 DisclosureGroup("自定义单价 · 美元 / 百万 token") {
@@ -306,10 +306,10 @@ struct UsagePanel: View {
                         Text(key).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         let subtotal = entries.compactMap(\.amount).reduce(Decimal.zero,+)
-                        Text("\(entries.count) 次 · " + (entries.contains { $0.amount == nil } ? "部分费用未知" : "$\(subtotal)"))
+                        Text("\(entries.count)次 · " + (entries.contains { $0.amount == nil } ? "部分费用未知" : "$\(subtotal)"))
                     }.font(.callout)
                 }
-                DisclosureGroup("最近 30 次调用") {
+                DisclosureGroup("最近30次调用") {
                 ForEach(rows.suffix(30).reversed()) { row in
                     VStack(alignment: .leading) {
                         Text(row.key + " · " + (row.amount.map { "$\($0)" } ?? "金额未知"))

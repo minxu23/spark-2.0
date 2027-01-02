@@ -200,7 +200,7 @@ struct RouterAcceptanceTests {
         let moons = "托马斯：我们把 29 个木制月亮漆成蓝色。"
         #expect(Self.matchesPodcastPairOrder(stars, moons))
         #expect(!Self.matchesPodcastPairOrder(moons, stars))
-        #expect(!Self.matchesPodcastPairOrder("米拉：我们贴了 117 颗纸星星。", moons))
+        #expect(!Self.matchesPodcastPairOrder("米拉：我们贴了117颗纸星星。", moons))
     }
 
     @Test @MainActor func rejectsPodcastInputOutsideFixture() throws {

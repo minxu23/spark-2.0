@@ -70,7 +70,7 @@ struct WelcomeView: View {
             Group {
                 Text("把资料加入书架").font(.system(size:narrow ? 23 : 26,weight:.bold)).padding(.bottom,14)
                 Text(connected
-                     ? "已连接 \(session.workspace.services.map(\.name).formatted(.list(type: .and)))。可以直接进入，也可以继续添加来源。"
+                     ? "已连接\(session.workspace.services.map(\.name).formatted(.list(type: .and)))。可以直接进入，也可以继续添加来源。"
                      : "先添加一个来源，以后可以在同一个书架里查找所有资料。")
                     .font(.system(size:14)).foregroundStyle(Theme.muted).padding(.bottom,14)
                 Button { session.choose() } label: {
@@ -233,14 +233,14 @@ private struct LibraryScanSummary: View {
         VStack(alignment: .leading, spacing: 7) {
             Text(verbatim: preview.location.folder.path)
                 .textSelection(.enabled).lineLimit(3).truncationMode(.middle)
-            Text("\(preview.files.count) 篇 Markdown · \(preview.assets.count) 个支持的附件")
+            Text("\(preview.files.count)篇 Markdown · \(preview.assets.count)个支持的附件")
                 .accessibilityIdentifier("library.scan.count")
             if preview.attachments > preview.assets.count {
-                Text("另有 \(preview.attachments - preview.assets.count) 个未列入附件清单的文件")
+                Text("另有\(preview.attachments - preview.assets.count)个未列入附件清单的文件")
                     .foregroundStyle(Theme.muted)
             }
             if preview.skipped > 0 {
-                Text("扫描跳过 \(preview.skipped) 项").foregroundStyle(Theme.muted)
+                Text("扫描跳过\(preview.skipped)项").foregroundStyle(Theme.muted)
             }
             Text("索引位置　只在内存里，不写入磁盘")
                 .font(.caption).foregroundStyle(Theme.muted).textSelection(.enabled)
@@ -341,8 +341,8 @@ private struct LibraryMigrationCheck: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(report.missing.isEmpty
                      ? "已检查的本机附件引用均可在扫描清单中找到。"
-                     : "\(report.missing.count) 个本机附件引用在扫描清单中找不到，原引用将保留。")
-                if report.skipped > 0 { Text("读取阶段累计跳过或报告异常 \(report.skipped) 项。") }
+                     : "\(report.missing.count)个本机附件引用在扫描清单中找不到，原引用将保留。")
+                if report.skipped > 0 { Text("读取阶段累计跳过或报告异常\(report.skipped)项。") }
                 if !report.missing.isEmpty {
                     DisclosureGroup("查看引用清单") {
                         ForEach(report.missing, id: \.self) { reference in

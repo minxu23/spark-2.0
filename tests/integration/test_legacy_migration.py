@@ -59,10 +59,10 @@ class LegacyMigration(unittest.TestCase):
 
     def test_history(self):
         before = self.source.read_bytes(), self.db.read_bytes()
-        self.assertIn('新增 4', self.cli())
+        self.assertIn('新增4', self.cli())
         self.assertEqual(before, (self.source.read_bytes(), self.db.read_bytes()))
-        self.assertIn('新增 4', self.cli('--apply'))
-        self.assertIn('新增 0', self.cli('--apply'))
+        self.assertIn('新增4', self.cli('--apply'))
+        self.assertIn('新增0', self.cli('--apply'))
         self.assertEqual(before[0], self.source.read_bytes())
         self.assertEqual(self.dst.execute("""SELECT source_kind,title,text,created,withdrawn
             FROM legacy_publications WHERE author='m' AND nickname='小云' ORDER BY created""").fetchall(),
@@ -105,7 +105,7 @@ class LegacyMigration(unittest.TestCase):
         self.src.executemany("INSERT INTO public_notes VALUES(?, 'a','old.md','note','public','','正文',10,9)",
                              [(str(i),) for i in range(100,160)])
         self.src.commit()
-        self.assertIn('新增 64', self.cli(member='owner'))
+        self.assertIn('新增64', self.cli(member='owner'))
         self.cli('--apply', member='owner')
         space = Workspace(self.db, 'cloud')
         def call(op, **kw):

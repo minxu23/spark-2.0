@@ -274,7 +274,7 @@ enum OfflineCapture {
     let text: String
     let missing: Int
     var notice: String? {
-      missing > 0 ? "有 \(missing) 张正文图片没有保存到本地，已保留原地址。" : nil
+      missing > 0 ? "有\(missing)张正文图片没有保存到本地，已保留原地址。" : nil
     }
   }
 
@@ -476,7 +476,7 @@ enum OfflineCapture {
         abstract = "## 原文摘要\n\n" + String(match.1) + "\n\n"
       }
       if text.utf8.count + body.utf8.count > 4_000_000 { break }
-      text += "## 第 \(page+1) 页\n\n" + body + "\n\n"
+      text += "## 第\(page+1)页\n\n" + body + "\n\n"
     }
     let embedded = (pdf.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let title = embedded.isEmpty ? PaperTitle.cover(pdf.page(at: 0)) ?? "" : embedded

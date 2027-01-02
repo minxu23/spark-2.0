@@ -44,15 +44,15 @@ struct InvestmentWorthTests {
         #expect(items.comparison("v2") == .first && items.comparison("v1") == .method && items.comparison("v4") == .currency)
         #expect(try items.comparison("v3") == .difference(#require(Decimal(string: "200.2")), since: "2026-03-31"))
         func says(_ index: Int) -> String? { items.compared(items.valuations[index]) }
-        #expect(says(0) == "换了估价方法，不比较" && says(2) == "比 2026-03-31 多 200.2 CNY" && says(3) == "和上一次的币种不同，不比较" && says(4)?.contains("没有变化") == true && says(1) == nil)
-        #expect(items.remaining == "未收回 150 USD（2026-07-31，最近一轮价格）")
+        #expect(says(0) == "换了估价方法，不比较" && says(2) == "比2026-03-31多200.2 CNY" && says(3) == "和上一次的币种不同，不比较" && says(4)?.contains("没有变化") == true && says(1) == nil)
+        #expect(items.remaining == "未收回150 USD（2026-07-31，最近一轮价格）")
     }
 
     @Test func returnedCashIsAddedUpPerCurrencyAndNeverToTheValue() throws {
         var items = Self.worth(("2026-06-30", "100", "CNY", "market"))
         items.proceeds = [.init(id: "c1", date: "2026-01-01", amount: "999999999999999.9999", currency: "CNY"), .init(id: "c2", date: "2026-02-01", amount: "0.0001", currency: "CNY"),
                           .init(id: "c3", date: "2026-03-01", amount: "0.1", currency: "USD"), .init(id: "c4", date: "2026-03-01", amount: "0.2", currency: "USD")]
-        #expect(items.received == "已收回 1,000,000,000,000,000 CNY，0.3 USD" && items.remaining == "未收回 100 CNY（2026-06-30，市场价格）")
+        #expect(items.received == "已收回1,000,000,000,000,000 CNY，0.3 USD" && items.remaining == "未收回100 CNY（2026-06-30，市场价格）")
         #expect(items.returned.map(\.id) == ["c4", "c3", "c2", "c1"])
     }
 

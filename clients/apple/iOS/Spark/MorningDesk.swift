@@ -303,8 +303,8 @@ struct MorningBulletin {
         let missing = checks.filter { !$0.complete }
         if let failed = missing.first(where: \.failed), report?.studyPending.isEmpty != false {
             let last = failed.checked.map { "，上次成功检查于" + $0.dayWords + " " + $0.clockWords } ?? ""
-            return Self(state: "检查未完成", title: "还有\(missing.count) 个来源未能检查",
-                        detail: "已核对 \(checks.count - missing.count) 个来源。\(failed.title) 暂时无法检查\(last)。",
+            return Self(state: "检查未完成", title: "还有\(missing.count)个来源未能检查",
+                        detail: "已核对\(checks.count - missing.count)个来源。\(failed.title)暂时无法检查\(last)。",
                         action: "补查来源")
         }
         if let report {
@@ -327,7 +327,7 @@ struct MorningBulletin {
             }
             if !active.isEmpty {
                 let count = active.count
-                let state = desk.preferences.seen.contains(id) ? "已阅 · 待复核" : (count == 1 ? "一项判断待复核" : "\(count) 项判断待复核")
+                let state = desk.preferences.seen.contains(id) ? "已阅 · 待复核" : (count == 1 ? "一项判断待复核" : "\(count)项判断待复核")
                 return Self(state: state, title: report.morningTitle, detail: report.morningSummary,
                             action: "查看变化", route: .change, showWatch: true)
             }
@@ -339,20 +339,20 @@ struct MorningBulletin {
             }
             if let reviewed = latest.max(by: { $0.date < $1.date }), Calendar.current.isDateInToday(reviewed.date) {
                 let revisions = decisions.filter { $0.claim == reviewed.claim && $0.action == .revise }
-                return Self(state: "已复核 · 第 \(revisions.count + 1) 版", title: report.morningTitle,
+                return Self(state: "已复核 · 第\(revisions.count + 1)版", title: report.morningTitle,
                             detail: revisions.last?.text ?? report.studyLead, action: "查看复核结果",
                             route: .change, history: true, showWatch: true)
             }
             if let group = report.groupedSources.first, Calendar.current.isDateInToday(report.created) {
                 return Self(state: "已归并", title: "同一观测只计一次",
-                            detail: "有 \(group.count) 份资料引用了同一观测。各篇原文仍可分开阅读。", action: "查看归并记录", route: .receipt)
+                            detail: "有\(group.count)份资料引用了同一观测。各篇原文仍可分开阅读。", action: "查看归并记录", route: .receipt)
             }
         }
         if let last = checks.compactMap(\.checked).max(), missing.isEmpty,
            report?.openQuestion == nil, feeds?.progress == nil, feeds?.problem == nil,
            feeds?.feeds.contains(where: { $0.arrived.map { Calendar.current.isDateInToday($0) } == true }) != true {
             return Self(state: "已检查", title: "关注的来源暂无更新",
-                        detail: "\(last.clockWords) 已查完 \(checks.count) 个来源，今天没有新收录。", action: "查看检查记录")
+                        detail: "\(last.clockWords)已查完\(checks.count)个来源，今天没有新收录。", action: "查看检查记录")
         }
         return nil
     }

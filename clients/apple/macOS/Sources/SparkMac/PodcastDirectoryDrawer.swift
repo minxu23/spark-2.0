@@ -73,7 +73,7 @@ struct PodcastDirectoryDrawer: View {
                 Text("我的节目").font(.system(size: 18, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("\(count) 档").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text("\(count)档").font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
 
             HStack(spacing: 8) {
@@ -94,7 +94,7 @@ struct PodcastDirectoryDrawer: View {
             HStack {
                 MediaShelfFilter(field: .topic, values: topics, selection: topic) { topic = $0 }
                 Spacer()
-                Text("已固定 \(ws.catalog.shows.count)/4")
+                Text("已固定\(ws.catalog.shows.count)/4")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
 
@@ -120,7 +120,7 @@ struct PodcastDirectoryDrawer: View {
         let pinned = ws.catalog.shows.contains(name)
         let canPin = pinned || ws.catalog.shows.count < 4
         let action = pinned ? "取消固定" : "固定节目"
-        let count = "\(episodes.count) 期"
+        let count = "\(episodes.count)期"
         return HStack(spacing: 4) {
             Button {
                 close()
@@ -156,7 +156,7 @@ struct PodcastDirectoryDrawer: View {
             }
             .buttonStyle(.plain)
             .disabled(!canPin)
-            .help(canPin ? action : "最多固定 4 档节目")
+            .help(canPin ? action : "最多固定4档节目")
             .accessibilityLabel("\(action) \(name)")
         }
     }

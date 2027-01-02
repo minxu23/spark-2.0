@@ -108,7 +108,7 @@ struct BrainProvenance: View {
     var body: some View {
         DisclosureGroup("证据去向与原始观测") {
             if let trace = item.trace {
-                Text("候选 \(trace.windows.count) 段 · 精读保留 \(trace.retained.count) 段 · 最终引用 \(numbers.count) 段")
+                Text("候选\(trace.windows.count)段 · 精读保留\(trace.retained.count)段 · 最终引用\(numbers.count)段")
                 DisclosureGroup("查看全部原段的去向") {
                     ScrollView {
                         LazyVStack(alignment:.leading) {
@@ -129,13 +129,13 @@ struct BrainProvenance: View {
                     }.frame(maxHeight:250)
                 }
                 if let selection = trace.selection {
-                    Text("\(selection.rounds.count) 轮 · 初选 \(selection.selected.count) 篇 · \(selection.stop)")
+                    Text("\(selection.rounds.count)轮 · 初选\(selection.selected.count)篇 · \(selection.stop)")
                     if selection.refinedAfterSelection == true { Text("选材后补充过研究条件，本次保留原检索范围。") }
                     if let final = selection.approved {
-                        Text("确认 \(final.count) 篇 · 移出 \(Set(selection.selected).subtracting(final).count) 篇 · 补入 \(Set(final).subtracting(selection.selected).count) 篇")
+                        Text("确认\(final.count)篇 · 移出\(Set(selection.selected).subtracting(final).count)篇 · 补入\(Set(final).subtracting(selection.selected).count)篇")
                     }
                     if let scanned = selection.scanned, let indexed = selection.indexed {
-                        Text("扫描 \(scanned) 篇 · 索引 \(indexed) 篇 · 调用 \(selection.calls ?? 0)/\(selection.callLimit ?? 0)")
+                        Text("扫描\(scanned)篇 · 索引\(indexed)篇 · 调用\(selection.calls ?? 0)/\(selection.callLimit ?? 0)")
                     }
                     DisclosureGroup("必答点与待核对照") {
                         Text(verbatim:(selection.questions+(selection.counterQuestions ?? [])).joined(separator:"\n"))

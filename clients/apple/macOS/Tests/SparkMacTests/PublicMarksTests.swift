@@ -149,9 +149,9 @@ struct PublicMarksTests {
         composer.showPreview()
         #expect(await composer.publish(on: link) == .published)
         let body = try #require(try await stub.bodies("publication_publish").first)
-        #expect(body["text"] as? String == "甲\n\n乙\n\n［图片 1］\n\n丙［图片 2］")
+        #expect(body["text"] as? String == "甲\n\n乙\n\n［图片1］\n\n丙［图片2］")
         #expect(body["pictures"] as? [String] == ["1.png", "2.png"])
-        #expect(PublicPlaces.parts("甲［图片 1］乙［图片 7］", count: 2) == [.text("甲"), .picture("1"), .text("乙［图片 7］")])
+        #expect(PublicPlaces.parts("甲［图片1］乙［图片7］", count: 2) == [.text("甲"), .picture("1"), .text("乙［图片7］")])
     }
 
     /// The service lists pictures without a place too, such as one that only a private note shows.

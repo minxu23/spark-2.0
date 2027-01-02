@@ -251,7 +251,7 @@ struct OrganizationSheet: View {
       }
       TextField(action == "改标签名" ? "现在的标签名" : "输入关键词查找全库，留空仅使用本次选材", text: $query)
       HStack {
-        Text(action == "改标签名" ? "全库带「\(query)」的 \(items.count) 篇都会改" : "预览 · 已选 \(apply.count) / \(items.count)")
+        Text(action == "改标签名" ? "全库带「\(query)」的\(items.count)篇都会改" : "预览 · 已选\(apply.count) / \(items.count)")
         Spacer()
         if action != "改标签名" {
           Button("全选结果") { chosen = ids }
@@ -274,7 +274,7 @@ struct OrganizationSheet: View {
       if let last = jobs.organization.history.first {
         DisclosureGroup("最近操作 · \(last.action)") {
           ForEach(jobs.organization.history.prefix(4)) { c in
-            let count = c.aliasEdits.map { "\($0.count) 个别名" } ?? "\(c.before.count+c.previousStars.count+(c.previousLater?.count ?? 0)) 篇"
+            let count = c.aliasEdits.map { "\($0.count)个别名" } ?? "\(c.before.count+c.previousStars.count+(c.previousLater?.count ?? 0))篇"
             Text(c.date.formatted() + "　" + c.action + "　" + count)
           }
         }
@@ -282,7 +282,7 @@ struct OrganizationSheet: View {
       HStack {
         Button("撤销上次整理") { ws.undoOrganization() }.disabled(jobs.organization.history.isEmpty)
         Spacer()
-        Button(action == "改标签名" ? "确认改名…" : "确认\(action) \(apply.count) 篇…") { confirm = true }.buttonStyle(.borderedProminent)
+        Button(action == "改标签名" ? "确认改名…" : "确认\(action) \(apply.count)篇…") { confirm = true }.buttonStyle(.borderedProminent)
           .disabled(
             asking != nil || action == "改标签名"
               ? items.isEmpty || newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -301,7 +301,7 @@ struct OrganizationSheet: View {
         }
       }
       .confirmationDialog(
-        action == "改标签名" ? "把全库 \(items.count) 篇的标签「\(query)」改名为「\(newName)」？" : "对所选 \(apply.count) 篇执行「\(action)」？", isPresented: $confirm
+        action == "改标签名" ? "把全库\(items.count)篇的标签「\(query)」改名为「\(newName)」？" : "对所选\(apply.count)篇执行「\(action)」？", isPresented: $confirm
       ) {
         Button("执行") {
           if action == "改标签名" {
@@ -354,7 +354,7 @@ struct OrganizationSheet: View {
     guard request.action != "改标签名" else {
       source = ""
       let count = ws.articles.filter { $0.tags.contains(request.words) }.count
-      answer = request.source.isEmpty ? "改名对全库生效，共 \(count) 篇。" : "标签改名只能对全库做，不能只改一个来源。共 \(count) 篇。"
+      answer = request.source.isEmpty ? "改名对全库生效，共\(count)篇。" : "标签改名只能对全库做，不能只改一个来源。共\(count)篇。"
       return
     }
     guard let named = OrganizeRequest.resolve(request.source, among: orderedUnique(ws.articles.map(\.source))) else {
@@ -364,6 +364,6 @@ struct OrganizationSheet: View {
     source = named
     let found = ws.articles.filter { OrganizeRequest.matches($0, words: request.words, source: named, selection: ws.selection) }
     chosen = Set(found.map(\.id))
-    answer = found.isEmpty ? "没有找到符合的文章。可以改一下关键词。" : "找到 \(found.count) 篇，核对后再确认。"
+    answer = found.isEmpty ? "没有找到符合的文章。可以改一下关键词。" : "找到\(found.count)篇，核对后再确认。"
   }
 }

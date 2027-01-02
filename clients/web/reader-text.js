@@ -186,7 +186,7 @@ globalThis.createReaderText = () => {
             const mark = make("sup", "", notes.has(value) ? undefined : raw);
             if (notes.has(value)) {
               const jump = make("button", "", shown);
-              for (const [key, entry] of [["type", "button"], ["data-action", "reader-footnote"], ["data-value", notes.get(value)], ["aria-label", `查看注释 ${shown}`]]) {
+              for (const [key, entry] of [["type", "button"], ["data-action", "reader-footnote"], ["data-value", notes.get(value)], ["aria-label", `查看注释${shown}`]]) {
                 jump.setAttribute(key, String(entry));
               }
               mark.append(jump);
@@ -354,7 +354,7 @@ globalThis.createReaderText = () => {
     if (!Object.keys(found).length) return null;
     const day = value => {
       const [, y, month, date] = /^(\d{4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})/.exec(value ?? "") ?? [];
-      return y ? `${Number(y) === year ? "" : y + " 年 "}${Number(month)} 月 ${Number(date)} 日` : value;
+      return y ? `${Number(y) === year ? "" : y + "年"}${Number(month)}月${Number(date)}日` : value;
     };
     const [, name, address] = /^\[([^\]]*)\]\(<?(https?:\/\/[^\s>)]+)>?\)$/.exec(found.来源 ?? "") ?? [];
     const [, bare, host] = /^<?(https?:\/\/([^\/\s>?#]+)[^\s>]*)>?$/.exec(found.来源 ?? "") ?? [];

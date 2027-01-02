@@ -180,7 +180,7 @@ private struct KeyEntry: View {
                 .help("按密钥文件、环境变量的顺序检查来源。")
             }
         case .file:
-            detail("密钥以明文保存在 \(store.fileLabel)。" + (service == .compatible ? "仅供当前接口使用。" : "与 Spark 1.0 共用。"))
+            detail("密钥以明文保存在 \(store.fileLabel)。" + (service == .compatible ? "仅供当前接口使用。" : "与 Spark 1.0共用。"))
         case .environment:
             detail("读取环境变量 \(store.environmentName)。此处只读。")
         case .keychain:
@@ -218,7 +218,7 @@ private struct KeyEntry: View {
                 }
                 Button("取消", role:.cancel) {}
             } message: {
-                Text("文件将移到废纸篓。使用该文件的 Spark 1.0 也会受影响。")
+                Text("文件将移到废纸篓。使用该文件的 Spark 1.0也会受影响。")
             }
             if !status.isEmpty { detail(status) }
         }

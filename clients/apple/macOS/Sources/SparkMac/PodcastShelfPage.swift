@@ -24,7 +24,7 @@ extension ShelfPage {
                 scrolling {
                     HStack {
                         link("‹　返回单集") { change { $0.mode = "首页" } }
-                        Text("\(names.count) 档节目").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                        Text("\(names.count)档节目").font(.system(size: 12)).foregroundStyle(Theme.muted)
                         Spacer()
                         MediaShelfFilter(field: .topic, values: topics, selection: view.group) { topic in
                             change { $0.group = topic }
@@ -36,7 +36,7 @@ extension ShelfPage {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 137, maximum: 168), spacing: 22)], alignment: .leading, spacing: 28) {
                         ForEach(Array(ordered.prefix(view.limit)), id: \.self) { name in
                             if let entries = shelf.groups[name] {
-                                showTile(name, episodes: entries, "\(entries.count) 期").id(name)
+                                showTile(name, episodes: entries, "\(entries.count)期").id(name)
                             }
                         }
                     }.frame(maxWidth: 960, alignment: .leading).scrollTargetLayout()
@@ -64,7 +64,7 @@ extension ShelfPage {
                         more(list.count, "期")
                     }
                     if !extras.isEmpty {
-                        heading(ws.shelfQuery.isEmpty ? "主题综述" : "总结与综述", "\(extras.count) 篇") { EmptyView() }.padding(.top, 26)
+                        heading(ws.shelfQuery.isEmpty ? "主题综述" : "总结与综述", "\(extras.count)篇") { EmptyView() }.padding(.top, 26)
                         ForEach(extras) { item in PodcastEpisodeRow(ws: ws, item: item, previewItems: extras).id(item.id) }
                     }
                 } rail: {
@@ -114,7 +114,7 @@ extension ShelfPage {
                 ShowArt(ws: ws, name: item.showName, episodes: episodes, permanent: true).frame(width: 82, height: 82)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(item.showName).font(.system(size: 24, weight: .bold))
-                    Text(item.shelfSubject + "　·　共 \(episodes.count) 期").foregroundStyle(Theme.muted)
+                    Text(item.shelfSubject + "　·　共\(episodes.count)期").foregroundStyle(Theme.muted)
                 }
             }
         }.padding(.bottom, 24)
@@ -123,7 +123,7 @@ extension ShelfPage {
     private func podcastFeedHeading(count: Int, selected: Bool) -> some View {
         let isSearch = !ws.shelfQuery.isEmpty
         let filtered = !view.group.isEmpty || !["", "未读"].contains(view.status) || ws.place != "全部" || ws.ownership != "全部"
-        let title = selected || view.mode == "单集" ? "\(count) 期单集" :
+        let title = selected || view.mode == "单集" ? "\(count)期单集" :
             isSearch ? "搜索结果" : !view.group.isEmpty ? view.group : "最近更新"
         return HStack(spacing: 10) {
             if !selected && (filtered || isSearch || view.mode != "首页") {
@@ -205,7 +205,7 @@ extension ShelfPage {
             HStack {
                 Text("我的节目").font(.system(size: 18, weight: .bold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("全部 \(shelf.groups.count) 档") { showPodcastDirectory() }
+                Button("全部\(shelf.groups.count)档") { showPodcastDirectory() }
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(prefs.accent)
             }.frame(height: 30).padding(.bottom, 16)
             if !shelf.featured.isEmpty {
@@ -221,7 +221,7 @@ extension ShelfPage {
                 ForEach(shelf.featured, id: \.self) { name in
                     if let entries = shelf.groups[name], let article = entries.first {
                         let count = shelf.recentUnread[name, default: 0]
-                        showTile(name, episodes: entries, count > 0 ? "\(count) 期未读" : article.podcastDateLabel)
+                        showTile(name, episodes: entries, count > 0 ? "\(count)期未读" : article.podcastDateLabel)
                     }
                 }
             }
@@ -229,14 +229,14 @@ extension ShelfPage {
                 HStack {
                     Text("其他更新").fontWeight(.semibold)
                     Spacer()
-                    Text("近 7 天未读").foregroundStyle(Theme.muted)
+                    Text("近7天未读").foregroundStyle(Theme.muted)
                 }.font(.system(size: 13)).padding(.top, 26).padding(.bottom, 8)
                 ForEach(shelf.others, id: \.self) { name in
                     Button { catalog.drill(name, workspace: ws) } label: {
                         HStack {
                             Text(name).lineLimit(1)
                             Spacer()
-                            Text(shelf.recentUnread[name].map { "\($0) 期" } ?? "—")
+                            Text(shelf.recentUnread[name].map { "\($0)期" } ?? "—")
                                 .foregroundStyle(Theme.muted).font(.system(size: 12))
                         }.frame(height: 38).contentShape(Rectangle())
                     }.help(name)

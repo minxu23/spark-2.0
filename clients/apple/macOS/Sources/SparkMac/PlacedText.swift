@@ -63,7 +63,7 @@ enum AttachmentText {
 
 /// Markers in public text. Number 1 stands for the first published picture.
 enum PublicPlaces {
-    private static var marker: Regex<(Substring, Substring)> { /［图片 (\d{1,3})］/ }
+    private static var marker: Regex<(Substring, Substring)> { /［图片 ?(\d{1,3})］/ }
 
     static func numbers(in text: String) -> Set<Int> { Set(text.matches(of: marker).compactMap { Int($0.1) }) }
 

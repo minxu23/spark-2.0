@@ -219,7 +219,7 @@ class Load(unittest.TestCase):
                                "--sources", "1", "--active", "3", "--seconds", "1", "--pause", "0.1"],
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("3 台设备同时使用", done.stdout)
+        self.assertIn("3台设备同时使用", done.stdout)
         self.assertNotIn("{", done.stdout, "a request failed")
 
 

@@ -77,7 +77,7 @@ struct SubscriptionCatalogueView: View {
 
     @ViewBuilder private func head(_ catalogue: Subscriptions.Catalogue) -> some View {
         let collected = catalogue.entries.filter(\.isCollected).count
-        AccountNote(t("共 \(catalogue.entries.count) 项，已收 \(collected) 项", "\(catalogue.entries.count) items, \(collected) in library"))
+        AccountNote(t("共\(catalogue.entries.count)项，已收\(collected)项", "\(catalogue.entries.count) items, \(collected) in library"))
         if catalogue.isPartial {
             Note(text: t("清单不完整，只列出这次读到的部分。", "The list is incomplete. Only what could be read is shown."))
         }
@@ -87,7 +87,7 @@ struct SubscriptionCatalogueView: View {
             .padding(.vertical, 6)
         let open = Set(shown.filter { !$0.isCollected }.map(\.id))
         let all = !open.isEmpty && open.isSubset(of: selected)
-        Button(all ? t("取消全选", "Clear selection") : t("全选未收的 \(open.count) 项", "Select \(open.count) not in library")) {
+        Button(all ? t("取消全选", "Clear selection") : t("全选未收的\(open.count)项", "Select \(open.count) not in library")) {
             if all { selected.subtract(open) } else { selected.formUnion(open) }
         }
         .buttonStyle(RoomyButton()).disabled(open.isEmpty)
@@ -152,10 +152,10 @@ struct SubscriptionCatalogueView: View {
             let done = await subscriptions.collect(picks, of: id)
             catalogue?.markCollected(done.taken)
             selected.subtract(done.taken)
-            var parts = [done.created > 0 ? t("收进书架 \(done.created) 项", "\(done.created) collected")
+            var parts = [done.created > 0 ? t("收进书架\(done.created)项", "\(done.created) collected")
                          : done.taken.isEmpty ? t("没有收进书架", "Nothing was collected")
                          : t("所选内容已经在书架里", "The selection is already in the library")]
-            if done.left > 0 { parts.append(t("\(done.left) 项在废纸篓里，没有收", "\(done.left) in the trash were left out")) }
+            if done.left > 0 { parts.append(t("\(done.left)项在废纸篓里，没有收", "\(done.left) in the trash were left out")) }
             if let problem = subscriptions.problem { parts.append(problem) }
             message = parts.joined(separator: t("；", "; "))
             guard thenProcess, !done.articles.isEmpty, session.current === connection else { return }

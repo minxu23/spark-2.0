@@ -54,7 +54,7 @@ struct NotesPanel: View {
                     .padding(10).background(Color.tone(.soft), in: .rect(cornerRadius: 10))
                     .plainRow()
                 if page.canSync, reflection.unicodeScalars.count > ReaderPage.reflectionLimit {
-                    Note(text: "超过 \(ReaderPage.reflectionLimit) 字的读后感只留在这台设备上。").plainRow()
+                    Note(text: "超过\(ReaderPage.reflectionLimit)字的读后感只留在这台设备上。").plainRow()
                 }
             } header: {
                 SectionTitle(label("读后感", "Reflection"), detail: page.canSync ? label("在 Mac 和网页版显示为备注", "A remark on Mac and web") : page.record.isShared ? label("同步已关闭", "Sync off") : label("仅本机", "On this device"))

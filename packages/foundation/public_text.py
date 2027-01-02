@@ -82,7 +82,7 @@ def drop_between(text, start, end):
     return "".join(parts) + text[position:], count
 
 
-MARKER = re.compile(r"［图片 (\d+)］")
+MARKER = re.compile(r"［图片 ?(\d+)］")
 ADDRESS = re.compile(r"""\((<[^<>\n]*>|.*?)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*\)\Z""")
 IMG_SOURCE = re.compile(r"""(?i)\ssrc[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)')""")
 

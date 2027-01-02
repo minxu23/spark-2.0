@@ -20,7 +20,7 @@ struct ArticleFileChoice: View {
                     }
                     .publicSceneIdentifier("article.file.\(index)", label: file.name)
                     if let limit, file.bytes > limit {
-                        Text("超过这个服务的上限 \(Int64(limit).formatted(.byteCount(style: .memory)))，只能随 AirDrop 或其他 App 发送。")
+                        Text("超过这个服务的上限\(Int64(limit).formatted(.byteCount(style: .memory)))，只能随 AirDrop 或其他 App 发送。")
                             .font(.callout).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -61,7 +61,7 @@ struct ArticleSendBar: View {
                 VStack(alignment: .leading, spacing: 8) { buttons }
             }
             .disabled(working)
-            Text(message.isEmpty ? "以 PDF 发送，含图片，不含划线和批注。" + (files.isEmpty ? "" : "另带 \(files.count) 个文件。") : message)
+            Text(message.isEmpty ? "以 PDF 发送，含图片，不含划线和批注。" + (files.isEmpty ? "" : "另带\(files.count)个文件。") : message)
                 .font(.callout).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("article.send.message")
             if let offer { Button("改为拷贝", action: offer).publicSceneIdentifier("article.send.paste", label: "改为拷贝") }

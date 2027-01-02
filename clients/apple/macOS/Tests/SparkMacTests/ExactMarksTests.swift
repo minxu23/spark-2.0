@@ -229,7 +229,7 @@ struct ExactMarksTests {
         func views(_ view: NSView) -> [NSTextView] { (view as? NSTextView).map { [$0] } ?? view.subviews.flatMap(views) }
         func visible() -> [String] { views(scene.content).filter { !$0.isEditable && !$0.visibleRect.isEmpty }.map(\.string) }
         try await scene.wait("第 30 段") { visible().contains { $0.hasPrefix("第 30 段") } }
-        #expect(!visible().contains { $0.hasPrefix("第 0 段") })
+        #expect(!visible().contains { $0.hasPrefix("第0段") })
         if let folder = ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"] {
             let view = scene.content, image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: image)

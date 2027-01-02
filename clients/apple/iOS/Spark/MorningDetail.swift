@@ -205,7 +205,7 @@ struct MorningDetail: View {
         switch route {
         case .receipt:
             StudyLabel(text: "书架 · 已入库资料", tone: .signal)
-            StudyTitle(text: group == nil ? "\(indices.count) 份研究资料" : "\(indices.count) 份资料，一组观测")
+            StudyTitle(text: group == nil ? "\(indices.count)份研究资料" : "\(indices.count)份资料，一组观测")
             description(group == nil ? "没有已确认的同源关系，保留各份资料。" : "这些引用指向同一组观测，核对时只计一次，各篇原文分别保留。")
             if !report.studyPending.isEmpty {
                 StudyLine(label: "判断待复核", tone: .warm, title: report.studyPending.first?.chapter ?? report.studyTitle, detail: "进入复盘") { review(report) }

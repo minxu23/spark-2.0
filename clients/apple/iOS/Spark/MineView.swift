@@ -136,7 +136,7 @@ struct MineView: View {
             }
         }
         if let service, service.expiresSoon() {
-            AccountNotice(text: t("设备授权将在 \(AccountServiceView.expiry(service)) 到期。", "Device access expires on \(AccountServiceView.expiry(service)).")) {
+            AccountNotice(text: t("设备授权将在\(AccountServiceView.expiry(service))到期。", "Device access expires on \(AccountServiceView.expiry(service)).")) {
                 Button(t("重新配对", "Pair again")) { adding = true }.buttonStyle(RoomyButton())
             }
         }

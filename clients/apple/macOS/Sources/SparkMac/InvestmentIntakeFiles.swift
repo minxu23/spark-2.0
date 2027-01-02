@@ -79,7 +79,7 @@ enum InvestmentIntakeReader {
                 guard values?.isDirectory != true, url.path.hasPrefix(root.path + "/") else { continue }
                 add(url, root.lastPathComponent + url.path.dropFirst(root.path.count))
             }
-            if !closed.isEmpty { result.notes.append("有 \(closed.count) 个文件夹打不开：" + closed.prefix(5).joined(separator: "、") + "。") }
+            if !closed.isEmpty { result.notes.append("有\(closed.count)个文件夹打不开：" + closed.prefix(5).joined(separator: "、") + "。") }
         }
         found.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
         var room = InvestmentLimits.totalTextBytes
@@ -88,13 +88,13 @@ enum InvestmentIntakeReader {
             await step(index + 1, found.count)
             var file = autoreleasepool { read(item.url, path: item.path, today: today) }
             // Everything stays in memory until it is stored, and no project takes more than this.
-            if file.bytes > room { file.content = .refused("这次读取的文字合计超过 64 MB。请分几次导入。") }
+            if file.bytes > room { file.content = .refused("这次读取的文字合计超过64 MB。请分几次导入。") }
             room -= file.bytes
             result.files.append(file)
         }
-        if links > 0 { result.notes.append("跳过了 \(links) 个链接，没有打开它们指向的文件。") }
-        if packages > 0 { result.notes.append("跳过了 \(packages) 个应用或文件包。") }
-        if cut { result.notes.append("一次最多读取 \(most) 个文件，其余的没有读取。请分几次导入。") }
+        if links > 0 { result.notes.append("跳过了\(links)个链接，没有打开它们指向的文件。") }
+        if packages > 0 { result.notes.append("跳过了\(packages)个应用或文件包。") }
+        if cut { result.notes.append("一次最多读取\(most)个文件，其余的没有读取。请分几次导入。") }
         return result
     }
 
@@ -126,7 +126,7 @@ enum InvestmentIntakeReader {
             guard SparkText.hasVisibleText(text.body) else {
                 throw Refusal(text: type == "pdf" ? "这份 PDF 没有文字层，无法按页引用。可以先做文字识别，或手工录入需要的部分。" : "文件里没有文字。")
             }
-            guard text.frozen.utf8.count <= InvestmentLimits.textBytes else { throw Refusal(text: "正文超过 2 MB。可以只摘录需要的部分。") }
+            guard text.frozen.utf8.count <= InvestmentLimits.textBytes else { throw Refusal(text: "正文超过2 MB。可以只摘录需要的部分。") }
             if file.published.isEmpty { file.published = InvestmentSorting.published(in: text.body) ?? "" }
             // A download remembers where it came from. Only a site whose terms forbid models matters, and nothing private in the address is kept.
             if let closed = sources(url.path).first(where: InvestmentSources.isClosed), var parts = URLComponents(string: closed) {
@@ -194,7 +194,7 @@ enum InvestmentIntakeReader {
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw Refusal(text: "这不是普通文件。") }
-        guard info.st_size <= limit else { throw Refusal(text: "文件超过 \(limit / 1024 / 1024) MB。") }
+        guard info.st_size <= limit else { throw Refusal(text: "文件超过\(limit / 1024 / 1024) MB。") }
         return try handle.read(upToCount: limit) ?? Data()
     }
 

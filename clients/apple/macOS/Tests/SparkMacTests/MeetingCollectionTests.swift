@@ -57,7 +57,7 @@ struct MeetingCollectionTests {
             return Data(#"{"title":"示例大会","playlist_count":4,"entries":[{"id":"aaaaaaaaaa1","title":"下午","duration":600},{"id":"aaaaaaaaaa2","title":"开场"},{"id":"aaaaaaaaaa9","title":"[Private video]"}]}"#.utf8)
         }
         #expect(source.title == "示例大会" && source.topics.map(\.id) == ["aaaaaaaaaa1", "aaaaaaaaaa2"])
-        #expect(source.problems.count == 2 && source.problems[0].contains("2 个视频"))
+        #expect(source.problems.count == 2 && source.problems[0].contains("2个视频"))
         let page = page
         try await source.arrange(#require(URL(string: "https://example.invalid/agenda"))) { _ in Data(page.utf8) }
         #expect(source.topics.map(\.id) == ["aaaaaaaaaa2", "aaaaaaaaaa4", "aaaaaaaaaa1", "aaaaaaaaaa3"])
@@ -97,7 +97,7 @@ struct MeetingCollectionTests {
         let topics = [MeetingTopic(id: "aaaaaaaaaa1", title: "Alpha", place: .init(order: 7, day: "2026-06-01", time: "13:00", track: "主会场", speaker: "甲")),
                       MeetingTopic(id: "aaaaaaaaaa2", title: "Beta", place: .init(order: 2, day: "2026-06-01"))]
         var collected = Set<String>()
-        jobs.collectMeeting(topics, name: "示例大会 2026", source: source, mode: .link, workspace: workspace, approval: nil) { collected = $1; #expect($0.isEmpty) }
+        jobs.collectMeeting(topics, name: "示例大会2026", source: source, mode: .link, workspace: workspace, approval: nil) { collected = $1; #expect($0.isEmpty) }
         await jobs.task?.value
         #expect(collected == ["aaaaaaaaaa1", "aaaaaaaaaa2"], "\(jobs.importSummary)")
         let sessions = try #require(workspace.local).articles.filter { $0.kind == "会议" }
@@ -105,7 +105,7 @@ struct MeetingCollectionTests {
         let alpha = try #require(sessions.first { $0.title == "Alpha" }), beta = try #require(sessions.first { $0.title == "Beta" })
         #expect(alpha.meta.speaker == "甲" && alpha.meta.agendaOrder == 7)
         #expect(workspace.catalog.order[beta.id] == 1 && workspace.catalog.order[alpha.id] == 2)
-        #expect(alpha.documents.first?.path.hasPrefix("Spark/会议/示例大会 2026/") == true)
+        #expect(alpha.documents.first?.path.hasPrefix("Spark/会议/示例大会2026/") == true)
 
         let library = try #require(workspace.local)
         let rows = try MeetingCollection.rows(topics + [.init(id: "aaaaaaaaaa3", title: "Gamma")], feed: .meeting("示例大会 2026", source: source), library: library)
@@ -150,11 +150,11 @@ struct MeetingCollectionTests {
 
         // A second one replaces the first, and an edited one stays.
         let library = try #require(workspace.local)
-        #expect(try summary.store({ _ in "新" }, folder: "Spark/会议/示例大会 2026", library: library) { _ in true } == path)
+        #expect(try summary.store({ _ in "新" }, folder: "Spark/会议/示例大会2026", library: library) { _ in true } == path)
         let second = try LibraryWriter.latest(location, path: path)
         #expect(MeetingSummary.untouched(second))
         try LibraryWriter.write(location, path: path, text: second + "\n我的补充\n", expected: second)
-        #expect(try summary.store({ _ in "再新" }, folder: "Spark/会议/示例大会 2026", library: library) { _ in true }.contains("_大会总结：示例大会 2026（"))
+        #expect(try summary.store({ _ in "再新" }, folder: "Spark/会议/示例大会2026", library: library) { _ in true }.contains("_大会总结：示例大会2026（"))
         #expect(try LibraryWriter.latest(location, path: path).contains("我的补充"))
     }
 

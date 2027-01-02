@@ -33,9 +33,9 @@ import Testing
                                   confirmPause: { Issue.record("没有任务时不该询问暂停"); return false }, willQuit: { quit += 1 }, reply: {})
         }
         #expect(reply([], false) == .terminateNow && asked.isEmpty && quit == 1)
-        #expect(reply(["1 条草稿"], false) == .terminateCancel && quit == 1)
-        #expect(reply(["1 条草稿"], true) == .terminateNow && quit == 2)
-        #expect(asked == [["1 条草稿"], ["1 条草稿"]])
+        #expect(reply(["1条草稿"], false) == .terminateCancel && quit == 1)
+        #expect(reply(["1条草稿"], true) == .terminateNow && quit == 2)
+        #expect(asked == [["1条草稿"], ["1条草稿"]])
     }
 
     @Test func draftsAreCountedForTheConnectionTheyBelongTo() throws {

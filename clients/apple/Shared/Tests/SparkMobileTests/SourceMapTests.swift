@@ -29,7 +29,7 @@ import Testing
         // What looks like an address inside code is shown as it is.
         #expect(try quote("example.org", in: "写作 `[甲](example.org/abc)` 即可") == "example.org")
         #expect(try quote("甲乙", in: "[甲](https://a.example)乙") == "[甲](https://a.example)乙")
-        #expect(try quote("1 个苹果", in: "1. 1 个苹果") == "1 个苹果")
+        #expect(try quote("1个苹果", in: "1. 1个苹果") == "1个苹果")
         #expect(try quote("二", in: "- 一\n- 二", leaf: 1) == "二")
         #expect(try quote("同", in: "- 同\n- 同", leaf: 1) == "同")
         #expect(try quote("标题", in: "## 标题") == "标题")

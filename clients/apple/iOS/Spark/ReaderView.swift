@@ -210,7 +210,7 @@ private struct ReadingScreen: View {
             .confirmationDialog("用模型重新写一次？", isPresented: $rewriting, titleVisibility: .visible) {
                 Button("重新写") { page.episodes?.start(page.item.id, title: page.document?.title ?? page.item.title) }
             } message: {
-                Text("文字会再发给 \(page.episodes?.assistant.choice?.model ?? "模型")，可能再产生一次费用。写好后换掉上一次写的内容，你自己改过的那一份会留在下面。")
+                Text("文字会再发给\(page.episodes?.assistant.choice?.model ?? "模型")，可能再产生一次费用。写好后换掉上一次写的内容，你自己改过的那一份会留在下面。")
             }
             .modifier(ListenQuestion(shown: $listening, offer: page.episodes?.offers[page.item.id]) { language in
                 page.episodes?.start(page.item.id, title: page.document?.title ?? page.item.title, listens: language)
@@ -696,10 +696,10 @@ private struct ReadingScreen: View {
             if page.pictures == .ready && names.isEmpty {
                 Text(label("未关联本地 PDF", "No PDF attached"))
             } else {
-                if let pdfPages { Text(label("\(pdfPages) 页", "\(pdfPages) pages")) }
+                if let pdfPages { Text(label("\(pdfPages)页", "\(pdfPages) pages")) }
                 if let attachment {
                     let number = page.page(of: attachment) + 1
-                    if number > 1 { Text(label("读到第 \(number) 页", "Page \(number)")) }
+                    if number > 1 { Text(label("读到第\(number)页", "Page \(number)")) }
                 }
                 Spacer(minLength: 4)
                 Button { pdf = true } label: {

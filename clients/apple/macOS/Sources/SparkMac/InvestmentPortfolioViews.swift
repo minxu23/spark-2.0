@@ -24,7 +24,7 @@ struct InvestmentPortfolioPage: View {
         PageFrame(column: false) { _ in
             VStack(alignment: .leading, spacing: 0) {
                 PageTitle("组合与复盘")
-                PageStatus(text: "\(store.active.count) 个研究项目") {
+                PageStatus(text: "\(store.active.count)个研究项目") {
                     if store.active.contains(where: \.editable) { PageLink("从文件夹导入材料…") { store.intaking = true } }
                 }
                 if !error.isEmpty { InvestmentNotice(text: error, warning: true) }
@@ -74,10 +74,10 @@ struct InvestmentPortfolioPage: View {
                     Text((exposure.unpriced > 0 ? "有价格的部分 " : "") + signed(gain) + "（" + signed(change) + "%）").monospacedDigit()
                 }
                 if let change = exposure.change, let index = InvestmentSchema.decimal(portfolio.benchmarkChange) {
-                    Text((portfolio.benchmark.isEmpty ? "参照" : portfolio.benchmark) + " " + signed(index) + "%，相差 " + signed(change - index) + " 个百分点").foregroundStyle(Theme.muted).monospacedDigit()
+                    Text((portfolio.benchmark.isEmpty ? "参照" : portfolio.benchmark) + " " + signed(index) + "%，相差" + signed(change - index) + "个百分点").foregroundStyle(Theme.muted).monospacedDigit()
                 }
             }.padding(.bottom, 8)
-            if exposure.unpriced > 0 { Text("\(exposure.unpriced) 项没有填写最新价格，按成本计入，不计算增减。").font(.callout).foregroundStyle(Theme.gold) }
+            if exposure.unpriced > 0 { Text("\(exposure.unpriced)项没有填写最新价格，按成本计入，不计算增减。").font(.callout).foregroundStyle(Theme.gold) }
             if !exposure.excluded.isEmpty {
                 Text(exposure.excluded.map(\.holding.name).joined(separator: "、") + "没有折算汇率，没有计入合计。请在「币种与参照」里填写。").font(.callout).foregroundStyle(Theme.gold)
             }
@@ -126,7 +126,7 @@ struct InvestmentPortfolioPage: View {
             groups("共同风险", exposure.factors)
         }
         if exposure.factors.isEmpty { Text("在资产里填写共同的风险，例如「美元利率」，可以看到几项资产是不是受同一件事影响。").font(.callout).foregroundStyle(Theme.muted).padding(.top, 8) }
-        else { Text("一项资产可以有几种共同风险，所以这一列相加会超过 100%。").font(.caption).foregroundStyle(Theme.muted).padding(.top, 8) }
+        else { Text("一项资产可以有几种共同风险，所以这一列相加会超过100%。").font(.caption).foregroundStyle(Theme.muted).padding(.top, 8) }
     }
 
     private func groups(_ title: String, _ items: [InvestmentPortfolio.Group]) -> some View {
@@ -139,7 +139,7 @@ struct InvestmentPortfolioPage: View {
                     ProgressView(value: min(max(NSDecimalNumber(decimal: item.share).doubleValue, 0), 100), total: 100).tint(prefs.accent).accessibilityHidden(true)
                 }
             }
-            if items.count > 8 { Text("另有 \(items.count - 8) 项").foregroundStyle(Theme.muted) }
+            if items.count > 8 { Text("另有\(items.count - 8)项").foregroundStyle(Theme.muted) }
         }.frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
@@ -201,7 +201,7 @@ struct InvestmentPortfolioPage: View {
                 Spacer(minLength: 0)
             }.padding(.vertical, 6)
         }
-        if items.count > 20 { Text("另有 \(items.count - 20) 项，可以在各个项目的日历里查看。").foregroundStyle(Theme.muted) }
+        if items.count > 20 { Text("另有\(items.count - 20)项，可以在各个项目的日历里查看。").foregroundStyle(Theme.muted) }
     }
 
     @ViewBuilder private var review: some View {

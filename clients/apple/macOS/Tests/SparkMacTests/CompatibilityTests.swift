@@ -287,7 +287,7 @@ import AVFoundation
             try #require(readiness == .ready, "\(name) 未就绪（\(String(describing:readiness))）")
             media.player.play()
             let progress = await iterator.next()
-            #expect(progress == .progressed, "\(name) 播放未超过 0.1 秒（\(String(describing:progress))）")
+            #expect(progress == .progressed, "\(name) 播放未超过0.1秒（\(String(describing:progress))）")
         }
     }
 

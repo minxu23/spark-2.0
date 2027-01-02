@@ -8,8 +8,8 @@ struct TodayEvent: Identifiable {
 
     static func upcoming(_ articles: [Article], local: Bool, now: Date) -> [Self] {
         if !local {
-            let samples = [("grid", "12 月 22 日", "供电计划交流会 · 关注并网"),
-                           ("weekly", "12 月 28 日", "月度研究复盘")]
+            let samples = [("grid", "12月22日", "供电计划交流会 · 关注并网"),
+                           ("weekly", "12月28日", "月度研究复盘")]
             return samples.compactMap { id, date, title in
                 articles.first { $0.id == id }.map { Self(date: date, title: title, article: $0) }
             }
@@ -85,6 +85,6 @@ struct TodayResume: View {
             .padding(.top, 12).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hovered = $0 }
-        .accessibilityLabel("继续阅读，" + article.title).accessibilityValue("已读 \(percent)%")
+        .accessibilityLabel("继续阅读，" + article.title).accessibilityValue("已读\(percent)%")
     }
 }

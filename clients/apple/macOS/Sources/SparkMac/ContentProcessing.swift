@@ -30,8 +30,8 @@ struct ContentProcessing {
                           progress: @MainActor @Sendable (String) -> Void,
                           check: @MainActor @Sendable () throws -> Void) async throws -> String {
         func instruction(_ final: Bool) -> String {
-            final ? "用简体中文写一段不超过 260 字的摘要，交代核心结论、方法、关键证据及局限，忠于原文。" :
-                "用简体中文提取本段观点和证据，保留专名和关键数字，限 180 字。"
+            final ? "用简体中文写一段不超过260字的摘要，交代核心结论、方法、关键证据及局限，忠于原文。" :
+                "用简体中文提取本段观点和证据，保留专名和关键数字，限180字。"
         }
         if target.provider == .local {
             guard approval == nil else { throw LibraryIssue.changed }

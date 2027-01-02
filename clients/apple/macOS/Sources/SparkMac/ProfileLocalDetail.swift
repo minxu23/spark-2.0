@@ -20,7 +20,7 @@ struct ProfileLocalDetail: View {
                 if let jobs = workspace.jobs {
                     Toggle("生成每日简报", isOn: Binding(get: { jobs.daily }, set: { jobs.daily = $0 }))
                     Toggle("生成每周复盘", isOn: Binding(get: { jobs.weekly }, set: { jobs.weekly = $0 }))
-                    Text("当天 20 点后生成简报，周末最后一天 20 点后生成周报。每期保留首份。")
+                    Text("当天20点后生成简报，周末最后一天20点后生成周报。每期保留首份。")
                         .font(.caption).foregroundStyle(Theme.muted)
                 }
             case .chapterBackfill:
@@ -141,7 +141,7 @@ private struct ProfileRecentOperations: View {
             } label: {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(verbatim: "\(change.date.formatted()) · \(change.action)").font(.callout)
-                    Text("\(items.count) 篇资料").font(.caption).foregroundStyle(Theme.muted)
+                    Text("\(items.count)篇资料").font(.caption).foregroundStyle(Theme.muted)
                 }
             }
             .accessibilityIdentifier("profile.recent.organization." + change.id.uuidString)

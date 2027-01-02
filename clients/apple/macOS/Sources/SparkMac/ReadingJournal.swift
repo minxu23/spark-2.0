@@ -305,7 +305,7 @@ struct ReadingJournal {
 
     struct ImportResult {
         var matched = 0, skipped = 0, pages = 0
-        var summary: String { "已导入 \(matched) 条阅读记录、\(pages) 个 PDF 页码。跳过 \(skipped) 条未匹配或已有的记录。" }
+        var summary: String { "已导入\(matched)条阅读记录、\(pages)个 PDF 页码。跳过\(skipped)条未匹配或已有的记录。" }
     }
 
     // 老手机按稿件页签保存块号。老电脑的 JSONL 只有阅读时间，不推算百分比。
@@ -447,7 +447,7 @@ struct ReadingImport: View {
                     let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                     guard size <= 32 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
                     status = try workspace.importReading(Data(contentsOf: url))
-                } catch { status = "无法读取。请选择不超过 32 MB 的旧版阅读位置或日志副本。" }
+                } catch { status = "无法读取。请选择不超过32 MB 的旧版阅读位置或日志副本。" }
             }
             Text(status.isEmpty ? "手机 reading-positions.json 可按段落恢复。电脑 reading-log.jsonl 仅导入读过的文章。保留已有位置。" : status)
                 .font(.caption).foregroundStyle(.secondary)

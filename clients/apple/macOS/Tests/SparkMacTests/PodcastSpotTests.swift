@@ -22,7 +22,7 @@ struct PodcastSpotTests {
             #expect(try await reader.edition() == "note")
             try await reader.select("speech")
             try await reader.select("transcript")
-            #expect(try await reader.body().contains("合成原文第 1 段"))
+            #expect(try await reader.body().contains("合成原文第1段"))
             #expect(try await !reader.body().contains("Synthetic observation"))
 
             let offset = (Self.prefix + Self.quote + Self.separator).utf16.count

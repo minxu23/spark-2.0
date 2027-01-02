@@ -83,7 +83,7 @@ struct MeetingShelf: View {
                                 MeetingCover(item: item, title: MeetingCoverName.automatic(item.seriesName))
                             }
                             HStack(spacing:7) {
-                                Text("\(group.articles.count) 篇资料")
+                                Text("\(group.articles.count)篇资料")
                                 Image(systemName:"chevron.right").imageScale(.small)
                             }.font(.system(size:12)).foregroundStyle(Theme.muted)
                         }.contentShape(Rectangle())

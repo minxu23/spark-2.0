@@ -282,7 +282,7 @@ struct SubscriptionPaneIntake: View {
                             .disabled(pending != nil || busy)
                         Text(verbatim: pdf.name).font(.footnote).foregroundStyle(Color.tone(.muted)).lineLimit(2)
                         let size = Int64(pdf.data.count).formatted(.byteCount(style: .file))
-                        Text(t("\(pdf.pages) 页 · \(size)", "\(pdf.pages) pages · \(size)"))
+                        Text(t("\(pdf.pages)页 · \(size)", "\(pdf.pages) pages · \(size)"))
                             .font(.footnote).foregroundStyle(Color.tone(.muted))
                         if let thumbnail = pdf.thumbnail {
                             Image(uiImage: thumbnail).resizable().scaledToFit()
@@ -301,7 +301,7 @@ struct SubscriptionPaneIntake: View {
                 Note(text: t("选择一份 PDF。先核对标题与原页，再存进本机的论文书架。", "Choose a PDF, then check the title and first page before importing it into your local library."))
                 Button(t("选择 PDF", "Choose PDF"), systemImage: "doc.badge.plus") { picking = true }
                     .buttonStyle(SubscriptionAction()).disabled(!active)
-                FormWords(t("文件上限 10 MB。", "Maximum file size is 10 MB.")).font(.footnote)
+                FormWords(t("文件上限10 MB。", "Maximum file size is 10 MB.")).font(.footnote)
             }
         }
     }

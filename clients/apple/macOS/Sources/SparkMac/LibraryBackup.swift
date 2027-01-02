@@ -359,7 +359,7 @@ enum LibraryBackup {
       let blank = files.mapValues { _ in String(repeating: "/", count: 44) }
       let bounds = try JSONEncoder().encode(blank).count + (state.count + 2) / 3 * 4 + 512
       guard bounds <= catalogLimit else {
-        throw LibraryWriter.Failure("阅读状态与校验清单超过 64 MiB，未创建副本。")
+        throw LibraryWriter.Failure("阅读状态与校验清单超过64 MiB，未创建副本。")
       }
       try validateState(state)
       if !state.isEmpty { try ReadingJournal.validateBackupBindings(state, files: files) }

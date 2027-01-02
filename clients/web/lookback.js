@@ -3,7 +3,7 @@
 globalThis.createLookBack = host => {
   const { $, esc, button, option, post, notify } = host;
   const tabs = { "": "概览", notes: "读书笔记", reports: "复盘报告", topics: "主题" };
-  const scopes = { "": "全部资料", recent: "近 30 天", noted: "有笔记的文章" };
+  const scopes = { "": "全部资料", recent: "近30天", noted: "有笔记的文章" };
   const kinds = ["技术", "机构", "商业"];
   const step = 40, latest = 6, few = 40;
   const blank = () => ({ tab: "", topic: "", marks: "" });
@@ -142,16 +142,16 @@ globalThis.createLookBack = host => {
   function overviewPage() {
     const top = overview?.top, all = quotes(), one = all[quote % (all.length || 1)];
     const found = (reports ?? []).filter(host.readable);
-    return `<div class="page-status"><span>${overview ? `近 7 天，阅读 ${overview.read} 篇，划线 ${overview.marked} 处` : ""}</span></div>${asking()}
+    return `<div class="page-status"><span>${overview ? `近7天，阅读${overview.read}篇，划线${overview.marked}处` : ""}</span></div>${asking()}
       ${!overview ? trouble.overview ? failed("overview", "lookback-reload") : wait :
-        (top ? block(esc(top.name), `<p class="muted">近 7 天划线最多的主题，共 ${top.count} 处</p>`, button("查看划线", "lookback-marks", top.name, "link")) : "") +
+        (top ? block(esc(top.name), `<p class="muted">近7天划线最多的主题，共${top.count}处</p>`, button("查看划线", "lookback-marks", top.name, "link")) : "") +
         block("往期划线", one ? `<div class="old-quote">${mark(one, one)}<small class="muted">${esc(one.title)}，${host.day(one.at || one.updated)}</small></div>`
           : '<p class="muted">暂无划线。阅读时选中文字，可以划线和写批注。</p>', all.length > 1 ? button("换一条", "lookback-next", "", "link") : "")}
       ${found.length ? block("最近报告", found.map(host.row).join(""), button("全部", "lookback-tab", "reports", "link")) : ""}`;
   }
 
   function notesPage() {
-    const count = list?.key === keyOf() && Number.isInteger(list.articles) ? `${list.articles} 篇，${list.marks} 处划线` : "";
+    const count = list?.key === keyOf() && Number.isInteger(list.articles) ? `${list.articles}篇，${list.marks}处划线` : "";
     return `<div class="page-status"><span>${count}</span><div class="actions"><div class="pills" role="group" aria-label="笔记">${[[false, "全部"], [true, "有批注"]].map(([value, name]) =>
       `<button type="button" data-action="lookback-remarked" data-value="${value}" aria-pressed="${remarked === value}">${name}</button>`).join("")}</div>
       ${button("按文章列表", "shelf-list", "notes", "link")}</div></div>${listed(noted, remarked ? "暂无批注。" : "暂无笔记。阅读时选中文字，可以划线和写批注。")}`;
@@ -174,16 +174,16 @@ globalThis.createLookBack = host => {
   }
 
   const reportsPage = () => host.week() + maker() + block("历史报告", listed(host.row, "写好的报告会列在这里。"),
-    Number.isInteger(host.reports()) ? `<small class="muted">${host.reports()} 篇</small>` : "");
+    Number.isInteger(host.reports()) ? `<small class="muted">${host.reports()}篇</small>` : "");
 
-  const topicLine = (topic, detail = `${topic.count} 篇`) => line(topic.name, detail, "lookback-topic");
+  const topicLine = (topic, detail = `${topic.count}篇`) => line(topic.name, detail, "lookback-topic");
   const grid = lines => `<div class="topic-grid">${lines.join("")}</div>`;
   function topicsPage() {
     if (!topics) return trouble.topics ? failed("topics", "lookback-reload") : wait;
     const all = topics.topics, sought = words.trim().toLowerCase();
-    const undo = merged ? `<p class="page-status" role="status"><span>已把「${esc(merged.gone)}」合并到「${esc(merged.into)}」，改动 ${merged.items.length} 篇。</span>${button("撤销", "lookback-undo", "", "link", merging)}</p>` : "";
+    const undo = merged ? `<p class="page-status" role="status"><span>已把「${esc(merged.gone)}」合并到「${esc(merged.into)}」，改动${merged.items.length}篇。</span>${button("撤销", "lookback-undo", "", "link", merging)}</p>` : "";
     if (!all.length) return undo + '<p class="empty muted">暂无主题。整理文章时会写入标签，也可以在文章的「个人标记」里自己加。</p>';
-    const search = `<div class="page-status"><span>${all.length} 个主题</span><label class="topic-search"><span class="unseen">搜索主题</span><input id="lookback-words" type="search" placeholder="搜索主题" value="${esc(words)}"></label></div>${undo}`;
+    const search = `<div class="page-status"><span>${all.length}个主题</span><label class="topic-search"><span class="unseen">搜索主题</span><input id="lookback-words" type="search" placeholder="搜索主题" value="${esc(words)}"></label></div>${undo}`;
     if (sought) {
       const hits = all.filter(topic => topic.name.toLowerCase().includes(sought));
       return search + (hits.length ? grid(hits.slice(0, 200).map(topic => topicLine(topic))) : '<p class="empty muted">没有找到。</p>');
@@ -192,25 +192,25 @@ globalThis.createLookBack = host => {
     if (all.length < few) return search + grid(all.map(topic => topicLine(topic)));
     const fresh = all.filter(topic => topic.fresh).sort((a, b) => b.fresh - a.fresh).slice(0, latest);
     const own = all.filter(topic => topic.kind === kind), many = own.filter(topic => topic.count > 1), single = own.length - many.length;
-    return search + (fresh.length ? block("近 30 天", grid(fresh.map(topic => topicLine(topic, `新增 ${topic.fresh} 篇`)))) : "") +
+    return search + (fresh.length ? block("近30天", grid(fresh.map(topic => topicLine(topic, `新增${topic.fresh}篇`)))) : "") +
       block("全部主题", `${many.length ? grid(many.slice(0, shown).map(topic => topicLine(topic))) : '<p class="muted">暂无这一类主题。打开一个主题，可以改它的分类。</p>'}
-        <div class="page-status">${many.length > shown ? button(`继续显示，还有 ${many.length - shown} 个`, "lookback-all", "", "link") : ""}${single ? `<span>另有 ${single} 个主题只有 1 篇，可以搜索</span>` : ""}</div>`,
+        <div class="page-status">${many.length > shown ? button(`继续显示，还有${many.length - shown}个`, "lookback-all", "", "link") : ""}${single ? `<span>另有${single}个主题只有1篇，可以搜索</span>` : ""}</div>`,
         `<div class="pills" role="group" aria-label="分类">${kinds.map(name => `<button type="button" data-action="lookback-kind" data-value="${name}" aria-pressed="${kind === name}">${name}</button>`).join("")}</div>`);
   }
 
   function topicPage() {
     const known = topics?.topics.find(topic => topic.name === chosen.topic), count = known?.count ?? (beside?.name === chosen.topic ? beside.count : undefined);
-    return `<div class="page-status"><span>${count === undefined ? "" : `${count} 篇`}</span><div class="actions">
+    return `<div class="page-status"><span>${count === undefined ? "" : `${count}篇`}</span><div class="actions">
       ${known ? `<label class="link-choice"><span class="unseen">分类</span><select id="lookback-topic-kind" ${merging ? "disabled" : ""}>${kinds.map(name => option(name, name).replace("<option", known.kind === name ? "<option selected" : "<option")).join("")}</select></label>` : ""}
       ${button("查看划线", "lookback-marks", chosen.topic, "link")}${host.canAsk() ? button("就这个主题提问", "lookback-about", chosen.topic, "link") : ""}</div></div>
       ${listed(host.row, "这个主题下暂无文章。")}`;
   }
 
-  const marksPage = () => `<div class="page-status"><span>${list?.key === keyOf() && Number.isInteger(list.marks) ? `${list.marks} 处划线` : ""}</span>
+  const marksPage = () => `<div class="page-status"><span>${list?.key === keyOf() && Number.isInteger(list.marks) ? `${list.marks}处划线` : ""}</span>
     <div class="actions">${button("查看文章", "lookback-topic", chosen.marks, "link")}</div></div>${listed(noted, "这个主题下暂无划线。")}`;
 
   function side() {
-    const common = section("划线最多的主题", (overview?.common ?? []).map(({ name, count }) => line(name, `${count} 处`, "lookback-marks")).join(""));
+    const common = section("划线最多的主题", (overview?.common ?? []).map(({ name, count }) => line(name, `${count}处`, "lookback-marks")).join(""));
     if (chosen.topic) return beside?.name === chosen.topic ? section("相关主题", beside.beside.map(topic => topicLine(topic)).join("")) : "";
     if (named() || chosen.tab !== "topics") return (!named() && !chosen.tab ? host.agenda() : "") + common;
     return !topics ? "" : section("相近主题", topics.alike.slice(0, 12).map(({ one, other }, index) => `<div class="alike"><p>${esc(one)}<small>${esc(other)}</small></p>
@@ -335,7 +335,7 @@ globalThis.createLookBack = host => {
       }
       case "lookback-undo":
         if (merged) change("topic_restore", merged, ({ restored }) => {
-          notify(restored < merged.items.length ? `已撤销 ${restored} 篇。其余 ${merged.items.length - restored} 篇的标签后来改过，没有动。` : "已撤销合并。");
+          notify(restored < merged.items.length ? `已撤销${restored}篇。其余${merged.items.length - restored}篇的标签后来改过，没有动。` : "已撤销合并。");
           merged = null;
         });
         break;

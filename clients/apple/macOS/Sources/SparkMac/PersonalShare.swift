@@ -259,7 +259,7 @@ import SystemConfiguration
             cable = nil
             server?.stop()
             server = nil
-            phase = .failed(isTaken ? "端口 \(port) 正被另一个程序使用，可能是另一份 Spark。关掉它后会自动开启。" : "没有在局域网里开启。请检查网络，稍后会自动再试。")
+            phase = .failed(isTaken ? "端口\(port)正被另一个程序使用，可能是另一份 Spark。关掉它后会自动开启。" : "没有在局域网里开启。请检查网络，稍后会自动再试。")
             retry()
         case .stopped: break
         }

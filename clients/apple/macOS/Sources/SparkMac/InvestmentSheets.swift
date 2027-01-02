@@ -128,12 +128,12 @@ struct InvestmentReader: View {
     }
 
     private func blocks(_ text: InvestmentText, pdf: Bool) -> [Block] {
-        if pdf { return text.pages.enumerated().map { .init(id: $0.offset, label: "第 \($0.offset + 1) 页", text: $0.element, position: ["page": .int($0.offset + 1)]) } }
+        if pdf { return text.pages.enumerated().map { .init(id: $0.offset, label: "第\($0.offset + 1)页", text: $0.element, position: ["page": .int($0.offset + 1)]) } }
         let body = text.paragraphs("body").enumerated().map {
             Block(id: $0.offset, label: "\($0.offset + 1)", text: $0.element, position: ["section": "body", "paragraph": .int($0.offset)])
         }
         return body + text.paragraphs("summary").enumerated().map {
-            Block(id: body.count + $0.offset, label: "小结 \($0.offset + 1)", text: $0.element, position: ["section": "summary", "paragraph": .int($0.offset)])
+            Block(id: body.count + $0.offset, label: "小结\($0.offset + 1)", text: $0.element, position: ["section": "summary", "paragraph": .int($0.offset)])
         }
     }
 
@@ -368,12 +368,12 @@ private struct InvestmentHistorySheet: View {
         let project = entry.project
         let records = id.isEmpty ? Array(project.changes(since: 0).filter { $0.type != "link" }.suffix(300).reversed()) : project.versions(type, id).reversed()
         InvestmentFrame(id.isEmpty ? "项目修改历史" : "修改历史", width: 620) {
-            if id.isEmpty { Text("最近 \(records.count) 次修改。每一版都保留，不会被覆盖。").foregroundStyle(Theme.muted) }
+            if id.isEmpty { Text("最近\(records.count)次修改。每一版都保留，不会被覆盖。").foregroundStyle(Theme.muted) }
             else { Text(project.label(type + ":" + id)).font(.headline) }
             ForEach(Array(records.enumerated()), id: \.offset) { _, record in
                 let before = project.versions(record.type, record.id).last { $0.rev < record.rev }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("第 \(record.rev) 版　" + entry.name(record.author) + "　" + InvestmentLabel.date(record.at, in: project.info.zone)).foregroundStyle(Theme.muted)
+                    Text("第\(record.rev)版　" + entry.name(record.author) + "　" + InvestmentLabel.date(record.at, in: project.info.zone)).foregroundStyle(Theme.muted)
                     if id.isEmpty { Text(project.label(record.key)).fontWeight(.medium) }
                     if record.type == "signal" { Text(InvestmentLabel.value("standing", record.text("standing"))) }
                     else {
@@ -429,7 +429,7 @@ private struct InvestmentSnapshotSheet: View {
                 }
             }
             Theme.rule.frame(height: 1)
-            Text("当时项目里的材料 \(materials.count) 份").fontWeight(.medium)
+            Text("当时项目里的材料\(materials.count)份").fontWeight(.medium)
             ForEach(Array(materials.enumerated()), id: \.offset) { _, item in
                 let material = project.materials[item.array.first?.string ?? ""]
                 Text((material?.title ?? InvestmentLabel.unseen) + (material?.available == false ? "（已撤回）" : "")).foregroundStyle(material?.available == true ? Theme.ink : Theme.muted)
@@ -439,7 +439,7 @@ private struct InvestmentSnapshotSheet: View {
 
     @ViewBuilder private func change(_ item: InvestmentRecord, _ project: InvestmentProject) -> some View {
         if let last = project.versions(item.type, item.id).last, last.rev > item.rev {
-            Text("后来改过 \(last.rev - item.rev) 次，这里是当时的版本").font(.caption).foregroundStyle(Theme.muted)
+            Text("后来改过\(last.rev - item.rev)次，这里是当时的版本").font(.caption).foregroundStyle(Theme.muted)
         }
     }
 
@@ -765,23 +765,23 @@ private struct InvestmentWithdrawForm: View {
         InvestmentFrame("撤回材料？", error: error) {
             Text(material.title).font(.headline)
             if entry.excerpts {
-                Text("会删除项目里冻结的正文" + (reports > 0 ? "，\(reports) 份引用它的报告也不能再打开。" : "。"))
-                Text("引用的数值会保留，照常参与计算和导出，出处注明「原文已撤回」。其中 \(project.resting(on: material.id)) 个没有其他可打开的出处。")
+                Text("会删除项目里冻结的正文" + (reports > 0 ? "，\(reports)份引用它的报告也不能再打开。" : "。"))
+                Text("引用的数值会保留，照常参与计算和导出，出处注明「原文已撤回」。其中 \(project.resting(on: material.id))个没有其他可打开的出处。")
             } else {
-                Text("会删除项目里冻结的正文，并锁定 \(evidence) 条证据和 \(reports) 份引用它的报告。这个服务还是旧版本，只以它为依据的数值不再参与计算。")
+                Text("会删除项目里冻结的正文，并锁定\(evidence)条证据和\(reports)份引用它的报告。这个服务还是旧版本，只以它为依据的数值不再参与计算。")
             }
             if evidence > 0 || derived > 0, entry.excerpts {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("保留引用过的段落", isOn: $keep)
                     Text("保留后仍可查看数值的上下文，不会发给模型。假设或条件写在别的段落时，请先把那一段也引用到这个数值上，再撤回。授权要求删除全部内容，或材料是误放的，请取消勾选。").font(.caption).foregroundStyle(Theme.muted)
                 }
-                if derived > 0 { Text("以前撤回的 \(derived) 份报告引用了它，还留有摘录。取消勾选会一并删除。").font(.caption).foregroundStyle(Theme.muted) }
+                if derived > 0 { Text("以前撤回的\(derived)份报告引用了它，还留有摘录。取消勾选会一并删除。").font(.caption).foregroundStyle(Theme.muted) }
                 if keep {
                     ForEach(excerpts, id: \.key) { item in
                         Text(InvestmentPassage.shown(item.value)).font(.callout).lineLimit(4).padding(.leading, 10)
                             .overlay(alignment: .leading) { Theme.rule.frame(width: 2) }
                     }
-                    if excerpts.count < evidence { Text("有 \(evidence - excerpts.count) 条证据没有可以显示的段落，例如音视频，或合计超出长度上限。").font(.caption).foregroundStyle(Theme.muted) }
+                    if excerpts.count < evidence { Text("有\(evidence - excerpts.count)条证据没有可以显示的段落，例如音视频，或合计超出长度上限。").font(.caption).foregroundStyle(Theme.muted) }
                 }
             }
             Text("判断、理由和决策会保留。资料库里的原文件不受影响。").foregroundStyle(Theme.muted)

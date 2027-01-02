@@ -190,7 +190,7 @@ struct VideoRefresh {
     let existing:Int
     var summary:String {
         let pending=rows.pendingIDs.count
-        return "新发现 \(added) · 待选 \(pending) · 已收录 \(existing)"
+        return "新发现\(added) · 待选\(pending) · 已收录\(existing)"
     }
     init(feed:Subscription,entries:[FeedParser.Entry],previous:[FeedResult],library:LocalLibrary,index:EpisodeIndex)throws {
         let history=SubscriptionHistory(feed,library:library)
@@ -616,7 +616,7 @@ extension LibraryJobs {
                         let entry=FeedParser.Entry(link:row.url?.absoluteString ?? "",key:"yt:video:"+id)
                         if (feed.kind=="播客" && feed.skipShorts==true && row.short==true) ||
                             ignoredVideos.contains(id) || !ignored.isDisjoint(with:entry.ids(for:feed)) {continue}
-                        importProgress="正在收录 \(visited.count+1) / \(selection.count)　"+row.title
+                        importProgress="正在收录\(visited.count+1) / \(selection.count)　"+row.title
                         rows[i].error=nil
                         if let path=index.videos[id] ?? index.savedPath(entry,feed:feed,library:fresh) ?? diskPath,
                            row.status != .link || path != row.path {
@@ -673,8 +673,8 @@ extension LibraryJobs {
                         updateSummary(feed)
                     }
                 }
-                importSummary=(Task.isCancelled ? "已停止 · ":"")+"已收录 \(done) · 跳过 \(skipped) · 失败 \(failed)"
-                if paused {importSummary+=" · YouTube 已暂停，保留待选 \(deferred) 期"}
+                importSummary=(Task.isCancelled ? "已停止 · ":"")+"已收录\(done) · 跳过\(skipped) · 失败\(failed)"
+                if paused {importSummary+=" · YouTube 已暂停，保留待选\(deferred)期"}
                 log.insert(importSummary,at:0)
                 saveStatus()
                 let latest=try await Task {try await LocalLibrary.load(LocalLibrary.scan(fresh.location),replacing:fresh)}.value
@@ -689,7 +689,7 @@ extension LibraryJobs {
         guard let i=subscriptions.firstIndex(where:{$0.id==feed.id}),let rows=results[feed.id] else {return}
         let pending=rows.pendingIDs.count
         let failures=rows.filter{$0.error != nil}.count
-        let summary="待选 \(pending) · 已收录 \(rows.savedCount)" + (failures>0 ? " · 失败 \(failures)":"")
+        let summary="待选\(pending) · 已收录\(rows.savedCount)" + (failures>0 ? " · 失败\(failures)":"")
         var value=subscriptions[i]
         value.result=summary
         value.failed=failures>0

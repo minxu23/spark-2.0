@@ -281,7 +281,7 @@ struct StudyTracking: View {
                         return Calendar.current.compare(due, to: tomorrow, toGranularity: .day) != .orderedDescending
                     }.count
                     StudyQuote(label: tomorrow.formatted(date: .abbreviated, time: .omitted),
-                               text: t("截至明天有 \(count) 项到期复核。新资料须在检查后确认。", "\(count) reviews due by tomorrow. New sources have yet to be checked."))
+                               text: t("截至明天有\(count)项到期复核。新资料须在检查后确认。", "\(count) reviews due by tomorrow. New sources have yet to be checked."))
                 }
             }
         }

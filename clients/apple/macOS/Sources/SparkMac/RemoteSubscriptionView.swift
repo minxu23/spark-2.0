@@ -181,7 +181,7 @@ struct RemoteSubscriptionView: View {
             }
             if let failed = model.result?.failed, !failed.isEmpty {
               VStack(alignment: .leading, spacing: 4) {
-                Text("启动失败 \(failed.count) 条").foregroundStyle(Theme.gold)
+                Text("启动失败\(failed.count)条").foregroundStyle(Theme.gold)
                 Button("选中失败项重试") { model.retryFailed() }.disabled(model.saved != nil)
               }
             }
@@ -191,7 +191,7 @@ struct RemoteSubscriptionView: View {
               Button("检查更新（当前来源）") { refresh(shownSources.map(\.id)) }
               let errors = shownSources.filter { !$0.id.hasPrefix("single-") && !$0.error.isEmpty }
               if !errors.isEmpty {
-                DisclosureGroup("检查失败 · \(errors.count) 个来源") {
+                DisclosureGroup("检查失败 · \(errors.count)个来源") {
                   ForEach(errors) { source in
                     Button("重试 · " + source.name + " · " + source.error) { refresh([source.id]) }
                   }
@@ -319,7 +319,7 @@ struct RemoteSubscriptionView: View {
 
   private func toolbar(_ box: Box, _ visible: [Box.Item]) -> some View {
     let selected = Set(model.choices.ids(.select))
-    let count = Text("已选 \(selected.count) · 筛选外 \(selected.subtracting(visible.map(\.id)).count)")
+    let count = Text("已选\(selected.count) · 筛选外\(selected.subtracting(visible.map(\.id)).count)")
       .font(.callout).foregroundStyle(Theme.muted)
     let eligible = visible.filter { box.selectable($0) && model.choices.actions[$0.id] != .ignore }
     let actions = HStack(spacing: 8) {
@@ -428,7 +428,7 @@ struct RemoteSubscriptionView: View {
       sourceRow(section.source, allItems[section.id] ?? [], box)
       ForEach(section.ready) { item in row(item, box) }
       if !section.ready.isEmpty && !section.other.isEmpty {
-        DisclosureGroup("查看其余 \(section.other.count) 条") {
+        DisclosureGroup("查看其余\(section.other.count)条") {
           ForEach(section.other) { item in row(item, box) }
         }.font(.callout)
       } else {
@@ -451,7 +451,7 @@ struct RemoteSubscriptionView: View {
         Image(systemName: open ? "chevron.down" : "chevron.right")
           .font(.caption).foregroundStyle(Theme.muted).accessibilityHidden(true)
         Text(shelf.name.isEmpty ? "未分组" : shelf.name).font(.headline)
-        Text("\(shelf.sections.count) 个来源 · 待选 \(pending)")
+        Text("\(shelf.sections.count)个来源 · 待选\(pending)")
           .font(.caption).foregroundStyle(Theme.muted)
         Spacer(minLength: 0)
       }
@@ -471,7 +471,7 @@ struct RemoteSubscriptionView: View {
         VStack(alignment: .leading, spacing: 4) {
           Text(source.name).font(.system(size: 15, weight: .semibold))
             .accessibilityAddTraits(.isHeader)
-          Text("\(source.group.isEmpty ? "未分组" : source.group) · 新增 \(count) · 待选 \(pending)")
+          Text("\(source.group.isEmpty ? "未分组" : source.group) · 新增\(count) · 待选\(pending)")
             .font(.caption).foregroundStyle(count > 0 ? Theme.accent : Theme.muted)
           if box.isChecking(source) {
             Text("仍在后台检查").font(.caption).foregroundStyle(Theme.accent)
@@ -612,7 +612,7 @@ struct RemoteSubscriptionView: View {
   private func output(_ box: Box) -> some View {
     @Bindable var m = model
     return VStack(alignment: .leading, spacing: 8) {
-      Text("忽略 \(m.choices.ids(.ignore).count) · 恢复 \(m.choices.ids(.restore).count)")
+      Text("忽略\(m.choices.ids(.ignore).count) · 恢复\(m.choices.ids(.restore).count)")
       if box.episode
         && box.items.contains(where: { $0.mayListen && m.choices.actions[$0.id] == .select })
       {
@@ -620,15 +620,15 @@ struct RemoteSubscriptionView: View {
       }
       if let p = m.preview {
         ForEach(p.groups, id: \.source) { g in
-          Text((box.sources.first { $0.id == g.source }?.name ?? g.source) + " · \(g.count) 篇")
+          Text((box.sources.first { $0.id == g.source }?.name ?? g.source) + " · \(g.count)篇")
         }
-        Text("\(p.service) · \(p.model) · \(p.count) 篇")
+        Text("\(p.service) · \(p.model) · \(p.count)篇")
         if let calls = p.expectedCalls, calls > 0 {
           Text(p.ownModel == nil ? "私人结果 · 模型费用为零 · 不上传本机音频"
                : "私人结果 · 模型费用由模型服务商向你收取 · 不上传本机音频").font(.caption)
-          Text("预计整理 \(calls) 期 · 字幕状态在处理时核实").font(.caption)
+          Text("预计整理\(calls)期 · 字幕状态在处理时核实").font(.caption)
         }
-        Text("剩余任务额度 " + p.remaining.formatted() + " 次")
+        Text("剩余任务额度" + p.remaining.formatted() + "次")
         Text(p.allowAudio ? "已允许缺稿转写" : "未允许转写")
         if m.saved == nil {
           Button("保存计划（不启动）") { m.run(link) { try await m.confirm(link) } }
@@ -641,7 +641,7 @@ struct RemoteSubscriptionView: View {
         Text(m.detail).textSelection(.enabled)
       }
       if let result = m.result, !result.jobs.isEmpty || !result.documents.isEmpty {
-        DisclosureGroup("启动回执 · \(result.jobs.count) 个任务 · \(result.documents.count) 篇文档") {
+        DisclosureGroup("启动回执 · \(result.jobs.count)个任务 · \(result.documents.count)篇文档") {
           ForEach(result.jobs, id: \.id) { j in
             HStack {
               Text(j.state)

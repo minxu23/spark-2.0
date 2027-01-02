@@ -38,7 +38,7 @@ extension ShelfPage {
     let visible = Array(folding.rows.prefix(view.limit))
     let buckets = Dictionary(grouping: visible) { kind == "简报" ? $0.archiveGroup : kind }
     return columns {
-      heading(view.group.isEmpty ? kind : view.group, "\(sorted.count) 篇") {
+      heading(view.group.isEmpty ? kind : view.group, "\(sorted.count)篇") {
         monthMenu(all)
         if kind == "报告" { choice("全部状态", ["草稿", "已完成", "未标注"], \.reportState) }
         if kind == "随手记" && ws.isLocal { link("新建笔记") { ws.tools("随手记") } }

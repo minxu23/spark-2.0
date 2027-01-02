@@ -33,9 +33,9 @@ struct MeetingIndex {
     private static func subjectLabel(_ entries: [Article]) -> String {
         let talks = entries.filter(isSession)
         let tracks = Set(talks.map { Meeting.Classification($0).track }.filter { !$0.isEmpty })
-        if tracks.count > 1 { return "\(tracks.count) 个分会场" }
+        if tracks.count > 1 { return "\(tracks.count)个分会场" }
         let labels = Set(talks.map(\.shelfSubject).filter { $0 != "未分组" && !$0.isEmpty })
-        if labels.count > 1 { return "\(labels.count) 个主题" }
+        if labels.count > 1 { return "\(labels.count)个主题" }
         return labels.first ?? tracks.first ?? entries.first?.shelfSubject ?? ""
     }
 
@@ -123,6 +123,6 @@ struct MeetingIndex {
 
     func caption(_ item: Article) -> String {
         let n = matches[item.edition]?.count ?? 0, total = totals[item.edition] ?? 0
-        return n == total ? "\(n) 篇资料" : "\(n) / \(total) 篇匹配"
+        return n == total ? "\(n)篇资料" : "\(n) / \(total)篇匹配"
     }
 }

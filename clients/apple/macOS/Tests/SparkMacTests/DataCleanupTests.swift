@@ -100,7 +100,7 @@ struct DataCleanupTests {
         let group = try #require(scan.copies.first)
         #expect(scan.copies.count == 1 && scan.unused.isEmpty)
         // The one that code also names cannot be replaced, so it stays.
-        #expect(group.kept.name == "fixed.png" && Set(group.others.map(\.name)) == ["图 1.png", "two.png"])
+        #expect(group.kept.name == "fixed.png" && Set(group.others.map(\.name)) == ["图1.png", "two.png"])
         let report = try await DataCleanup.clean(location, seen: scan, pictures: [], copies: [group.id], now: later, permits: { true }, trash: bin())
         #expect(report.moved.count == 2 && report.rewritten == 2 && report.skipped.isEmpty)
         #expect(try LibraryWriter.latest(location, path: "Spark/剪藏/甲.md") == "![](attachments/fixed.png)\n\n![](<attachments/fixed.png>)\n")

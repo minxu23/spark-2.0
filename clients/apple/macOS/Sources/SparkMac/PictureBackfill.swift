@@ -83,7 +83,7 @@ struct PictureBackfill: Sendable {
     static func reason(_ error: Error) -> String {
         if error is CancellationError || (error as? URLError)?.code == .cancelled { return stopped }
         return switch (error as? URLError)?.code {
-        case .dataLengthExceedsMaximum: "超过 \(MissingPicture.limit / 1024 / 1024) MB"
+        case .dataLengthExceedsMaximum: "超过\(MissingPicture.limit / 1024 / 1024) MB"
         case .badServerResponse, .badURL, .httpTooManyRedirects: "原网址打不开"
         case .some: "没有连上原网站，可以稍后再试"
         case nil: error is LibraryIssue ? "没有取到可用的图片，或没能存下" : "没有取到"
@@ -104,7 +104,7 @@ struct PictureBackfillSection: View {
 
     var body: some View {
         Section("缺图") {
-            Text("Spark 1.0 收录的有些图片只记了网址，打开那一篇时才下载。这里一次取回，只添加图片文件，不改文章。取图时图片所在的网站会收到请求。")
+            Text("Spark 1.0收录的有些图片只记了网址，打开那一篇时才下载。这里一次取回，只添加图片文件，不改文章。取图时图片所在的网站会收到请求。")
             HStack {
                 Button("一次取回缺图", action: start).disabled(!ready).accessibilityIdentifier("pictures.fetch")
                 if let work {
@@ -119,7 +119,7 @@ struct PictureBackfillSection: View {
                 if !report.left.isEmpty {
                     DisclosureGroup("还缺的图片") {
                         ForEach(report.left) { line in
-                            Text(verbatim: "\(line.article)：\(line.count) 张，\(line.reason)").font(.caption).textSelection(.enabled)
+                            Text(verbatim: "\(line.article)：\(line.count)张，\(line.reason)").font(.caption).textSelection(.enabled)
                         }
                     }
                 }
@@ -130,7 +130,7 @@ struct PictureBackfillSection: View {
     private func summary(_ report: PictureBackfill.Report) -> String {
         guard report.found > 0 else { return report.isStopped ? "已停止。" : "没有缺图。" }
         let left = report.left.reduce(0) { $0 + $1.count }
-        return (report.isStopped ? "已停止。" : "") + "缺 \(report.found) 张，取回 \(report.fetched) 张" + (left > 0 ? "，还缺 \(left) 张。" : "。")
+        return (report.isStopped ? "已停止。" : "") + "缺\(report.found)张，取回\(report.fetched)张" + (left > 0 ? "，还缺\(left)张。" : "。")
     }
 
     private func start() {
@@ -144,7 +144,7 @@ struct PictureBackfillSection: View {
             let missing = await withTaskCancellationHandler { await scanning.value } onCancel: { scanning.cancel() }
             report = Task.isCancelled ? .init(isStopped: true) : await PictureBackfill.run(missing, permits: { [weak workspace, location] in
                 jobs.service.permits(location) && workspace?.jobs === jobs
-            }) { done, total in progress = "正在取图 \(done) / \(total)" }
+            }) { done, total in progress = "正在取图\(done) / \(total)" }
             jobs.busy = false
             work = nil
         }

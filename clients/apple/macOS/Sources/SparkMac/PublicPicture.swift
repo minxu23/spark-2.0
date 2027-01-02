@@ -90,7 +90,7 @@ struct PublicPictureView: View {
                 .frame(maxWidth: 420, maxHeight: 220, alignment: .leading)
                 .accessibilityHidden(false).accessibilityLabel(Text(verbatim: label))
             if picture.frames > 1 {
-                Text("动图，共 \(picture.frames) 帧，这里只显示第一帧。").font(.callout).foregroundStyle(Theme.muted)
+                Text("动图，共\(picture.frames)帧，这里只显示第一帧。").font(.callout).foregroundStyle(Theme.muted)
             }
         }
     }

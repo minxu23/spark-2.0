@@ -231,7 +231,7 @@ struct AgentView: View {
                     let discussion = episodes.discussion(.article(selectedArticle.id))
                     Text(discussion.isBusy || !discussion.draft.isEmpty ? "这篇资料已有对话或草稿。进入后可继续，当前问题会保留。" : "下一步进入单篇追问，确认发送后才会使用正文。")
                 }
-                Text(simplified: organizer.assistant.choice.map { "发给 \($0.model)，可能产生费用。" } ?? "还没有选模型，发送前先选一个。")
+                Text(simplified: organizer.assistant.choice.map { "发给\($0.model)，可能产生费用。" } ?? "还没有选模型，发送前先选一个。")
                 Text("标题、来源、标签和用到的正文片段、划线、笔记会发给模型。")
             }
             .font(.meta)

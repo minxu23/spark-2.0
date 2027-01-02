@@ -101,7 +101,7 @@ extension InvestmentProject {
         let unknown = count(talks.filter { $0.data?["informant"] == nil && isInterview($0) })
         return "访谈来源　" + (InvestmentSchema.choices("evidence", "informant").map { kind in
             InvestmentLabel.value("informant", kind) + " \(count(talks.filter { $0.text("informant") == kind }))"
-        } + (unknown > 0 ? ["未注明 \(unknown)"] : [])).joined(separator: " · ")
+        } + (unknown > 0 ? ["未注明\(unknown)"] : [])).joined(separator: " · ")
     }
 
     /// Existing metrics of a subject that an import puts figures into.
@@ -205,7 +205,7 @@ struct InvestmentSubjects: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         cell(chosen?.text(key), missing: "没有写")
                                         if let chosen, own.count > 1 {
-                                            Text("取自最近写了这一项的一份「\(chosen.text("title"))」，共 \(own.count) 份").font(.caption).foregroundStyle(Theme.muted)
+                                            Text("取自最近写了这一项的一份「\(chosen.text("title"))」，共\(own.count)份").font(.caption).foregroundStyle(Theme.muted)
                                                 .fixedSize(horizontal: false, vertical: true).frame(width: Self.width, alignment: .leading)
                                         }
                                     }
@@ -248,7 +248,7 @@ struct InvestmentSubjects: View {
             let locked = project.isLocked(item)
             let notes = [cell.traits[.period] ?? ""] + [.end, .scope, .span, .currency].filter(differ.contains).map { key in
                 let text = cell.traits[key] ?? ""
-                return key == .end ? "截至 " + text : text.isEmpty ? "未写币种" : text
+                return key == .end ? "截至" + text : text.isEmpty ? "未写币种" : text
             } + (cell.newer.isEmpty ? [] : ["更新的一期：" + cell.newer])
             VStack(alignment: .leading, spacing: 2) {
                 Text(locked ? project.withheld(item) : InvestmentLabel.figure(item, metric: cell.metric)).monospacedDigit()
@@ -333,7 +333,7 @@ struct InvestmentSubjectsForm: View {
             if !InvestmentSubject.isSame(row.before, data) { data = data.setting("cik", nil) }
             found.append(data.setting("id", .text(row.id)))
         }
-        guard found.count <= InvestmentSubject.limit else { throw LibraryWriter.Failure("一个项目最多 \(InvestmentSubject.limit) 个对象。") }
+        guard found.count <= InvestmentSubject.limit else { throw LibraryWriter.Failure("一个项目最多\(InvestmentSubject.limit)个对象。") }
         guard Set(found.map { InvestmentSubject.plain($0.text("name")) }).count == found.count else { throw LibraryWriter.Failure("有两个对象的名称相同。") }
         return project.setting("subjects", found.isEmpty ? nil : .list(found))
     }
@@ -407,7 +407,7 @@ struct InvestmentAssignForm: View {
 
     var body: some View {
         InvestmentFrame("指定指标的对象", error: error) {
-            if more > 0 { Text("先列出 \(metrics.count) 个，保存后可以继续指定其余 \(more) 个。").foregroundStyle(Theme.muted) }
+            if more > 0 { Text("先列出\(metrics.count)个，保存后可以继续指定其余\(more)个。").foregroundStyle(Theme.muted) }
             ForEach(metrics) { metric in
                 let title = metric.text("name") + "（" + metric.text("unit") + "）"
                 HStack {

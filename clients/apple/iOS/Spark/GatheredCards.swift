@@ -132,10 +132,10 @@ struct HomeCard: View {
                     .accessibilityAddTraits(.isHeader)
                 if tablet {
                     if kind == .podcast {
-                        Text("\(gathering.talks.count + gathering.shorts.count) 期")
+                        Text("\(gathering.talks.count + gathering.shorts.count)期")
                             .font(.subheadline).foregroundStyle(Color.tone(.muted))
                     } else if !gathering.tracks.isEmpty {
-                        Text("\(gathering.tracks.count) 个分会")
+                        Text("\(gathering.tracks.count)个分会")
                             .font(.subheadline).foregroundStyle(Color.tone(.muted))
                     }
                 }

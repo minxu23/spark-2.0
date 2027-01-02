@@ -161,7 +161,7 @@ struct ProfileClosingPanel: View {
                         .font(.callout)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12).background(Theme.sidebar, in: .rect(cornerRadius: 8))
-                Text("正式开放前，等待期限、撤销方式、期满后会清除哪些云端资料，以及能否恢复，均待服务确认。原型中的 30 天期限尚未生效。")
+                Text("正式开放前，等待期限、撤销方式、期满后会清除哪些云端资料，以及能否恢复，均待服务确认。原型中的30天期限尚未生效。")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
                 DisclosureGroup("先查看导出范围") {
                     VStack(alignment: .leading, spacing: 8) {

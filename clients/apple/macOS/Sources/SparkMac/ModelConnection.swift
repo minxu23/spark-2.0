@@ -195,7 +195,7 @@ struct ConnectionButton:View {
                 fields:[
                     .init(name:"目标", value:model.description),
                     .init(name:"受影响的配置", value:roleTitle),
-                    .init(name:"资料来源及范围", value:"一条内置测试短句，最多请求 \(model.testOutputLimit) 个输出 token")
+                    .init(name:"资料来源及范围", value:"一条内置测试短句，最多请求\(model.testOutputLimit)个输出 token")
                 ],
                 note:model.provider == .local
                     ? "测试只发往本机 Ollama，不读取资料库。"

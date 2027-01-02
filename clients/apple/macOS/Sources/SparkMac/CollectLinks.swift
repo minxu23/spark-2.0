@@ -32,7 +32,7 @@ struct LinkIntake: Equatable {
     var summary: String {
         if !problem.isEmpty { return problem }
         let lists = episodes.filter { $0.path == "/playlist" }.count, videos = episodes.count - lists
-        let parts = [pages.isEmpty ? "" : "\(pages.count) 个网页", videos == 0 ? "" : "\(videos) 期节目", lists == 0 ? "" : "\(lists) 个播放列表"]
+        let parts = [pages.isEmpty ? "" : "\(pages.count)个网页", videos == 0 ? "" : "\(videos)期节目", lists == 0 ? "" : "\(lists)个播放列表"]
         return isReady ? parts.filter { !$0.isEmpty }.joined(separator: "，") : "每行一个链接"
     }
 
@@ -140,7 +140,7 @@ extension LibraryJobs {
         var firstFailure: String?
         for (number, url) in pages.enumerated() {
             if Task.isCancelled || !service.permits(library.location) { unread += pages[number...]; break }
-            importProgress = "正在收录 \(number + 1) / \(pages.count)　" + (url.host ?? "")
+            importProgress = "正在收录\(number + 1) / \(pages.count)　" + (url.host ?? "")
             if known.contains(LinkIntake.pageKey(url)) { old += 1; continue }
             do {
                 missing += try await collectPage(url, filing, library: library, read: read, pictureFetch: pictureFetch)
@@ -155,8 +155,8 @@ extension LibraryJobs {
             }
         }
         if !pages.isEmpty {
-            importSummary = (Task.isCancelled ? "已停止 · " : "") + "网页：已收录 \(saved) · 原来就有 \(old) · 未完成 \(unread.count)"
-            if missing > 0 { importSummary += " · \(missing) 张图片未存到本地" }
+            importSummary = (Task.isCancelled ? "已停止 · " : "") + "网页：已收录\(saved) · 原来就有\(old) · 未完成\(unread.count)"
+            if missing > 0 { importSummary += " · \(missing)张图片未存到本地" }
             if let firstFailure { importSummary += "\n" + firstFailure }
             log.insert(importSummary, at: 0)
         }
@@ -348,7 +348,7 @@ struct CollectLinks: View {
                         .font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if filing.mode == .fallback { Text("无字幕时下载音轨并在本机转写，每个视频最多 120 MiB。").font(.caption).foregroundStyle(Theme.muted) }
+            if filing.mode == .fallback { Text("无字幕时下载音轨并在本机转写，每个视频最多120 MiB。").font(.caption).foregroundStyle(Theme.muted) }
             Text("请只收录你有权保存的节目。").font(.caption).foregroundStyle(Theme.muted)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }

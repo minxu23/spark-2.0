@@ -54,7 +54,7 @@ struct PodcastEdition {
             // Use a complete alternative from the same response. Never truncate a qualifier.
             guard let lead = [tldr,shortTldr].compactMap({ $0 }).map(PodcastEdition.line)
                 .first(where:{ $0.count <= 40 && PodcastEdition.chinese($0) }) else {
-                throw LibraryWriter.Failure("单集小结缺少 40 字以内的中文导语，请继续整理。")
+                throw LibraryWriter.Failure("单集小结缺少40字以内的中文导语，请继续整理。")
             }
             tldr = lead
         }
@@ -138,7 +138,7 @@ struct PodcastEdition {
         while result.count < source.count {
             try Task.checkCancellation()
             let start = result.count
-            await progress("正在翻译第 \(start+1) / \(source.count) 段")
+            await progress("正在翻译第\(start+1) / \(source.count)段")
             var batch = Array(source.dropFirst(start).prefix(12))
             while batch.count > 1 && batch.joined().utf8.count > 2800 { batch.removeLast() }
             try await translate(batch,using:generate) { text in
@@ -193,7 +193,7 @@ struct PodcastEdition {
         }
         for index in chapters.count..<chunks.count {
             try Task.checkCancellation()
-            await progress("正在整理分段 \(index+1) / \(chunks.count)")
+            await progress("正在整理分段\(index+1) / \(chunks.count)")
             let (raw,chapter) = try await accepted("""
                 用中文整理这一段播客。输出 JSON {"title":"完整章节标题","points":["要点"],"shortTitle":"目录短标题","compactTitle":"更短备选","anchors":["主题词","限定词"]}。写 2 至 4 条要点，说明主张、理由、案例与关键数字，保留原名和金额单位。区分主持人的假设、嘉宾的预判和已经发生的事实，注明是谁在说。保留可能、部分、在某些方面等限定语，不能把局部判断扩大为普遍结论。避免生硬直译和空话。
                 title 写完整具体话题；若首行是已有章节标题，原样保留。你是中文播客编辑。shortTitle 是听众扫一眼就懂的单行短标题，不含换行，目标为 8–14 字，标点和英文字母各算一字。先读懂要点，用读者会说的话写一个具体问题或简短判断。多用动词，把“式采用”等抽象说法改成日常中文。并列词用“与”“和”“、”连接，别把几个名词直接拼在一起。不要省略必要的介词、量词和标点。
@@ -218,7 +218,7 @@ struct PodcastEdition {
         let revisions = repair.isEmpty ? "" : #""revisions":[{"id":0,"shortTitle":"目录短标题","anchors":["关键词一","关键词二"]}],"#
         let data = try await EpisodeService.summarize(material,progress:progress) { part, final in
             if !final {
-                let condensed = try await generate("用中文合并各段的主要论点、数字、人物，覆盖首尾，限 600 字。返回 JSON 对象，唯一字段为字符串 brief。",part)
+                let condensed = try await generate("用中文合并各段的主要论点、数字、人物，覆盖首尾，限600字。返回 JSON 对象，唯一字段为字符串 brief。",part)
                 guard let value = try JSONDecoder().decode([String:String].self,from:Data(condensed.utf8))["brief"],
                       Self.chinese(value) else { throw LibraryIssue.noReadableFiles }
                 return value

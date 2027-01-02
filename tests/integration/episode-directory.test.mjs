@@ -111,8 +111,8 @@ test('stored aliases take priority and timed source headings stay accessible', (
   assert.equal(rows[0].children[0].textContent, '01:05')
   assert.equal(rows[0].children[1].textContent, '供需库存与价格变化')
   assert.equal(rows[0].attributes.get('aria-label'), timed.textContent)
-  assert.equal(options[0].textContent, '1:05 供需库存与价格变化')
-  assert.equal(rows[1].children[1].textContent, '12:30-13:00 时段的变化')
+  assert.equal(options[0].textContent, '1:05供需库存与价格变化')
+  assert.equal(rows[1].children[1].textContent, '12:30-13:00时段的变化')
 })
 
 test('chapterless legacy text uses existing paragraph anchors and ignores chapter aliases', () => {

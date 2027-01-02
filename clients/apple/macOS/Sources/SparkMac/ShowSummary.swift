@@ -120,7 +120,7 @@ struct ShowSummary: Sendable {
         if let first = days.first, let last = days.last, let from = Self.date(first), let to = Self.date(last) {
             span = Int(to.timeIntervalSince(from) / 86400)
         }
-        let text = span >= 365 ? "，跨度约 " + String(format: "%.1f", Double(span) / 365) + " 年" : span >= 60 ? "，跨度约 \(Int((Double(span) / 30).rounded())) 个月" : ""
+        let text = span >= 365 ? "，跨度约 " + String(format: "%.1f", Double(span) / 365) + "年" : span >= 60 ? "，跨度约\(Int((Double(span) / 30).rounded()))个月" : ""
         if material.count <= 15, span <= 365 { return ("2-4", "3-8", "3-6", "", text) }
         if material.count <= 50, span <= 730 { return ("3-5", "6-12", "4-8", "节目跨度较长时，说明前后关注重心的变化。", text) }
         return ("4-6", "10-16", "5-10", "这个节目期数多、延续时间长：按时间说明关注重心怎么演变（大致分几个阶段，各阶段的代表期数）。", text)
@@ -342,9 +342,9 @@ struct ShowSummary: Sendable {
     func pageBody(_ summary: String, at path: String, model: String, date: Date, sent: Int, updated: Bool,
                   merged: Set<String>, source: String? = nil) -> String {
         let long = episodes.filter { !$0.isShort }, short = episodes.filter(\.isShort)
-        var lines = (source.map { ["> 来源：\($0)  "] } ?? []) + ["> 共 \(long.count) 期 · 更新于 \(Self.stamp(date))  ",
-                     "> " + (updated ? "沿用原总结，并入 \(sent) 期的小结" : "依据 \(sent) 期的小结生成") + "，模型 \(model)。没有逐字核对原文。", "",
-                     "## 节目总结", "", summary, "", "## 全部单集（共 \(long.count) 期）"]
+        var lines = (source.map { ["> 来源：\($0)  "] } ?? []) + ["> 共\(long.count)期 · 更新于\(Self.stamp(date))  ",
+                     "> " + (updated ? "沿用原总结，并入\(sent)期的小结" : "依据\(sent)期的小结生成") + "，模型 \(model)。没有逐字核对原文。", "",
+                     "## 节目总结", "", summary, "", "## 全部单集（共\(long.count)期）"]
         var month: String?
         for episode in long {
             let next = episode.day.isEmpty ? "日期不详" : String(episode.day.prefix(7))
@@ -359,7 +359,7 @@ struct ShowSummary: Sendable {
                          + (episode.line.isEmpty || !merged.contains(episode.id) ? "" : " —— " + episode.line))
         }
         if !short.isEmpty {
-            lines += ["", "## 简讯（共 \(short.count) 条）", ""]
+            lines += ["", "## 简讯（共\(short.count)条）", ""]
             lines += short.map { "- " + ($0.day.isEmpty ? "" : $0.day.dropFirst(5) + " · ") + link($0, from: path) }
         }
         return lines.joined(separator: "\n")
@@ -381,10 +381,10 @@ struct ShowSummary: Sendable {
                 text = first.count > 1 ? String(first[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
             }
         }
-        if title.isEmpty { title = "手选 \(chosen.count) 期" }
+        if title.isEmpty { title = "手选\(chosen.count)期" }
         guard text.contains("### 主题综述") else { throw Self.incomplete("专题汇总") }
         let file = path(title)
-        let lines = ["> 由 Spark 从「\(name)」提取生成于 \(Self.stamp(date))，涵盖 \(chosen.count) 个期数。模型 \(model)，没有逐字核对原文。", "",
+        let lines = ["> 由 Spark 从「\(name)」提取生成于\(Self.stamp(date))，涵盖\(chosen.count)个期数。模型 \(model)，没有逐字核对原文。", "",
                      cited(text, chosen, from: file), "", "### 包含的期数", ""] + chosen.map { "- " + link($0, from: file) }
         return (title, file, lines.joined(separator: "\n"))
     }

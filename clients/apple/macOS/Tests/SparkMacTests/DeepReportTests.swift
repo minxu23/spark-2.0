@@ -196,7 +196,7 @@ import Testing
         }
         #expect(returned)
         #expect(report.markdown.contains("第1段：投运时间有争议。"))
-        #expect(report.markdown.contains("新增原文 1 条"))
+        #expect(report.markdown.contains("新增原文1条"))
     }
 
     @Test func longTextAndMoreThanEightSourcesReachActualReadCalls() async throws {

@@ -44,7 +44,7 @@ struct FollowingPanel: View {
                 ForEach(marked, id: \.self) { index in
                     let notes = connection.store.record(.init(kind: .doc, id: ids[index]))
                     StudyLine(label: "读书笔记", title: excerpts[index].title,
-                              detail: "\(notes.highlights.count) 条划线", compact: true) {
+                              detail: "\(notes.highlights.count)条划线", compact: true) {
                         chrome.drawer = false
                         Task { await desk.locate(index, report: report, connection: connection, session: session, place: place) }
                     }
@@ -162,7 +162,7 @@ struct FollowingPanel: View {
                     }
                 }
                 ForEach(otherTopics.prefix(3)) { report in
-                    StudyLine(label: "研究主题", title: report.studyTitle, detail: report.studyPending.isEmpty ? "" : "\(report.studyPending.count) 项待复核", compact: true) {
+                    StudyLine(label: "研究主题", title: report.studyTitle, detail: report.studyPending.isEmpty ? "" : "\(report.studyPending.count)项待复核", compact: true) {
                         show(.study(StudyDesk(archive: report.id, section: .overview)))
                     }
                 }
@@ -192,7 +192,7 @@ struct FollowingPanel: View {
                     let checks = desk.checks(feeds)
                     let time = checks.compactMap(\.checked).max()
                     StudyLine(label: time.map { "上次检查 · " + $0.clockWords } ?? "",
-                              title: checks.isEmpty ? "添加订阅" : "\(checks.filter(\.complete).count) / \(checks.count) 个来源已检查",
+                              title: checks.isEmpty ? "添加订阅" : "\(checks.filter(\.complete).count) / \(checks.count)个来源已检查",
                               detail: feeds.problem ?? (checks.isEmpty ? feeds.status : "检查计划 · " + desk.plan), compact: true) {
                         if place.tab == .today { navigate(.checks) } else { sources = true }
                     }

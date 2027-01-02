@@ -105,7 +105,7 @@ enum EpisodeAudio {
             buffer.append(byte)
             if buffer.count == 1 << 16 {
                 count += buffer.count
-                guard count <= limit else { throw LibraryWriter.Failure("音频超过 600 MB，未下载。") }
+                guard count <= limit else { throw LibraryWriter.Failure("音频超过600 MB，未下载。") }
                 try Task.checkCancellation()
                 try output.write(contentsOf:buffer)
                 buffer.removeAll(keepingCapacity:true)

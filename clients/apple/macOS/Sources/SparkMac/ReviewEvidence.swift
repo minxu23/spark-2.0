@@ -144,7 +144,7 @@ enum ReviewScope {
     static func originSummary(_ materials: [Material]) -> String {
         ["本机", "Spark Team", "云端"].compactMap { place in
             let count = materials.count(where: { $0.place == place })
-            return count > 0 ? "\(place) \(count) 篇" : nil
+            return count > 0 ? "\(place) \(count)篇" : nil
         }.joined(separator: "　·　")
     }
 
@@ -266,7 +266,7 @@ enum ReviewReport {
     static func modelContext(_ materials: [ReviewScope.Material]) -> String {
         materials.prefix(8).enumerated().map { index, material in
             let body = reportExcerpt(material.paragraphs)
-            return "[资料\(index + 1)] \(material.title.prefix(140))\n\(material.summary)\n\(body)\n批注 \(material.notes)"
+            return "[资料\(index + 1)] \(material.title.prefix(140))\n\(material.summary)\n\(body)\n批注\(material.notes)"
         }.joined(separator: "\n\n")
     }
 

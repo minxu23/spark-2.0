@@ -134,7 +134,7 @@ extension LocalLibrary {
                     complete = !pairs.isEmpty && pairs.count == store.parts.count
                 }
                 if restoreOnly || complete {
-                    message = pairs.isEmpty ? "" : "已恢复 "+String(pairs.count)+" 段"
+                    message = pairs.isEmpty ? "" : "已恢复"+String(pairs.count)+"段"
                     return
                 }
                 let checkpoint: @MainActor @Sendable (TranslatedTurn) throws -> Void = { [self] pair in
@@ -152,7 +152,7 @@ extension LocalLibrary {
                 try check()
                 pairs = output
                 complete = true
-                message = "已翻译 \(pairs.count) 段"
+                message = "已翻译\(pairs.count)段"
             } catch {
                 if error is LibraryIssue { pairs = []; complete = false }
                 message = Task.isCancelled ? "已暂停" : error.localizedDescription

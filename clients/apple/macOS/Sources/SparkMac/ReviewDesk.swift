@@ -87,7 +87,7 @@ private struct ReviewPages: View {
 
     @ViewBuilder private var overview: some View {
         if let week = facts.week {
-            PageStatus(text: "近 7 天，阅读 \(week.articleIDs.count) 篇，划线 \(facts.weekMarks) 处") {}
+            PageStatus(text: "近7天，阅读\(week.articleIDs.count)篇，划线\(facts.weekMarks)处") {}
         }
         if let jobs = workspace.jobs {
             AskBox(workspace: workspace, jobs: jobs, relationIndex: relationIndex).padding(.top, 14)
@@ -99,7 +99,7 @@ private struct ReviewPages: View {
         if let topic = facts.marked.first(where: { workspace.jobs?.organization.isWrong($0.name) != true }) {
             PageHeading(text: topic.name) { PageLink("查看划线") { workspace.show(.marks(topic.name)) } }
             HStack(spacing: 10) {
-                Text("划线最多的主题，共 \(topic.count) 处").font(.system(size: 14.5)).foregroundStyle(Theme.muted)
+                Text("划线最多的主题，共\(topic.count)处").font(.system(size: 14.5)).foregroundStyle(Theme.muted)
                 if let jobs = workspace.jobs {
                     PageLink("不准确") { change(jobs) { $0.callWrong(topic.name) } }.accessibilityLabel("\(topic.name)这个主题不准确，先不显示")
                 }
@@ -139,7 +139,7 @@ private struct ReviewPages: View {
 
     @ViewBuilder private var notes: some View {
         let rows = rows
-        PageStatus(text: "\(rows.count) 篇，\(rows.reduce(0) { $0 + $1.marks.count }) 处划线") {
+        PageStatus(text: "\(rows.count)篇，\(rows.reduce(0) { $0 + $1.marks.count })处划线") {
             PageChoice(names: ["全部", "有批注"] + (workspace.selection.isEmpty ? [] : ["本次复盘"]), choice: $filter)
             if !rows.isEmpty {
                 PageLink(copied ? "已复制" : "复制 Markdown") { copied = NotesExporter.copy(rows) }
@@ -149,7 +149,7 @@ private struct ReviewPages: View {
         if filter == "本次复盘" {
             let common = ReviewFacts.ranked(rows.map { ($0.article.tags, 1) }).filter { $0.count > 1 }.prefix(6)
             if !common.isEmpty {
-                Text("共同主题：" + common.map { "\($0.name) \($0.count) 篇" }.joined(separator: "，")).font(.system(size: 14)).foregroundStyle(Theme.muted).padding(.top, 8)
+                Text("共同主题：" + common.map { "\($0.name) \($0.count)篇" }.joined(separator: "，")).font(.system(size: 14)).foregroundStyle(Theme.muted).padding(.top, 8)
             }
         }
         ForEach(rows) { NotedArticle(workspace: workspace, row: $0, commentsOnly: filter == "有批注", exporter: exporter).placed($0.id) }
@@ -184,7 +184,7 @@ private struct ReviewPages: View {
             else { workspace.previewTitle = ReportDraft.Kind.long.rawValue }
         }.padding(.top, 14)
         if workspace.isLocal, !workspace.selection.isEmpty {
-            PageStatus(text: "本次复盘选了 \(workspace.selection.count) 篇资料") {
+            PageStatus(text: "本次复盘选了\(workspace.selection.count)篇资料") {
                 PageLink("写成长报告") { workspace.makeReport(ReportDraft(.long, picked: workspace.selectedMaterials.map(\.id))) }
                 PageLink("整理成报告") { workspace.makeReport(ReportDraft(.picked, picked: workspace.selectedMaterials.map(\.id))) }
             }.padding(.top, 10)
@@ -199,12 +199,12 @@ private struct ReviewPages: View {
         let roundups = workspace.articles.filter(\.isRoundup).sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
         if !roundups.isEmpty {
             PageHeading(text: "主题综述") {
-                if roundups.count > 3 { PageLink(allRoundups ? "收起" : "全部 \(roundups.count) 篇") { allRoundups.toggle() } }
+                if roundups.count > 3 { PageLink(allRoundups ? "收起" : "全部\(roundups.count)篇") { allRoundups.toggle() } }
             }
             ForEach(roundups.prefix(allRoundups ? roundups.count : 3)) { ArticleLine(workspace: workspace, article: $0).placed($0.id) }
         }
         let history = history
-        PageHeading(text: "历史报告") { Text("\(history.count) 篇").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+        PageHeading(text: "历史报告") { Text("\(history.count)篇").font(.system(size: 13)).foregroundStyle(Theme.muted) }
         ForEach(history) { report in
             ArticleLine(workspace: workspace, article: report, extra: append(to: report)).placed(report.id)
         }
@@ -224,13 +224,13 @@ private struct ReviewPages: View {
 
     @ViewBuilder private var topics: some View {
         let grid = [GridItem(.adaptive(minimum: 220), spacing: 28)]
-        PageStatus(text: "\(facts.topics.count) 个主题") {
+        PageStatus(text: "\(facts.topics.count)个主题") {
             if workspace.jobs != nil { PageLink("整理资料", action: organize) }
         }
         if !facts.recent.isEmpty {
-            PageHeading("近 30 天")
+            PageHeading("近30天")
             LazyVGrid(columns: grid, alignment: .leading, spacing: 0) {
-                ForEach(facts.recent) { topic in ColumnLine(title: topic.name, detail: "新增 \(topic.count) 篇") { workspace.show(.topic(topic.name)) }.padding(.horizontal, 10) }
+                ForEach(facts.recent) { topic in ColumnLine(title: topic.name, detail: "新增\(topic.count)篇") { workspace.show(.topic(topic.name)) }.padding(.horizontal, 10) }
             }.padding(.horizontal, -10)
         }
         let query = words.trimmingCharacters(in: .whitespaces)
@@ -239,15 +239,15 @@ private struct ReviewPages: View {
             TextField("搜索主题", text: $words).textFieldStyle(.roundedBorder).frame(width: 200).accessibilityIdentifier("review.topics.search")
         }
         LazyVGrid(columns: grid, alignment: .leading, spacing: 0) {
-            ForEach(several.prefix(shown)) { topic in ColumnLine(title: topic.name, detail: "\(topic.count) 篇") { workspace.show(.topic(topic.name)) }.padding(.horizontal, 10) }
+            ForEach(several.prefix(shown)) { topic in ColumnLine(title: topic.name, detail: "\(topic.count)篇") { workspace.show(.topic(topic.name)) }.padding(.horizontal, 10) }
         }.padding(.horizontal, -10)
         if several.isEmpty { Text(query.isEmpty ? "还没有主题" : "没有找到").foregroundStyle(Theme.muted).padding(.vertical, 18) }
         let single = query.isEmpty ? facts.topics.filter { $0.count == 1 }.count : 0
         if several.count > shown || single > 0 {
             HStack(spacing: 16) {
-                if several.count > shown { PageLink("继续显示，还有 \(several.count - shown) 个") { shown += 80 } }
+                if several.count > shown { PageLink("继续显示，还有\(several.count - shown)个") { shown += 80 } }
                 Spacer(minLength: 0)
-                if single > 0 { Text("另有 \(single) 个主题只有 1 篇，可以搜索").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+                if single > 0 { Text("另有\(single)个主题只有1篇，可以搜索").font(.system(size: 13)).foregroundStyle(Theme.muted) }
             }.padding(.top, 12)
         }
     }
@@ -262,7 +262,7 @@ private struct ReviewPages: View {
             marked
             if let week = facts.week, !week.articleIDs.isEmpty {
                 ColumnRule()
-                ColumnHeading("近 7 天阅读")
+                ColumnHeading("近7天阅读")
                 ReviewReadingChart(activity: week, calendar: .autoupdatingCurrent).padding(.top, 8)
             }
         default: marked
@@ -272,7 +272,7 @@ private struct ReviewPages: View {
     @ViewBuilder private var marked: some View {
         ColumnHeading("划线最多的主题")
         let shown = facts.marked.filter { workspace.jobs?.organization.isWrong($0.name) != true }
-        ForEach(shown.prefix(6)) { topic in ColumnLine(title: topic.name, detail: "\(topic.count) 处") { workspace.show(.marks(topic.name)) } }
+        ForEach(shown.prefix(6)) { topic in ColumnLine(title: topic.name, detail: "\(topic.count)处") { workspace.show(.marks(topic.name)) } }
         if shown.isEmpty { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
         if let jobs = workspace.jobs {
             ForEach(jobs.organization.wrongNow(), id: \.self) { name in
@@ -410,7 +410,7 @@ private struct ReportDraftLine: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(draft.stage == .draft ? draft.title : draft.heading + (draft.subject.isEmpty || draft.kind != .long ? "" : "：" + draft.subject)).font(.system(size: 17, weight: .semibold))
-                Text(draft.stage == .choosing ? "还没有写成" : "\(draft.used.count) 篇资料，" + (draft.stage == .running ? "正在生成" : "未保存")).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Text(draft.stage == .choosing ? "还没有写成" : "\(draft.used.count)篇资料，" + (draft.stage == .running ? "正在生成" : "未保存")).font(.system(size: 13)).foregroundStyle(Theme.muted)
             }
             .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14).contentShape(Rectangle())
         }
@@ -431,7 +431,7 @@ private struct InvestmentDue: View {
         }
         if !rows.isEmpty {
             ColumnHeading("待复核")
-            ForEach(rows, id: \.id) { row in ColumnLine(title: row.name, detail: "\(row.count) 项") { workspace.open(project: row.id) } }
+            ForEach(rows, id: \.id) { row in ColumnLine(title: row.name, detail: "\(row.count)项") { workspace.open(project: row.id) } }
             ColumnRule()
         }
         Color.clear.frame(height: 0).task { await workspace.research.reloadIfOld() }
@@ -527,7 +527,7 @@ private struct MarksPage: View {
         let rows = facts.noted.filter { $0.article.tags.contains(name) && !$0.marks.isEmpty }
         PageFrame(spot: spot) { shape in
             PageTitle(name)
-            PageStatus(text: "\(rows.reduce(0) { $0 + $1.marks.count }) 处划线") { PageLink("全部文章") { workspace.show(.topic(name)) } }
+            PageStatus(text: "\(rows.reduce(0) { $0 + $1.marks.count })处划线") { PageLink("全部文章") { workspace.show(.topic(name)) } }
             ForEach(rows) { NotedArticle(workspace: workspace, row: $0).placed($0.id) }
             if !shape.hasColumn { VStack(alignment: .leading, spacing: 0) { side }.padding(.top, 44) }
         } side: { side }
@@ -535,7 +535,7 @@ private struct MarksPage: View {
 
     @ViewBuilder private var side: some View {
         ColumnHeading("划线最多的主题")
-        ForEach(facts.marked.prefix(8)) { topic in ColumnLine(title: topic.name, detail: "\(topic.count) 处") { workspace.show(.marks(topic.name)) } }
+        ForEach(facts.marked.prefix(8)) { topic in ColumnLine(title: topic.name, detail: "\(topic.count)处") { workspace.show(.marks(topic.name)) } }
     }
 }
 
@@ -549,7 +549,7 @@ private struct TopicPage: View {
         let related = ReviewFacts.ranked(articles.lazy.map { ($0.tags.filter { $0 != name }, 1) }).prefix(12)
         PageFrame(spot: spot) { shape in
             PageTitle(name)
-            PageStatus(text: "\(articles.count) 篇") {
+            PageStatus(text: "\(articles.count)篇") {
                 if workspace.isLocal, !articles.isEmpty { PageLink("生成来龙去脉") { workspace.makeReport(ReportDraft(.topic, topic: name)) } }
             }
             ForEach(articles) { ArticleLine(workspace: workspace, article: $0).placed($0.id) }
@@ -560,7 +560,7 @@ private struct TopicPage: View {
 
     @ViewBuilder private func side(_ related: [ReviewFacts.Topic]) -> some View {
         ColumnHeading("相关主题")
-        ForEach(related) { topic in ColumnLine(title: topic.name, detail: "\(topic.count) 篇") { workspace.show(.topic(topic.name)) } }
+        ForEach(related) { topic in ColumnLine(title: topic.name, detail: "\(topic.count)篇") { workspace.show(.topic(topic.name)) } }
         if related.isEmpty { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
     }
 }

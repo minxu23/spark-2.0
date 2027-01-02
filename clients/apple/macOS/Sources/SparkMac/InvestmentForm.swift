@@ -34,7 +34,7 @@ struct InvestmentField {
             .init("reason", "这次修改的理由", .text, shown: { _ in editing })
         ]
         case "condition": [
-            .init("text", "条件", .text, "例如：单季毛利率连续两季低于 40%"), .init("kind", "类型", .choice),
+            .init("text", "条件", .text, "例如：单季毛利率连续两季低于40%"), .init("kind", "类型", .choice),
             .init("purpose", "用途", .choice), .init("owner", "责任人", .member),
             .init("blocking", "未满足时阻断决议", .flag),
             .init("met", "已确认满足", .flag, shown: { _ in editing }),
@@ -70,7 +70,7 @@ struct InvestmentField {
             .init("downside", "最坏会怎样", .text, "会损失多少，能不能承受"), .init("calculation", "依据的测算", .one("calculation")), .init("note", "备注", .text)
         ]
         case "tranche": [
-            .init("name", "名称", .line, "例如：第一期，设备采购"), .init("amount", "金额", .decimal, "只填数字，写全额，例如 30000000"), .init("currency", "币种", .line, "例如 CNY"),
+            .init("name", "名称", .line, "例如：第一期，设备采购"), .init("amount", "金额", .decimal, "只填数字，写全额，例如30000000"), .init("currency", "币种", .line, "例如 CNY"),
             .init("status", "状态", .choice), .init("conditions", "要先满足的条件", .many("condition")), .init("due", "预计投出日", .date, "到这一天会提醒"),
             .init("paidOn", "实际投出日", .date, shown: { $0.text("status") == "paid" }),
             .init("override", "条件没有满足仍投出的理由", .text, shown: { $0.text("status") == "paid" }),
@@ -336,8 +336,8 @@ struct InvestmentPeriodField: View {
     private func part(_ n: Int) -> String {
         switch value.text("type") {
         case "half": n == 1 ? "上半年" : "下半年"
-        case "month": "\(n) 月"
-        default: "第 \(n) 季度"
+        case "month": "\(n)月"
+        default: "第\(n)季度"
         }
     }
 
@@ -386,7 +386,7 @@ private struct InvestmentRuleFields: View {
                     ForEach(project.current("metric")) { Text(project.label($0)).tag($0.id) }
                 }.secondaryPicker()
                 HStack {
-                    Stepper("连续 \(number("periods").wrappedValue) 期", value: number("periods"), in: 1...12).fixedSize()
+                    Stepper("连续\(number("periods").wrappedValue)期", value: number("periods"), in: 1...12).fixedSize()
                     Picker("每期", selection: text("period")) {
                         ForEach(InvestmentSchema.choices("period", "type"), id: \.self) { Text(InvestmentLabel.value("type", $0)).tag($0) }
                     }.secondaryPicker().labelsHidden().fixedSize()
@@ -400,7 +400,7 @@ private struct InvestmentRuleFields: View {
                 }
             } else {
                 HStack {
-                    Stepper("需要 \(number("needed").wrappedValue)", value: number("needed"), in: 1...100).fixedSize()
+                    Stepper("需要\(number("needed").wrappedValue)", value: number("needed"), in: 1...100).fixedSize()
                     TextField("单位，例如：家客户", text: text("unit")).textFieldStyle(.roundedBorder).frame(width: 170)
                 }
                 Text("只计核实为有效的证据，同一对象只算一次。数量够了仍要责任人确认。").font(.caption).foregroundStyle(Theme.muted)
@@ -683,7 +683,7 @@ enum InvestmentHistory {
         case .object:
             if key == "rule" { return InvestmentLabel.rule(record, in: project) }
             if key == "feed" { return "SEC " + value.text("tag") + "，" + value.text("filed") + " 申报" }
-            if key == "limits" { return "\(value["rounds"]?.integer ?? 1) 轮，\(value["minutes"]?.integer ?? 0) 分钟，$" + value.text("cost") }
+            if key == "limits" { return "\(value["rounds"]?.integer ?? 1)轮，\(value["minutes"]?.integer ?? 0)分钟，$" + value.text("cost") }
             if key == "sensitivity" {
                 return ["row", "column"].map { side in InvestmentLabel.input(value.text(side), method: record.text("method")) + " " + value.strings(side + "s").map { InvestmentLabel.input(value.text(side), value: $0) }.joined(separator: "、") }.joined(separator: "，")
             }

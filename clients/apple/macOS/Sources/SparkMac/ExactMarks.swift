@@ -153,7 +153,7 @@ final class ExactMarksModel {
         let place = Place(selection.section, source)
         if let same = marks.first(where: { Place($0.value) == place }) { return (nil, same.key) }
         guard marks.count < Self.limit else {
-            notice = "每篇最多 \(Self.limit) 条划线。"
+            notice = "每篇最多\(Self.limit)条划线。"
             return nil
         }
         let id = UUID().uuidString.lowercased()
@@ -230,7 +230,7 @@ final class ExactMarksModel {
                 guard token == generation else { return }
                 if let note = change.note { kept.append(note) }
                 pending = nil
-                notice = error.reason == "storage_limit" ? "你的存储空间已满，没有保存。" : error.code == 413 ? "每篇最多 \(Self.limit) 条划线，这一条没有保存。" : "服务没有接受这处改动。"
+                notice = error.reason == "storage_limit" ? "你的存储空间已满，没有保存。" : error.code == 413 ? "每篇最多\(Self.limit)条划线，这一条没有保存。" : "服务没有接受这处改动。"
                 return
             } catch {
                 return try wait(error, token)

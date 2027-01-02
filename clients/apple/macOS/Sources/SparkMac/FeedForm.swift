@@ -12,7 +12,7 @@ struct FeedCheck: Equatable, Sendable {
     var facts: String {
         if format == "article" { return "网站栏目，按页面里的链接检查更新" }
         let day = FeedParser.Entry.publicationInstant(published)?.formatted(.dateTime.month().day()) ?? ""
-        return ["共 \(count) \(hasAudio || format == "youtube" ? "期" : "篇")", latest.isEmpty ? "" : "最新：" + latest, day].filter { !$0.isEmpty }.joined(separator: "，")
+        return ["共\(count)\(hasAudio || format == "youtube" ? "期" : "篇")", latest.isEmpty ? "" : "最新：" + latest, day].filter { !$0.isEmpty }.joined(separator: "，")
     }
 
     typealias Fetch = @Sendable (URL) async throws -> Data
@@ -160,7 +160,7 @@ struct FeedForm: View {
             }
             InvestmentLabelled("检查频率") {
                 Picker("检查频率", selection: $minutes) {
-                    Text("每天").tag(1440); Text("每 6 小时").tag(360); Text("每小时").tag(60); Text("仅手动").tag(0)
+                    Text("每天").tag(1440); Text("每6小时").tag(360); Text("每小时").tag(60); Text("仅手动").tag(0)
                 }.secondaryPicker().labelsHidden().fixedSize()
             }
         }

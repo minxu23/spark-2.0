@@ -136,7 +136,7 @@ enum InvestmentMemoText {
         add("指定反方的意见", asked.isEmpty ? [] : ["由评审发起时指定的人专门提出，不代表本人的结论。"] + asked)
         add("还没有收齐的评审", parts.waiting.map { $0.text("question") + "：提交这份材料时还没有开启，里面的意见没有列入。" })
         add("取消的评审", parts.cancelled.map { round in
-            round.text("question") + "：" + round.text("cancelled") + "。取消前有 \(project.state(of: round, at: memo.at).submitted) 人提交过意见，内容没有公开。"
+            round.text("question") + "：" + round.text("cancelled") + "。取消前有\(project.state(of: round, at: memo.at).submitted)人提交过意见，内容没有公开。"
         })
         let cited = parts.dissent.filter { !hidden.contains($0.id) && !project.isMuted($0) }
         let used = Set((cited + parts.replies.filter { reply in cited.contains { $0.id == reply.text("to") } }).flatMap { item in (item.data?["points"]?.array ?? []).flatMap { sources($0, item, project) } }.map { $0.text("material") })

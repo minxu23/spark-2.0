@@ -29,7 +29,7 @@ import Vision
         let window=host(SubscriptionResults(workspace:workspace,jobs:jobs,onClose:{}))
         defer {window.close()}
         try await settle(window)
-        #expect(hasText("1 个来源　·　1 期待选　·　2 期待转写　·　2 条已收录（含 1 期仅链接）",in:window))
+        #expect(hasText("1个来源　·　1期待选　·　2期待转写　·　2条已收录（含1期仅链接）",in:window))
         #expect(!hasText("选择失败节目",in:window))
         let all=try renderedText(in:window,area:.list)
         #expect(!contains("继续整理",in:all))
@@ -42,23 +42,23 @@ import Vision
         }
         try clickRowControl(awaiting.title)
         try await settle(window)
-        #expect(hasText("已选 0 期",in:window))
+        #expect(hasText("已选0期",in:window))
         try clickRowControl("可选节目")
         try await settle(window)
-        #expect(hasText("已选 1 期",in:window))
+        #expect(hasText("已选1期",in:window))
         try press("全选当前结果",in:window)
         try await settle(window)
-        #expect(hasText("已选 3 期",in:window))
+        #expect(hasText("已选3期",in:window))
 
         try click("待转写",in:window,area:.tabs)
         try await settle(window)
         let waiting=try renderedText(in:window,area:.list)
         #expect(contains(awaiting.title,in:waiting))
-        #expect(contains(stale.title,in:waiting),"待转写列表文字 \(waiting.map(\.string))")
+        #expect(contains(stale.title,in:waiting),"待转写列表文字\(waiting.map(\.string))")
         #expect(!contains("可选节目",in:waiting))
         #expect(!contains("打开",in:waiting))
-        #expect(hasText("已选 3 期",in:window))
-        #expect(hasText("筛选外 3",in:window))
+        #expect(hasText("已选3期",in:window))
+        #expect(hasText("筛选外3",in:window))
         let selectAll=try requireButton("全选当前结果",in:window)
         let collect=try requireButton("输出计划",in:window)
         #expect(selectAll.isAccessibilityEnabled?() == false)
@@ -265,7 +265,7 @@ import Vision
 
     private func click(_ title:String,in window:NSWindow,area:Area)throws {
         let lines=try renderedText(in:window,area:area)
-        let point=try #require(position(of:title,in:lines),"找不到「\(title)」。滚动区域文字 \(lines.map(\.string))")
+        let point=try #require(position(of:title,in:lines),"找不到「\(title)」。滚动区域文字\(lines.map(\.string))")
         try click(point,in:window)
     }
 

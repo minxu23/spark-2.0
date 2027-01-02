@@ -19,7 +19,7 @@ struct StudyLive: View {
             } else {
                 StudyLabel(text:t("已暂停 · 尚未交付", "Paused · not delivered"),tone:.warm)
                 if let message = run.failure { Text(verbatim:message) }
-                Stepper(t("累计调用上限 \(limit) 次", "Total call limit: \(limit)"), value:$limit, in:8...256, step:8)
+                Stepper(t("累计调用上限\(limit)次", "Total call limit: \(limit)"), value:$limit, in:8...256, step:8)
                 Button(t("核对并继续", "Review and resume"),action:resume).buttonStyle(StudyAction())
             }
             if let stream = run.stream {
@@ -35,7 +35,7 @@ struct StudyLive: View {
                 case .report:
                     if let draft = stream.draft {
                         let count = draft.sections.flatMap(\.items).count
-                        Text(t("正文已核 \(stream.reviewed.count) / \(count) 项", "Checked \(stream.reviewed.count) / \(count) body claims")).font(.subheadline)
+                        Text(t("正文已核\(stream.reviewed.count) / \(count)项", "Checked \(stream.reviewed.count) / \(count) body claims")).font(.subheadline)
                         StudyChanges(changes:stream.changes, expanded:$desk.showingChanges, source:lookup)
                         Picker(t("研究初稿", "Draft"), selection:$desk.reportPage) {
                             Text(t("摘要", "Summary")).tag(ResearchDialogue.Page.summary)
@@ -52,7 +52,7 @@ struct StudyLive: View {
                     } else if stream.chapters.isEmpty {
                         progress(stream)
                     } else {
-                        StudyHeading(text:t("章节草稿 · 已写 \(stream.chapters.count) / \(stream.plan.count) 章", "Draft · \(stream.chapters.count) / \(stream.plan.count) chapters"))
+                        StudyHeading(text:t("章节草稿 · 已写\(stream.chapters.count) / \(stream.plan.count)章", "Draft · \(stream.chapters.count) / \(stream.plan.count) chapters"))
                         chapters(stream.chapters)
                     }
                 }
@@ -138,7 +138,7 @@ private struct StudyCitations: View {
                     Text(verbatim:title+" · E\(n)").font(.subheadline).frame(minHeight:42,alignment:.leading)
                 }
             } else {
-                FormWords(t("E\(n) 原段不可用", "E\(n) unavailable"))
+                FormWords(t("E\(n)原段不可用", "E\(n) unavailable"))
             }
         }
     }

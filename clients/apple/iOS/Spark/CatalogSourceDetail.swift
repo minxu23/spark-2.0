@@ -321,7 +321,7 @@ struct CatalogSourceDetail: View {
                             chrome.shelfPanel = false
                             chrome.openPanel()
                         } label: {
-                            Label(source.year.isEmpty ? words("历届", "Editions") : words("\(source.year) 年", source.year),
+                            Label(source.year.isEmpty ? words("历届", "Editions") : words("\(source.year)年", source.year),
                                   systemImage: "sidebar.right").frame(minHeight: 44)
                                 .font(.subheadline.weight(.semibold))
                         }
@@ -329,7 +329,7 @@ struct CatalogSourceDetail: View {
                         .accessibilityHint(words("切换历届会议", "Switch conference edition"))
                         .accessibilityIdentifier("catalog.source.editions")
                     } else if !source.year.isEmpty {
-                        Text(words("\(source.year) 年", source.year)).font(.subheadline)
+                        Text(words("\(source.year)年", source.year)).font(.subheadline)
                     }
                 } else {
                     Button {

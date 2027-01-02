@@ -67,7 +67,7 @@ struct InvestmentPage: View {
             else if let remote = store.entry(id)?.remote, remote.offline {
                 ContentUnavailableView {
                     Label("暂时连不上服务", systemImage: "wifi.slash")
-                } description: { Text("这个项目保存在 \(remote.place)，还没有读取过。") } actions: {
+                } description: { Text("这个项目保存在\(remote.place)，还没有读取过。") } actions: {
                     Button("重试") { Task { await store.load(open: id) } }
                 }
             } else if !store.loaded || store.entry(id) != nil { ProgressView("正在读取项目…").frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -183,7 +183,7 @@ struct InvestmentPage: View {
         }
         InvestmentDrafts(store: store, entry: entry)
         if entry.damaged > 0 {
-            InvestmentNotice(text: "项目文件里有 \(entry.damaged) 行无法读取，已跳过，原文件没有改动。其余记录照常显示。", warning: true)
+            InvestmentNotice(text: "项目文件里有\(entry.damaged)行无法读取，已跳过，原文件没有改动。其余记录照常显示。", warning: true)
         }
         if past != nil {
             VStack(alignment: .leading, spacing: 8) {
@@ -196,7 +196,7 @@ struct InvestmentPage: View {
                 }
                 Text("只含那天结束前保存的记录和放入的材料。").foregroundStyle(Theme.muted)
                 if !late.isEmpty {
-                    Text("后来补录 \(late.count) 份：发布在那天之前，但当时还没有放入项目").foregroundStyle(Theme.gold)
+                    Text("后来补录\(late.count)份：发布在那天之前，但当时还没有放入项目").foregroundStyle(Theme.gold)
                     ForEach(late) { Text("\($0.published)　\($0.title)").font(.callout) }
                 }
             }.padding(14).background(Theme.soft, in: .rect(cornerRadius: 8)).padding(.bottom, 14)
@@ -390,7 +390,7 @@ private struct InvestmentColumn: View {
         ColumnHeading("待核实")
         ForEach(unverified) { line(project.label($0), "数据待核实") }
         ForEach(open.prefix(5)) { line($0.text("question"), $0.data?["due"]?.string.map { "期限 " + $0 } ?? "") }
-        if open.count > 5 { Text("另有 \(open.count - 5) 条").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 6) }
+        if open.count > 5 { Text("另有\(open.count - 5)条").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 6) }
         if open.isEmpty && unverified.isEmpty { nothing }
         ColumnRule()
         ColumnHeading("下一事件")
@@ -546,7 +546,7 @@ struct InvestmentBrief {
         let fresh = project.updates.values.filter { $0.seq > project.mark.confirmed }.sorted { $0.seq < $1.seq }
         let other = fresh.filter { !$0.matched }.count
         if !fresh.isEmpty {
-            sections.append(.init(title: "来源的新条目", lines: other == 0 ? [] : ["另有 \(other) 条未包含关键词"], links: fresh.filter(\.matched)))
+            sections.append(.init(title: "来源的新条目", lines: other == 0 ? [] : ["另有\(other)条未包含关键词"], links: fresh.filter(\.matched)))
         }
         let shown = latest.filter { $0.data != nil }
         add("预期与承诺", shown.compactMap { item in
@@ -615,7 +615,7 @@ private struct InvestmentJudgement: View {
                         Text(InvestmentPeriod.label(cell.period) + "　" + (cell.value.map { InvestmentLabel.amount($0, metric) } ?? "—") + "　" + InvestmentLabel.value("cell", cell.state.rawValue)).font(.callout)
                     }
                     if condition.text("kind") == "count" {
-                        Text("有效对象 \(result.subjects.count) / \(condition.data?["rule"]?["needed"]?.integer ?? 0)"
+                        Text("有效对象\(result.subjects.count) / \(condition.data?["rule"]?["needed"]?.integer ?? 0)"
                              + (result.subjects.isEmpty ? "" : "：" + result.subjects.joined(separator: "、"))).font(.callout)
                     }
                     if let reason = condition.data?["metReason"]?.string { Text("依据：" + reason).font(.callout) }
@@ -674,7 +674,7 @@ struct InvestmentEvidenceList: View {
         if !pairs.isEmpty {
             let groups = context.project.sources(pairs.map(\.evidence))
             VStack(alignment: .leading, spacing: 6) {
-                Text("\(pairs.count) 条证据，\(groups.count) 个独立来源").font(.callout).foregroundStyle(Theme.muted)
+                Text("\(pairs.count)条证据，\(groups.count)个独立来源").font(.callout).foregroundStyle(Theme.muted)
                 ForEach(pairs, id: \.link.id) { InvestmentEvidenceRow(context: context, evidence: $0.evidence, relation: $0.link) }
                 let twins = Self.lookalikes(pairs.map(\.evidence), groups, context.project)
                 if !twins.isEmpty { Self.hint(twins) }
@@ -963,7 +963,7 @@ private struct InvestmentReports: View {
                 }
             }
             if project.info.enterprise && !blockers.isEmpty {
-                InvestmentNotice(text: "还有 \(blockers.count) 项阻断没有关闭，暂时不能录入「通过」：" + blockers.prefix(4).map(project.label).joined(separator: "、"), warning: true)
+                InvestmentNotice(text: "还有\(blockers.count)项阻断没有关闭，暂时不能录入「通过」：" + blockers.prefix(4).map(project.label).joined(separator: "、"), warning: true)
             }
             if main.isEmpty { Text("尚未记录").foregroundStyle(Theme.muted) }
             ForEach(Array(main)) { decision in
@@ -1012,7 +1012,7 @@ private struct InvestmentReports: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(report.text("title"))
-                        Text("截至 " + report.text("asOf") + "　·　引用 \(used.count) 份材料").font(.caption).foregroundStyle(Theme.muted)
+                        Text("截至" + report.text("asOf") + "　·　引用\(used.count)份材料").font(.caption).foregroundStyle(Theme.muted)
                     }
                     Spacer()
                     if used.contains(where: { project.materials[$0] == nil }) { Text(InvestmentLabel.unseen).foregroundStyle(Theme.muted) }

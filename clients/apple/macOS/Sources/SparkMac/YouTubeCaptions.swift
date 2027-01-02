@@ -220,7 +220,7 @@ enum YouTubeCaptions {
 
     static func checked(_ cues: CaptionTimeline) throws -> CaptionTimeline {
         if cues.coverageGap {
-            throw LibraryWriter.Failure("字幕只到第 \(cues.lastCueEnd ?? 0) 秒，节目共 \(cues.duration ?? 0) 秒。请稍后重新获取完整字幕。", sourceIssue:.incomplete)
+            throw LibraryWriter.Failure("字幕只到第\(cues.lastCueEnd ?? 0)秒，节目共\(cues.duration ?? 0)秒。请稍后重新获取完整字幕。", sourceIssue:.incomplete)
         }
         return cues
     }
@@ -252,6 +252,6 @@ enum YouTubeCaptions {
                 return String(decoding:result.original.data,as:UTF8.self)
             }
         }
-        throw LibraryWriter.Failure("没有符合 120 MB 限制的音轨。")
+        throw LibraryWriter.Failure("没有符合120 MB 限制的音轨。")
     }
 }

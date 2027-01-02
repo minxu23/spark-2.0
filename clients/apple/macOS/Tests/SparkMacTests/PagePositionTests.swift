@@ -71,7 +71,7 @@ import Testing
             try await stage.settle()
             enter()
             try await stage.settle()
-            #expect(abs(stage.offset - y) < 1, "离开时在 \(y)，回来时在 \(stage.offset)")
+            #expect(abs(stage.offset - y) < 1, "离开时在 \(y)，回来时在\(stage.offset)")
         }
     }
 
@@ -108,7 +108,7 @@ import Testing
         try await stage.scroll(to: 400)
         try await stage.scroll(to: 0)
         try await intoAGroupAndBack()
-        #expect(stage.offset == 0, "从最上面进组再返回，停在 \(stage.offset)")
+        #expect(stage.offset == 0, "从最上面进组再返回，停在\(stage.offset)")
         try await stage.scroll(to: 400)
         try await intoAGroupAndBack()
         #expect(stage.offset > 0)
@@ -126,12 +126,12 @@ import Testing
         try await stage.settle()
         try await stage.scroll(to: 1500)
         try await show("随手记")
-        #expect(stage.offset == 0, "没看过的列表应从最上面开始，停在 \(stage.offset)")
+        #expect(stage.offset == 0, "没看过的列表应从最上面开始，停在\(stage.offset)")
         try await stage.scroll(to: 400)
         try await show("全部")
-        #expect(abs(stage.offset - 1500) < 1, "应回到 1500，停在 \(stage.offset)")
+        #expect(abs(stage.offset - 1500) < 1, "应回到1500，停在\(stage.offset)")
         try await show("随手记")
-        #expect(abs(stage.offset - 400) < 1, "应回到 400，停在 \(stage.offset)")
+        #expect(abs(stage.offset - 400) < 1, "应回到400，停在\(stage.offset)")
     }
 
     @Test func theListBesideAnArticleStartsWhereTheShelfWas() async throws {

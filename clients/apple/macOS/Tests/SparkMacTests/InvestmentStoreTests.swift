@@ -86,15 +86,15 @@ struct InvestmentStoreTests {
         #expect(!material.text.frozen.contains("私人备注"))
 
         // Selected text has no Markdown marks. The place still covers only the selected words, with the marks between them.
-        let bold = try #require(InvestmentPassage.locate("本季综合毛利率为 38%", in: material.text))
-        #expect(material.text.quote(bold) == "本季**综合毛利率**为 38%" && InvestmentPassage.shown("本季**综合毛利率**为 38%") == "本季综合毛利率为 38%")
+        let bold = try #require(InvestmentPassage.locate("本季综合毛利率为38%", in: material.text))
+        #expect(material.text.quote(bold) == "本季**综合毛利率**为38%" && InvestmentPassage.shown("本季**综合毛利率**为38%") == "本季综合毛利率为38%")
         let listed = InvestmentText(body: "- 第一点\n- **第二点**很重要\n\n见[公告](https://example.com)里的说明")
         #expect(InvestmentPassage.locate("第二点很重", in: listed).flatMap(listed.quote) == "第二点**很重")
         #expect(InvestmentPassage.locate("公告里的说明", in: listed)?["start"] == nil)
-        let exact = try #require(InvestmentPassage.locate("上年同期为 41%", in: material.text))
-        #expect(material.text.quote(exact) == "上年同期为 41%")
-        #expect(InvestmentPassage.locate("收入 12.4 亿元", in: material.text) != nil)
-        #expect(InvestmentPassage.locate("本季综合毛利率为 39%", in: material.text) == nil)
+        let exact = try #require(InvestmentPassage.locate("上年同期为41%", in: material.text))
+        #expect(material.text.quote(exact) == "上年同期为41%")
+        #expect(InvestmentPassage.locate("收入12.4亿元", in: material.text) != nil)
+        #expect(InvestmentPassage.locate("本季综合毛利率为39%", in: material.text) == nil)
         let twice = InvestmentText(body: "相同的话。前一段。\n\n相同的话。后一段。")
         #expect(InvestmentPassage.locate("相同的话。", in: twice) == nil)
         #expect(InvestmentPassage.locate("相同的话。", after: "后一段。", in: twice)?["paragraph"] == 1)
@@ -107,7 +107,7 @@ struct InvestmentStoreTests {
         let entry = try #require(f.store.entry(id))
         #expect(entry.project.materials.count == 1)
         let evidence = try #require(entry.project.record("evidence", "e1"))
-        #expect(f.store.quote(id, evidence) == "上年同期为 41%")
+        #expect(f.store.quote(id, evidence) == "上年同期为41%")
 
         // The original changes, then disappears. The quotation stays what it was.
         let kept = try #require(entry.project.materials["m1"])
@@ -119,7 +119,7 @@ struct InvestmentStoreTests {
         try FileManager.default.removeItem(at: file)
         f.workspace.reload(try await LocalLibrary.load(LocalLibrary.scan(f.root)))
         #expect(await f.store.original(of: kept, project: id, in: f.workspace) == .missing)
-        #expect(f.store.quote(id, evidence) == "上年同期为 41%")
+        #expect(f.store.quote(id, evidence) == "上年同期为41%")
     }
 
     @Test func aConditionIsReviewedOnceAndReturnsAfterACorrection() async throws {
@@ -203,12 +203,12 @@ struct InvestmentStoreTests {
         #expect(project.openSignals.first?.text("result") == "triggered")
         #expect(project.materials["m1"]?.title == "摘录" && !project.isReadable("m1"))
         let evidence = try #require(project.record("evidence", "e1"))
-        #expect(f.store.quote(id, evidence) == nil && project.excerpt(evidence) == "第三季度毛利率 38%。")
+        #expect(f.store.quote(id, evidence) == nil && project.excerpt(evidence) == "第三季度毛利率38%。")
         // The passage is still there when the library is read again.
         let other = InvestmentStore()
         other.attach(f.workspace.local)
         await other.load()
-        #expect(other.entry(id)?.project.excerpt(evidence) == "第三季度毛利率 38%。")
+        #expect(other.entry(id)?.project.excerpt(evidence) == "第三季度毛利率38%。")
         #expect(project.record("thesis", "t1") != nil)
     }
 
@@ -256,7 +256,7 @@ struct InvestmentStoreTests {
         try await f.store.write(id, Self.basics)
         try await f.store.write(id, [
             figure(3, "38"),
-            .init("evidence", "e1", ["material": "m1", "position": #require(InvestmentPassage.locate("毛利率 38%", in: text)), "nature": "disclosed"]),
+            .init("evidence", "e1", ["material": "m1", "position": #require(InvestmentPassage.locate("毛利率38%", in: text)), "nature": "disclosed"]),
             .init("link", "l1", ["evidence": "e1", "target": ["type": "observation", "id": "q3"], "relation": "supports"])
         ], material: .init(kind: "manual", resource: "", title: "渠道访谈", text: text), materialID: "m1")
         try await f.store.write(id, [
@@ -279,7 +279,7 @@ struct InvestmentStoreTests {
             let figure = try #require(project.record("observation", "q3")), evidence = try #require(project.record("evidence", "e1"))
             #expect(!project.isLocked(figure) && figure.text("value") == "38")
             #expect(project.materials["m1"]?.title == "渠道访谈" && store.quote(id, evidence) == nil)
-            #expect(project.excerpt(evidence) == (keep ? quoted + "，假设销量增长 10%。" : nil))
+            #expect(project.excerpt(evidence) == (keep ? quoted + "，假设销量增长10%。" : nil))
             // A report made from it can't be opened either.
             #expect(try !project.isReadable("m2") && store.text(id, #require(project.materials["m2"])) == nil)
         }
@@ -341,7 +341,7 @@ struct InvestmentStoreTests {
         try await f.store.write(id, Self.basics)
         try await f.store.write(id, [
             figure(2, "39"), figure(3, "38"),
-            .init("evidence", "e1", ["material": "m1", "position": #require(InvestmentPassage.locate("上年同期为 41%", in: material.text)), "nature": "disclosed"]),
+            .init("evidence", "e1", ["material": "m1", "position": #require(InvestmentPassage.locate("上年同期为41%", in: material.text)), "nature": "disclosed"]),
             .init("link", "l1", ["evidence": "e1", "target": ["type": "observation", "id": "q3"], "relation": "supports"]),
             .init("link", "l2", ["evidence": "e1", "target": ["type": "thesis", "id": "t1"], "relation": "opposes"]),
             .init("event", "v1", ["title": "第四季度财报", "date": "2027-02-20", "status": "expected"]),
@@ -367,7 +367,7 @@ struct InvestmentStoreTests {
         try await f.store.track(id, source: "gone", name: "行业新闻", keywords: ["云川"], enabled: true)
         try await f.store.write(id, [.init("suggestion", "g1", [
             "proposal": ["type": "thesis", "statement": "降价会持续压低毛利率"], "material": "m1", "state": "pending", "model": "模拟模型", "cost": "$0.002",
-            "position": #require(InvestmentPassage.locate("上年同期为 41%", in: material.text))
+            "position": #require(InvestmentPassage.locate("上年同期为41%", in: material.text))
         ])])
         for choice in AppPalette.allCases {
             PaletteSelection.app.value = choice
@@ -450,7 +450,7 @@ struct InvestmentStoreTests {
         try await f.store.write(id, [.init("investigation", "i1", base: 1, plan.setting("state", "approved"))])
         try await f.store.write(id, [.init("investigation", "i1", base: 2, plan.setting("state", "running"))])
         let done = [steps[0].setting("state", "done"), steps[1].setting("state", "failed").setting("note", "SEC 暂时无法访问（HTTP 503）。"), steps[2]]
-        let position = try #require(InvestmentPassage.locate("上年同期为 41%", in: text))
+        let position = try #require(InvestmentPassage.locate("上年同期为41%", in: text))
         try await f.store.write(id, [
             .init("investigation", "i1", base: 3, plan.setting("state", "paused").setting("steps", .list(done)).setting("elapsed", 95).setting("cost", "0.0123")
                 .setting("reason", "第 2 步没有完成：SEC 暂时无法访问（HTTP 503）。")),
@@ -463,7 +463,7 @@ struct InvestmentStoreTests {
         let answer = #"{"filings":{"recent":{"accessionNumber":["0000320193-26-000002"],"filingDate":["2026-10-30"],"reportDate":["2026-09-26"],"form":["10-K"],"primaryDocument":["a.htm"]}}}"#
         f.store.setWatch(id, true)
         await f.store.checkFilings(id, sec: InvestmentSEC { _ in (Data(answer.utf8), 200) })
-        #expect(try f.store.newFiling(#require(f.store.entry(id))) == "公司在 2026-10-30 向 SEC 申报了新的 10-K。")
+        #expect(try f.store.newFiling(#require(f.store.entry(id))) == "公司在2026-10-30向 SEC 申报了新的10-K。")
         for choice in AppPalette.allCases {
             PaletteSelection.app.value = choice
             for dark in [false, true] {

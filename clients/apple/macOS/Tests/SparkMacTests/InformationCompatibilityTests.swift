@@ -74,7 +74,7 @@ struct InformationCompatibilityTests {
             var requests = 0
             _ = try await input.summarize(notes,progress:{ _ in }) { instruction, part in
                 requests += 1
-                #expect(part.contains("样本为 42"))
+                #expect(part.contains("样本为42"))
                 #expect(!part.contains("chart.png"))
                 #expect(!instruction.contains("论文导读"))
                 return "假摘要"
@@ -134,7 +134,7 @@ struct InformationCompatibilityTests {
             #expect(part.contains("SAMPLE COUNT 42"))
             return "样本数为 42。"
         }
-        #expect(requestCount == 1 && result == "样本数为 42。")
+        #expect(requestCount == 1 && result == "样本数为42。")
     }
 
     private func rss(_ body: String, article: URL) -> Data {

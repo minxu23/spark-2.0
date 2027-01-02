@@ -295,7 +295,7 @@ struct ReviewView: View {
             let lead = pending.first ?? archive.studyPending.first ?? archive.claims.first
             let last = records.last { $0.claim == lead?.id }
             let revision = records.last { $0.claim == lead?.id && $0.action == .revise }
-            StudyLead(label: count > 0 ? t("\(count) 项待复核", "\(count) to review") : last?.label(t) ?? t.status(archive.versions?.current),
+            StudyLead(label: count > 0 ? t("\(count)项待复核", "\(count) to review") : last?.label(t) ?? t.status(archive.versions?.current),
                       title: lead?.chapter.hasSuffix("？") == true ? lead?.chapter ?? archive.studyTitle : archive.studyTitle,
                       summary: revision?.text ?? lead.map { archive.studyText($0) } ?? archive.studyLead, pending: count > 0) {
                 Button(count > 0 ? t("复核判断", "Review claims") : t("查看记录", "View history")) {

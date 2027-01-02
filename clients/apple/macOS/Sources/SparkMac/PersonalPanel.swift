@@ -14,13 +14,13 @@ struct PersonalPanel: View {
         switch share.phase {
         case .off: "未开启"
         case .failed: "没有在运行"
-        case .starting, .on: share.active.isEmpty ? "已开启，还没有设备" : "已开启，\(share.active.count) 台设备"
+        case .starting, .on: share.active.isEmpty ? "已开启，还没有设备" : "已开启，\(share.active.count)台设备"
         }
     }
 
     var body: some View {
         ProfilePanelFrame(title: "同步到手机和平板", id: "profile.personal.title") {
-            Text("通过同一局域网或数据线，与手机和平板双向同步文章、划线和笔记。资料不经过云端。iPhone 和 iPad 插线后自动连接，Galaxy Z Fold 7 请在下方手动连接。")
+            Text("通过同一局域网或数据线，与手机和平板双向同步文章、划线和笔记。资料不经过云端。iPhone 和 iPad 插线后自动连接，Galaxy Z Fold 7请在下方手动连接。")
                 .foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             Toggle("同步到手机和平板", isOn: Binding(get: { share.isOn }, set: { on in
                 if on { if let location = current ?? share.folder { share.turnOn(location) } } else { share.turnOff() }
@@ -52,7 +52,7 @@ struct PersonalPanel: View {
         .confirmationDialog("移除「\(removing?.label ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             if let device = removing { Button("移除", role: .destructive) { share.remove(device) } }
         } message: { Text("它立即不能再从这台 Mac 取资料。已经同步过去的文章仍留在那台设备上。") }
-        .confirmationDialog("手机和平板上也删除这 \(share.tally.held) 篇？", isPresented: $deleting) {
+        .confirmationDialog("手机和平板上也删除这\(share.tally.held)篇？", isPresented: $deleting) {
             Button("也删除", role: .destructive) { share.confirmDeletions() }
         } message: { Text("它们会移到手机和平板的废纸篓，可以恢复。") }
     }
@@ -63,7 +63,7 @@ struct PersonalPanel: View {
             Text("设备交来的批量任务").font(.headline)
             if batches.youtubeRests > .now, let location = share.folder {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("YouTube 暂时拒绝访问，视频任务已暂停，\(batches.youtubeRests.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))) 再试。其他任务照常。")
+                    Text("YouTube 暂时拒绝访问，视频任务已暂停，\(batches.youtubeRests.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))再试。其他任务照常。")
                         .font(.callout).foregroundStyle(Theme.gold).fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("现在重试") { batches.retryYouTube(location) }
@@ -73,8 +73,8 @@ struct PersonalPanel: View {
                 let progress = task.progress, device = share.active.first { $0.id == task.device }?.label ?? "已移除的设备"
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(device) · \(task.submit.items.count) 项 · \(task.submit.action == .process ? "收录并整理" : "收录")")
-                        Text("完成 \(progress.done)，未完成 \(progress.failed)，还剩 \(progress.waiting)" + (task.isHeld ? "，已暂停" : ""))
+                        Text("\(device) · \(task.submit.items.count)项 · \(task.submit.action == .process ? "收录并整理" : "收录")")
+                        Text("完成\(progress.done)，未完成\(progress.failed)，还剩\(progress.waiting)" + (task.isHeld ? "，已暂停" : ""))
                             .font(.callout).foregroundStyle(Theme.muted)
                         if let note = task.note { Text(note).font(.callout).foregroundStyle(Theme.gold).fixedSize(horizontal: false, vertical: true) }
                     }
@@ -94,7 +94,7 @@ struct PersonalPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("资料库：" + (share.folder?.folder.lastPathComponent ?? "")).lineLimit(1)
             if share.isLooking { Text("正在查看资料库有哪些变化…").font(.callout).foregroundStyle(Theme.muted) }
-            else if share.tally.articles > 0 { Text("可以同步 \(share.tally.articles) 篇").font(.callout).foregroundStyle(Theme.muted) }
+            else if share.tally.articles > 0 { Text("可以同步\(share.tally.articles)篇").font(.callout).foregroundStyle(Theme.muted) }
             if let current, let folder = share.folder, current != folder {
                 Text("现在打开的是另一个资料库「\(current.folder.lastPathComponent)」，它不会同步。").font(.callout).foregroundStyle(Theme.muted)
                 Button("改为同步现在打开的资料库") { share.turnOn(current) }
@@ -105,7 +105,7 @@ struct PersonalPanel: View {
 
     private var deletions: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("有 \(share.tally.held) 篇的文件一下子都不见了。手机和平板上还没有动，先请你确认。").fixedSize(horizontal: false, vertical: true)
+            Text("有\(share.tally.held)篇的文件一下子都不见了。手机和平板上还没有动，先请你确认。").fixedSize(horizontal: false, vertical: true)
             Button("手机和平板上也删除…") { deleting = true }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Theme.soft, in: .rect(cornerRadius: 8))

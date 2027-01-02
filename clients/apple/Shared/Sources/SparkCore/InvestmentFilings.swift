@@ -311,7 +311,7 @@ public enum InvestmentFilings {
                 continue
             }
             result.changes.append(.init("observation", old.id, base: old.rev,
-                                        data.setting("correction", .text("公司在 \(figure.filed) 的 \(figure.form) 里更新了这个数值"))))
+                                        data.setting("correction", .text("公司在\(figure.filed)的 \(figure.form) 里更新了这个数值"))))
             result.restated.append((figure.period, old.data?["value"]?.string ?? "没有数值", figure.value))
         }
         return result

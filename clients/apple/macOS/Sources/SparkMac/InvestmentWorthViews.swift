@@ -19,7 +19,7 @@ extension InvestmentWorth {
         case .method: "换了估价方法，不比较"
         case .currency: "和上一次的币种不同，不比较"
         case .difference(let value, let day):
-            "比 \(day) " + (value == 0 ? "没有变化" : (value > 0 ? "多 " : "少 ") + InvestmentLabel.money(abs(value)) + " " + item.currency)
+            "比\(day) " + (value == 0 ? "没有变化" : (value > 0 ? "多 " : "少 ") + InvestmentLabel.money(abs(value)) + " " + item.currency)
         }
     }
 }
@@ -34,7 +34,7 @@ struct InvestmentWorthLines: View {
             if let remaining = worth.remaining {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(remaining)
-                    if let latest = worth.latest, InvestmentWorth.isOld(latest, on: today) { InvestmentChip(text: "较旧", strong: true).help("最近一次估价已经超过 90 天") }
+                    if let latest = worth.latest, InvestmentWorth.isOld(latest, on: today) { InvestmentChip(text: "较旧", strong: true).help("最近一次估价已经超过90天") }
                 }
             }
             if let received = worth.received { Text(received) }
@@ -220,7 +220,7 @@ struct InvestmentWorthSheet: View {
         guard let draft else { return }
         let (item, problem) = Self.cleaned(draft, on: today)
         if let problem {
-            error = "「\(problem)」没有填写或格式不正确。" + (problem == "日期" ? "日期不能晚于今天。" : "只填大于或等于 0 的数字。")
+            error = "「\(problem)」没有填写或格式不正确。" + (problem == "日期" ? "日期不能晚于今天。" : "只填大于或等于0的数字。")
             return
         }
         change({ worth in

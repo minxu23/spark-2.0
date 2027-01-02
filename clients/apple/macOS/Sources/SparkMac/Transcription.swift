@@ -469,7 +469,7 @@ enum Transcription {
             do { if try await transcribe(library.location.folder.appendingPathComponent(path),library:library,asset:asset,mode:mode,recognize:recognize,authorized:authorized) { added += 1 } }
             catch { try Task.checkCancellation(); failed += 1 }
         }
-        if failed > 0 { throw LibraryWriter.Failure("新增 \(added) 份转写，\(failed) 份失败。请检查本机模型和音轨。") }
+        if failed > 0 { throw LibraryWriter.Failure("新增\(added)份转写，\(failed)份失败。请检查本机模型和音轨。") }
         return added
     }
 }
