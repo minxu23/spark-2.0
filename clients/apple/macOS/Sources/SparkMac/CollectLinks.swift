@@ -117,7 +117,8 @@ extension LibraryJobs {
                 return
             }
             let show = filing.show.trimmingCharacters(in: .whitespacesAndNewlines)
-            let name = show.isEmpty ? (found.title.isEmpty ? "单期节目" : found.title) : show
+            let own = found.title.isEmpty && filing.episodeKind == "播客" ? found.channel : found.title
+            let name = show.isEmpty ? (own.isEmpty ? "单期节目" : own) : show
             collectMeeting(found.topics, name: name, source: first, mode: filing.mode, workspace: workspace, approval: approval,
                            feed: Subscription(title: name, kind: filing.episodeKind, url: first, format: "youtube"), summarizes: filing.summarizes, done: { [weak self] _, collected in
                 self?.keepLinks(found.topics.filter { !collected.contains($0.id) }.map(\.url))
