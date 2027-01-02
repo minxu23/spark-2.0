@@ -83,6 +83,7 @@ data class ShelfItem(
     val pdfName: String? = null,
     @kotlinx.serialization.Transient val singleEpisode: Boolean = false,
     @kotlinx.serialization.Transient val studyPlaylist: Boolean = false,
+    val overview: Boolean? = null,
 ) {
     enum class Away {
         /** The person's own article, whose text is not on this phone yet. */

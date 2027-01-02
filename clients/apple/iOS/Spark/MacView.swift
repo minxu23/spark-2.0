@@ -62,10 +62,10 @@ struct MacView: View {
     /// Only while the Mac allows it.
     private var far: some View {
         Section {
-            if mac.isLimited { Text("现在经 Tailscale 连着 Mac，没有用 Wi-Fi，只交批量任务。") }
+            if mac.isLimited { Text("现在经 Tailscale 连着 Mac，没有用 Wi-Fi。这时只交批量任务，文章和划线不会同步。要同步，请打开下面的开关。") }
             Toggle("没有 Wi-Fi 时也同步资料", isOn: Binding(get: { mac.farMobile }, set: mac.setFarMobile)).toggleStyle(.palette)
         } header: { FormWords("不在同一个网络时（测试）") } footer: {
-            FormWords("两边都登录 Tailscale 并连上时，在外面也能连到这台 Mac。没有 Wi-Fi 时默认只交批量任务，打开后文章和图片也会用移动数据。")
+            FormWords("两边都登录 Tailscale 并连上时，在外面也能连到这台 Mac。关着时，没有 Wi-Fi 就只交批量任务，文章和划线等有 Wi-Fi 再同步。打开后随时同步，文章和图片会用移动数据。")
         }
         .listRowBackground(Color.tone(.soft))
     }

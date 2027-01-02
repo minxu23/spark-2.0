@@ -2,6 +2,13 @@ package dev.sparkcloud.spark2.core
 
 private val summarySuffix = Regex("""(?:^| |\d)节目总结$""")
 
+internal val ShelfItem.writtenRole: MeetingRole?
+    get() = when {
+        overview != true -> null
+        title == source || title.startsWith("大会总结") -> MeetingRole.OVERVIEW
+        else -> MeetingRole.THEME
+    }
+
 /** Fallback for shelf records without a local body or programme folder. */
 internal fun mediaOverviewTitle(category: String?, title: String, source: String?): Boolean {
     if (category == "会议") return title.startsWith("大会总结") || title.isNotBlank() && title == source
