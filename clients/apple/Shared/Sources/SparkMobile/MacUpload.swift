@@ -20,6 +20,13 @@ extension MacSync {
             if await library.isHeldBack(entry.id) { continue }
             do {
                 // A report that a model here made of the Mac's articles is the Mac's too, and has yet to get there.
+                // A copy of an episode that the Mac had already. Its marks are still on the way there.
+                if let hand = contents.handing?[entry.id] {
+                    try await self.hand(entry, over: hand, store, client)
+                    sent = true
+                    continue
+                }
+                if contents.merged?[entry.id] == entry.rev, !entry.archived { away.append(.init(id: entry.id, title: entry.title, files: [])) }
                 if entry.origin == nil || entry.origin == PhoneCopy.origin && entry.sources != nil && contents.pairs[entry.id] == nil {
                     guard isWanted(entry, states[entry.id]), session?.librarySync?.holds(entry.id) != true, atServices?.held.contains(entry.id) != true else { continue }
                     // It may have reached a service or not, or nobody can say. It waits, and the person sees that it does.
@@ -89,8 +96,14 @@ extension MacSync {
         // The Mac has this episode already. Nothing is added there, and nothing is sent again unless the text changes here.
         if let same = done.same {
             contents.refused = (contents.refused ?? [:]).merging([entry.id: entry.rev]) { $1 }
+            // As collected, or with what a model wrote into it then: nothing that only this copy has.
+            if done.covers == true, entry.rev == 1 || entry.rev == 2 && entry.writer != nil {
+                contents.handing = (contents.handing ?? [:]).merging([entry.id: same]) { $1 }
+            } else {
+                contents.merged = (contents.merged ?? [:]).merging([entry.id: entry.rev]) { $1 }
+            }
             try save()
-            if done.covers == true { try await hand(entry, over: same, client) }
+            if let hand = contents.handing?[entry.id], let store = session?.local?.store { try await self.hand(entry, over: hand, store, client) }
             return true
         }
         guard done.outcome != .passed else {
@@ -161,26 +174,37 @@ extension MacSync {
 
     /// The marks and choices of this copy go to the article of the Mac under the name of the copy, which the Mac
     /// knows. They come back with that article. Only when all of them found their place does the copy go to the trash.
-    private func hand(_ entry: LocalLibrary.Entry, over same: String, _ client: MacClient) async throws {
-        guard let store = session?.local?.store, store.change(.init(kind: .doc, id: entry.id), tells: false, { _ in }),
+    /// What a lost connection interrupts is taken up with the next round.
+    private func hand(_ entry: LocalLibrary.Entry, over same: String, _ store: ReadingStore, _ client: MacClient) async throws {
+        func end(isKept: Bool) throws {
+            contents.handing?[entry.id] = nil
+            if isKept { contents.merged = (contents.merged ?? [:]).merging([entry.id: entry.rev]) { $1 } }
+            try save()
+        }
+        // Left over from a round that ended suddenly.
+        contents.pairs[entry.id] = nil
+        guard !entry.archived, store.change(.init(kind: .doc, id: entry.id), tells: false, { _ in }),
               // Thrown away here: the copy stays, and the other one does not come back by itself.
-              try await library.deleted(same) == nil, try await library.entry(same)?.archived != true else { return }
+              try await library.deleted(same) == nil, try await library.entry(same)?.archived != true,
+              // Words that were heard here, or work that the person waits for.
+              entry.hasWords != true, session?.episodes?.job(entry.id)?.isOpen != true else { return try end(isKept: !entry.archived) }
         let was = store.record(.init(kind: .doc, id: entry.id))
         // Nothing but what is here is new to the Mac.
         contents.pairs[entry.id] = Pair(text: entry.id, rev: entry.rev, base: MacShare.State())
+        defer { contents.pairs[entry.id] = nil }
         _ = try await note(entry, store, client)
         let pair = contents.pairs.removeValue(forKey: entry.id)
-        let placed = pair.map { $0.missed == nil && $0.marks.count == was.highlights.count } == true
-        try save()
-        // A highlight that is not of the text cannot go, and stays with its copy.
-        guard placed, try await library.entry(entry.id)?.rev == entry.rev,
-              store.record(.init(kind: .doc, id: entry.id)) == was else { return }
+        // A highlight that has no place in the text there stays with its copy.
+        guard let pair, pair.missed == nil, pair.marks.count == was.highlights.count,
+              try await library.entry(entry.id)?.rev == entry.rev,
+              store.record(.init(kind: .doc, id: entry.id)) == was else { return try end(isKept: true) }
         try await library.setArchived(entry.id, true)
         if was.read != nil || was.moved != nil || was.stayed != nil {
             store.change(.init(kind: .doc, id: same), tells: false) {
                 ($0.read, $0.moved, $0.stayed) = (was.read, was.moved, was.stayed)
             }
         }
+        try end(isKept: false)
     }
 
     private func put(_ file: MacShare.Article.File, _ data: Data, _ client: MacClient) async throws {

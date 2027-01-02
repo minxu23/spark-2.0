@@ -62,6 +62,10 @@ import SparkCore
         var pairs = [String: Pair]()
         /// New articles that the Mac does not take, with their revision then.
         var refused: [String: Int]?
+        /// Copies of episodes that the Mac had already: whose marks are still to go there, and under which name.
+        var handing: [String: String]?
+        /// Those that stay beside the article of the Mac, with the revision that was compared.
+        var merged: [String: Int]?
         /// Requests for articles that the Mac does not have yet.
         var requests: [String: Request]?
         /// Nothing of this library was here when both sides met, so all of it came from the Mac by itself and no cable brought any.
@@ -428,6 +432,7 @@ import SparkCore
             // The same articles have the same names there, and are compared by what they are.
             (contents.library, contents.pairs, contents.stamp) = (list.library, [:], nil)
             (contents.refused, contents.requests) = (nil, nil)
+            (contents.handing, contents.merged) = (nil, nil)
             contents.beganEmpty = beganEmpty
             // Known before the first article arrives.
             try save()

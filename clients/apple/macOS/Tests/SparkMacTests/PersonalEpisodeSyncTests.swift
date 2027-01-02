@@ -14,7 +14,11 @@ extension PersonalShareTests {
         let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: defaults, port: 0, load: Self.offline)
         defer { share.turnOff() }
         share.turnOn(location)
-        let session = MobileSession(store: Keeper(), library: SparkMobile.LocalLibrary(phone), mac: Keeper(), send: SparkTransport.send, pause: { _ in try await Task.sleep(for: .milliseconds(50)) })
+        let line = Line()
+        let session = MobileSession(store: Keeper(), library: SparkMobile.LocalLibrary(phone), mac: Keeper(), send: { request, certificate, patience in
+            if request.url?.lastPathComponent == "note", await line.fails() { throw URLError(.networkConnectionLost) }
+            return try await SparkTransport.send(request, certificate, patience)
+        }, pause: { _ in try await Task.sleep(for: .milliseconds(50)) })
         session.openLibrary()
         try await pair(share, session)
         let sync = try #require(session.mac), library = try #require(session.library), local = try #require(session.local)
@@ -37,5 +41,14 @@ extension PersonalShareTests {
         #expect(record.starred?.value == true && record.highlights.map({ $0.note }) == ["想一想"])
         let files = try FileManager.default.subpathsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".md") }
         #expect(files == ["播客/合成节目/一.md"])
+    }
+}
+
+/// The connection breaks once, when the marks are on their way.
+private actor Line {
+    private var broken = false
+    func fails() -> Bool {
+        defer { broken = true }
+        return !broken
     }
 }

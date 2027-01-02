@@ -11,6 +11,15 @@ private func captions() -> CaptionTimeline {
     return CaptionTimeline(lines: words, seconds: (0..<40).map { $0 * 60 }, original: .init(data: Data(file.utf8), ext: "vtt", episodeTranscript: true))
 }
 
+private func madeUp(_ instruction: String, _ text: String) throws -> String {
+    if instruction.contains("逐句完整翻译") {
+        let batch = try JSONDecoder().decode([String: String].self, from: Data(text.utf8))
+        return String(decoding: try JSONEncoder().encode(batch.mapValues { "这是译文：" + $0 }), as: UTF8.self)
+    }
+    if instruction.contains("tldr") { return #"{"tldr":"本期讲电网","guests":[],"topics":[],"points":["电网与储能"],"views":["看好储能"]}"# }
+    return #"{"title":"电网","points":["电网与储能"]}"#
+}
+
 /// An episode that a phone collected from a subscription of its own and hands to the Mac.
 extension PersonalShareTests {
     private func catalog() async throws -> PersonalCatalog {
@@ -65,6 +74,21 @@ extension PersonalShareTests {
         #expect(try String(contentsOf: folder.appendingPathComponent("播客/合成节目/一.md"), encoding: .utf8) == mine)
     }
 
+    @Test func aSummaryAloneDoesNotCoverTheWords() {
+        let short = EpisodeContent.Held("---\ntitle: \"一\"\n---\n\n## 小结\n\n很长很长很长很长很长很长很长很长的小结。\n")
+        #expect(!short.covers(.init("## 整理稿\n\n全文。")))
+        #expect(EpisodeContent.Held("## 小结\n\n小结。\n\n## 整理稿\n\n全文全文。").covers(.init("## 整理稿\n\n全文。")))
+        #expect(!EpisodeContent.Held("## 整理稿\n\n短。").covers(.init("## 整理稿\n\n长得多的全文。")))
+    }
+
+    @Test func theSameSoundIsKnownByItsAddress() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("播客/合成节目/一.md", "---\nspark_id: 11111111-1111-1111-1111-111111111111\ntitle: \"一\"\nkind: \"播客\"\n---\n\n简介。\n\n[媒体](<https://example.com/a.mp3>)\n")
+        let done = try await catalog().take(arrival("别的题目", "另一段简介。", link: "https://example.com/elsewhere", audio: "https://example.com/a.mp3"))
+        #expect(done.same != nil)
+        #expect(try markdown().count == 1)
+    }
+
     @Test(arguments: ["same title only", "one address for every episode", "another video"]) func whatIsNotSurelyTheSameStaysApart(_ what: String) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let link = what == "another video" ? "https://www.youtube.com/watch?v=bbbbbbbbbbb" : what == "same title only" ? "https://example.com/old" : "https://example.com/show"
@@ -97,11 +121,12 @@ extension PersonalBatchWorkTests {
         }
         tools.finish = { library, path, original, _, _ in
             asked += 1
-            _ = try EpisodeDraft(original)
-            try LibraryWriter.write(library.location, path: path, text: original.replacingOccurrences(of: "spark_summary: pending", with: "spark_summary: complete"), expected: original)
+            // The real step, with a model that is made up: the excerpt stands above the words and stays there.
+            try await EpisodeWriter.completeSummary(library: library, path: path, original: original, model: "fixture", podcastPrompt: { try madeUp($0, $1) })
         }
         let item = BatchTask.Item(link: "https://www.youtube.com/watch?v=aaaaaaaaaaa", title: "合成视频", kind: "播客", source: "合成频道", video: "aaaaaaaaaaa")
-        #expect(await PersonalBatchWork(defaults: defaults, tools: tools).perform(item, .process, location) == .done)
+        let outcome = await PersonalBatchWork(defaults: defaults, tools: tools).perform(item, .process, location)
+        #expect(outcome == .done)
         #expect(asked == 1)
         let text = try String(contentsOf: file, encoding: .utf8)
         #expect(text.contains("> 节目方的一段简介。") && text.contains("spark_id: 22222222") && text.contains("## 整理稿") && text.contains("spark_summary: complete"))
