@@ -184,6 +184,25 @@ class Digests(Server):
         body = self.body(page["id"])
         self.assertIn("## 大会概览", body)
         self.assertIn("## 分主题看点", body)
+        # Written again, the old one goes to the trash with its words; taken back it is still there.
+        made = self.call(self.alice, "reader", kind="doc", id=page["id"])["rev"]
+        self.start(kind="meeting", **where)
+        self.step()
+        newer, = self.view(**where)["pages"]
+        self.assertNotEqual(newer["id"], page["id"])
+        self.call(self.alice, "restore", id=page["id"], rev=made + 1)
+        self.assertEqual(self.body(page["id"]), body)
+        self.call(self.alice, "archive", id=page["id"], rev=made + 2)
+        # One with a star stays where it is.
+        self.mark(newer["id"], starred=True)
+        self.start(kind="meeting", **where)
+        self.step()
+        both = [entry["id"] for entry in self.view(**where)["pages"]]
+        self.assertEqual((len(both), newer["id"] in both), (2, True))
+        for entry in both:
+            self.call(self.alice, "archive", id=entry, rev=self.call(self.alice, "reader", kind="doc", id=entry)["rev"])
+        self.start(kind="meeting", **where)
+        self.step()
         refs = [item["ref"] for item in self.view(**where)["items"]]
         self.refused("material_changed", self.alice, "digest_plan", kind="topic", items=refs[:1], **where)
         for _ in range(2):
@@ -227,6 +246,31 @@ class Digests(Server):
         self.assertEqual(writer.write(["p"], ["show"], lambda prompt, limit: next(replies), "m", 1)["answers"], [OVERVIEW])
         with self.assertRaises(Failure):
             writer.write(["p"], ["overview"], lambda prompt, limit: '{"overview": 1', "m", 1)
+
+    def mark(self, key, **fields):
+        rev = self.call(self.alice, "reader", kind="doc", id=key)["rev"]
+        target = dict(kind="doc", id=key)
+        version = self.call(self.alice, "personal_get", target=target)["version"]
+        self.count += 1
+        self.call(self.alice, "personal_patch", target=target, sourceRev=rev, baseVersion=version, request=f"mark-{self.count}", set=fields)
+
+    def test_a_marked_summary_is_never_replaced(self):
+        self.episodes()
+        self.start()
+        self.step()
+        key = self.view()["pages"][0]["id"]
+        for fields in (dict(starred=True), dict(starred=False, later=True), dict(later=False, remark="读后感")):
+            self.mark(key, **fields)
+            self.refused("summary_kept", self.alice, "digest_plan", category="播客", source=SHOW, kind="show", full=True)
+        self.mark(key, remark="")
+        self.plan(full=True)
+
+    def test_private_sections_of_an_organized_article_are_not_sent(self):
+        self.put("整理过的", "**要点一句**\n\n- 公开的要点\n\n*由 m 根据原文整理，可能有误。*\n\n## 我的想法\n\n私下想法\n\n## 原文\n\n原文内容")
+        self.start()
+        sent = self.step()["prompts"][0]
+        self.assertIn("公开的要点", sent)
+        self.assertNotIn("私下想法", sent)
 
     def test_nothing_the_member_wrote_is_sent(self):
         text = unannotated = digests.unannotated(

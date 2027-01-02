@@ -92,6 +92,18 @@ def flat(text):
     return " ".join(text.split())
 
 
+def _recognized(text, level):
+    """The text before the first heading of that level or a higher one, and the sections a summary is known to have."""
+    kept, taking = [], True
+    for line in text.split("\n"):
+        heading = re.match(r"[ \t]{0,3}(#+)[ \t]+(.*)", line)
+        if heading and 2 <= len(heading[1]) <= level:
+            taking = heading[2].strip() in _HEADINGS
+        if taking:
+            kept.append(line)
+    return "\n".join(kept)
+
+
 def read(text):
     """One line about an episode and what was noted about it. Both empty where nothing was written."""
     text = unannotated(reading.normalized(text))
@@ -99,7 +111,8 @@ def read(text):
     # An article that was organized here holds its summary above the original.
     above, found, _ = text.partition("\n## 原文")
     if found and re.search(r"^\*由 [^\n]*\*$", above, re.M):
-        lines = [flat(line) for line in above.split("\n") if line.strip() and not line.startswith(("*由 ", "链接:", "#", ">"))]
+        # The summary that was written has no headings: what stands under another one is the member's.
+        lines = [flat(line) for line in _recognized(above, 2).split("\n") if line.strip() and not line.startswith(("*由 ", "链接:", "#", ">"))]
         return (lines[0][:160], "\n".join(lines[1:]) or lines[0]) if lines else ("", "")
     parts, quote, bold, taking, headed = [], "", "", False, False
     for raw in text.split("\n"):
@@ -157,7 +170,7 @@ def material(c, member, category, source, now):
             one, notes = read(text)
             if text.strip() and not notes:
                 # A summary of another shape still counts.
-                lines = [flat(line) for line in unannotated(text).split("\n") if line.strip() and not line.startswith("*由 ")]
+                lines = [flat(line) for line in _recognized(unannotated(text), 2).split("\n") if line.strip() and not line.startswith("*由 ")]
                 lines = [line for line in lines if line]
                 one, notes = (lines[0][:160], "\n".join(lines)) if lines else ("", "")
             published = c.execute("""SELECT i.published FROM feed_items i JOIN subscription_sources s ON s.id=i.source
@@ -623,6 +636,11 @@ def _touched(c, member, page, now):
     """Whether the page is no longer just as it was made: then it stays, and the new one goes beside it."""
     doc = page["doc"]
     return bool(page["now_rev"] != page["rev"]
+                # A star, 稍后读, 读后感 or a tag is theirs as well.
+                or c.execute("""SELECT 1 FROM personal_state WHERE member=? AND kind='doc' AND resource=? AND (
+                                COALESCE(json_extract(fields,'$.starred'),0) OR COALESCE(json_extract(fields,'$.later'),0)
+                                OR COALESCE(json_extract(fields,'$.remark'),'')!=''
+                                OR COALESCE(json_array_length(fields,'$.tags'),0)>0)""", (member, doc)).fetchone()
                 or c.execute("SELECT 1 FROM docs WHERE id=? AND team", (doc,)).fetchone()
                 or c.execute("SELECT 1 FROM grants WHERE doc=? AND expires>?", (doc, now)).fetchone()
                 or c.execute("SELECT 1 FROM exact_marks WHERE resource=? AND kind='doc'", (doc,)).fetchone()

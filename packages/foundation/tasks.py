@@ -15,7 +15,7 @@ MAX_CAPTION_BYTES = 8 * 1024 * 1024
 REASONS = frozenset({
     "no_captions", "model_unavailable", "unavailable", "stage_failed", "youtube_access", "youtube_limited", "captions_pending",
     "captions_incomplete", "asr_missing", "audio_unavailable", "no_speech", "model_key", "model_credit", "model_limited",
-    "model_refused", "model_answer", "model_down"})
+    "model_refused", "model_answer", "model_down", "model_slow"})
 LANES = ("collect", "transcribe", "summarize")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS job_audio(job TEXT PRIMARY KEY REFERENCES jobs(id));
