@@ -4,6 +4,10 @@ import Testing
 
 @MainActor struct TodayPresentationTests {
     @Test func columnNeedsRoom() {
+        // Grouped categories begin where the centered list begins.
+        #expect(PageShape(width: 1515, open: true).lead == (1515 - PageShape(width: 1515, open: true).column - 840) / 2)
+        #expect(PageShape(width: 1000, open: true).lead == 64)
+        #expect(PageShape(width: 800, open: true).lead == 32)
         #expect(!PageShape(width: 899, open: true).hasColumn)
         #expect(!PageShape(width: 1400, open: false).hasColumn)
         #expect(PageShape(width: 900, open: true).column == 272)

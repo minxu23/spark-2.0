@@ -11,6 +11,8 @@ struct PageShape: Equatable {
     let column: CGFloat
     var hasColumn: Bool { column > 0 }
     var margin: CGFloat { hasColumn ? 64 : 32 }
+    /// Where the text begins, from the left edge. Pages that spread further to the right begin here too.
+    var lead: CGFloat { max(margin, (width - column - Self.text) / 2) }
 
     init(width: CGFloat, open: Bool) {
         self.width = width

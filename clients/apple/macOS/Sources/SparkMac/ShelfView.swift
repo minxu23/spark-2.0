@@ -170,8 +170,13 @@ struct ShelfView: View {
 
     private var groups: some View {
         GeometryReader { size in
+            let media = Article.sidebarShelves.contains(scope)
+            let inset = Self.categoryInset(size.size.width)
+            // The shelf's categories stand where its list stands, so that a change of tab does not move the page.
+            // 会议 and 播客 have no tabs and keep their own page.
+            let lead = media ? inset : PageShape(width: size.size.width, open: prefs.layout.column != false).lead
             VStack(alignment: .leading, spacing: 0) {
-                if scope == "播客" || scope == "会议" {
+                if media {
                     let podcasts = scope == "播客"
                     let entries = workspace.categoryItems.filter { podcasts ? !$0.isRoundup && !$0.isShowSummary : MeetingIndex.isSession($0) }
                     let count = Set(entries.map { podcasts ? $0.showName : $0.edition }).count
@@ -183,17 +188,30 @@ struct ShelfView: View {
                         tools
                     }.font(.system(size: 14)).frame(minHeight: 40).padding(.bottom, 16)
                 } else {
-                    PageTitle(title)
-                    if hasTabs { tabs }
-                    PageStatus(text: Article.sidebarShelves.contains(scope) ? status(workspace.categoryItems) : "\(workspace.categoryItems.count) 篇") { tools }.padding(.bottom, 16)
+                    VStack(alignment: .leading, spacing: 0) {
+                        PageTitle(title)
+                        if hasTabs { tabs }
+                        PageStatus(text: "\(workspace.categoryItems.count) 篇") { tools }.padding(.bottom, 16)
+                    }
+                    .frame(maxWidth: PageShape.text, alignment: .leading)
                 }
                 ShelfPage(ws: workspace, width: size.size.width).id(scope)
             }
-            .padding(.horizontal, Self.categoryInset(size.size.width)).padding(.top, 20)
+            .padding(.leading, lead).padding(.trailing, inset).padding(.top, 20)
         }
     }
 
     private var service: some View {
+        GeometryReader { size in
+            let shape = PageShape(width: size.size.width, open: prefs.layout.column != false)
+            serviceText
+                .frame(maxWidth: PageShape.text, alignment: .leading)
+                .padding(.leading, shape.lead).padding(.trailing, shape.margin).padding(.top, 20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private var serviceText: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageTitle(title)
             if !showsShared {
@@ -204,8 +222,6 @@ struct ShelfView: View {
                                 returnToLocal: { workspace.shelfServiceLocation = .local })
                 .id(showsShared ? "与我共享" : workspace.shelfServiceLocation.rawValue)
         }
-        .frame(maxWidth: PageShape.text).padding(.horizontal, 32).padding(.top, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     // MARK: The right column
