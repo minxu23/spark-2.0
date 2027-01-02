@@ -147,6 +147,8 @@ class Workspace:
         self.articles_first = False
         # What the administrator allows for research while nobody is connected. None leaves it off.
         self.research = None
+        # A small model on the administrator's own machine that helps tracking. None leaves it to names.
+        self.tracker = None
         require(mode in ("local","team", "cloud") and quota > 0)
         self.path, self.mode, self.quota = path, mode, quota
         self.turns, self.callers = Turns(), {}
@@ -545,7 +547,7 @@ class Workspace:
             require(self.mode in ("team", "cloud"), 403, "local_only")
             return materials.call(c, op, user, data, now)
         if op in research_tasks.OPERATIONS:
-            return research_tasks.call(self, c, op, user, data, now, paired=paired)
+            return research_tasks.call(self, c, op, user, data, now)
         if op in continuity.OPERATIONS:
             require(self.mode in ("team", "cloud"), 403, "local_only")
             require(role != "guest", 403, "read_only")
@@ -609,7 +611,7 @@ class Workspace:
                         library=library.capabilities(available, self.mode, role),
                         reports=reports.capabilities(available, self.mode, role), readingEarlier=available,
                         materials=dict(version=1, changes=available and self.mode in ("team", "cloud") and role != "guest"),
-                        research=research_tasks.capabilities(self, available, role, paired, c, me),
+                        research=research_tasks.capabilities(self, available, role, c, me),
                         investment=investment.capabilities(can_manage_sources, self.mode, phone=paired and researches),
                         documentImport=available and not paired and role in ("owner", "member"),
                         reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(self, c, me), reviewAnswers=available and review_answers.available(self, role, paired),

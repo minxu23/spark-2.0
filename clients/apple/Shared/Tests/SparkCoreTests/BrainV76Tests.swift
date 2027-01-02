@@ -118,7 +118,7 @@ import Testing
                 #expect(!req.context.contains("仅供初筛") && !req.context.contains("作者观点"))
                 if blind == 1 { return #"{"counters":[]}"# }
                 #expect(p.savedDraft?.lead.count == 2)
-                return #"{"counters":[{"passage":13,"sentences":[1],"relation":"bounds","summary":"样本有限"}]}"#
+                return #"{"counters":[{"passage":13,"sentences":[1],"relation":"contradicts","summary":"样本有限"}]}"#
             case .write:
                 let first = req.prompt.contains("只写第1章")
                 if first { #expect(reads == 1) }

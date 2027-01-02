@@ -261,7 +261,7 @@ extension ModelConnection {
     }
     var disclosure:String {
         "将所选播客或会议的完整字幕或转写正文分批发送至 " + description +
-        "，生成中英对照稿和单集小结。长节目会多次调用，可能产生费用。不会发送音视频或其他资料。"
+        "，生成中英对照稿和单集小结，播客会同时发送节目标题、节目名和稿件开头的简介。长节目会多次调用，可能产生费用。不会发送音视频或其他资料。"
     }
 
     func generateJSON(_ instruction:String, _ part:String) async throws -> String {
@@ -282,6 +282,50 @@ extension ModelConnection {
         // An unknown compatible service may refuse a larger request.
         let limit = provider == .compatible ? 4000 : 16000
         return try provider.request(model:model,prompt:command,token:token,maxTokens:limit,base:base,timeout:240)
+    }
+
+    /// Through OpenRouter a model that is not told otherwise may think first, and what it thinks
+    /// counts against the reply: it then comes back cut off. The phone asks the same way.
+    func manuscriptRequest(_ prompt:String, token:String, maxTokens:Int, timeout:TimeInterval, quiet:Bool) throws -> URLRequest {
+        var request = try provider.request(model:model,prompt:prompt,token:token,
+            maxTokens:maxTokens,base:base,limit:prompt.count,timeout:timeout)
+        if quiet, var body = try JSONSerialization.jsonObject(with:request.httpBody ?? Data()) as? [String:Any] {
+            body["reasoning"] = ["effort":"none"]
+            request.httpBody = try JSONSerialization.data(withJSONObject:body)
+        }
+        return request
+    }
+
+    /// One plain-text answer of the episode model, for prompts that are not asked in JSON.
+    func manuscriptText(_ prompt:String, maxTokens:Int, timeout:TimeInterval) async throws -> String {
+        try Task.checkCancellation()
+        guard provider != .local, podcast, !model.isEmpty else {
+            throw LibraryWriter.Failure("请检查节目整理模型。")
+        }
+        // Reasoning shares the budget with the reply. A cut-off reply is asked once more with twice the room.
+        let room = provider == .compatible ? maxTokens : maxTokens + 4000
+        var quiet = provider == .router
+        for limit in [room, room*2] {
+            try Task.checkCancellation()
+            func answer() async throws -> (Data,Int) {
+                let request = try manuscriptRequest(prompt,token:checkedSecret(),maxTokens:limit,timeout:timeout,quiet:quiet)
+                return try await ModelUsage.perform(self, request:request, send:Self.send)
+            }
+            var (data,status) = try await answer()
+            // This one always thinks, and refuses to be told not to.
+            if quiet, [400,422].contains(status) { quiet = false; (data,status) = try await answer() }
+            guard status == 200 else {throw Self.failure(status)}
+            let value = try? ForeignJSON.object(data) as? [String:Any]
+            let choice = (value?["choices"] as? [[String:Any]])?.first
+            let reason = value?["stop_reason"] as? String ?? choice?["finish_reason"] as? String ?? ""
+            if ["length","max_tokens"].contains(reason) { continue }
+            // Part of an answer must not pass for the whole of it.
+            if ["content_filter","error","refusal","model_context_window_exceeded"].contains(reason) {
+                throw LibraryWriter.Failure("模型中途停下了，没有写完。请重试或换一个模型。")
+            }
+            return try provider.parse(data)
+        }
+        throw Truncated()
     }
 
     struct Truncated: LocalizedError {

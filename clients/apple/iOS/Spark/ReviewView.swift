@@ -14,6 +14,8 @@ enum ReviewChoice: Hashable {
     /// The highlights about the topic of the week.
     case marks
     case study(StudyDesk)
+    /// Research that Team or Cloud does while this device is off.
+    case cloud
 
     /// Whether it takes the whole screen of a phone. The others are lists, with the bar of the tabs below.
     var usesStudyBar: Bool {
@@ -24,7 +26,7 @@ enum ReviewChoice: Hashable {
     var isReading: Bool {
         switch self {
         case .session, .report, .discussion: true
-        case .notes, .reports, .research, .marks, .study: false
+        case .notes, .reports, .research, .marks, .study, .cloud: false
         }
     }
     /// The shell can give the reader its own inspector while the topic stays on the stack.
@@ -32,7 +34,7 @@ enum ReviewChoice: Hashable {
         switch self {
         case .report: true
         case .study(let desk): desk.readingSource
-        case .session, .discussion, .notes, .reports, .research, .marks: false
+        case .session, .discussion, .notes, .reports, .research, .marks, .cloud: false
         }
     }
 }
@@ -189,6 +191,7 @@ struct ReviewView: View {
             case .reports:
                 if let episodes { ReportsPage(connection: connection, episodes: episodes).pageBar() } else { unavailable }
             case .marks: WeekMarksPage(connection: connection).pageBar()
+            case .cloud: CloudResearchPage(connection: service).id(service.id).pageBar()
             case .study(let desk):
                 if let episodes { StudyWorkspace(episodes: episodes, desk: desk).id(ObjectIdentifier(desk)) }
                 else { unavailable }
@@ -292,7 +295,7 @@ struct ReviewView: View {
             let lead = pending.first ?? archive.studyPending.first ?? archive.claims.first
             let last = records.last { $0.claim == lead?.id }
             let revision = records.last { $0.claim == lead?.id && $0.action == .revise }
-            StudyLead(label: count > 0 ? t("\(count) 项待复核", "\(count) to review") : last?.label(t) ?? t.status(archive.versions?.current?.status),
+            StudyLead(label: count > 0 ? t("\(count) 项待复核", "\(count) to review") : last?.label(t) ?? t.status(archive.versions?.current),
                       title: lead?.chapter.hasSuffix("？") == true ? lead?.chapter ?? archive.studyTitle : archive.studyTitle,
                       summary: revision?.text ?? lead.map { archive.studyText($0) } ?? archive.studyLead, pending: count > 0) {
                 Button(count > 0 ? t("复核判断", "Review claims") : t("查看记录", "View history")) {
@@ -371,6 +374,9 @@ struct ReviewView: View {
             Button { place.review = .notes } label: { StudyShortcut(title: t("读书笔记", "Reading notes"), icon: "note.text") }
                 .buttonStyle(.plain)
         }
+        // It stays here without a service too, and its page says what is missing.
+        Button { place.review = .cloud } label: { StudyShortcut(title: t("云端研究", "Cloud research"), icon: "icloud") }
+            .buttonStyle(.plain)
         if service.hasReviews {
             Button { showSessions.toggle() } label: {
                 StudyShortcut(title: t("讨论记录", "Discussions"), icon: "bubble.left.and.bubble.right",

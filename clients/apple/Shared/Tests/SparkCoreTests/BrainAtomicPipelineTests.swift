@@ -37,7 +37,7 @@ import Testing
             case .read:
                 return #"{"cards":[{"passage":1,"sentences":[1],"chapter":1,"actor":"厂商","metricOrScope":"稳态能效","evidenceKind":"实测"},{"passage":2,"sentences":[1],"chapter":2,"actor":"监控日志","metricOrScope":"断链损耗","evidenceKind":"实测"}]}"#
             case .challenge:
-                return #"{"counters":[{"passage":2,"sentences":[1],"relation":"bounds","summary":"装卸等待未缩短，限制端到端收益"}]}"#
+                return #"{"counters":[{"passage":2,"sentences":[1],"relation":"contradicts","summary":"装卸等待未缩短，限制端到端收益"}]}"#
             case .write:
                 let ch = req.prompt.contains("只写第1章") ? 1 : 2
                 if ch == 1 {

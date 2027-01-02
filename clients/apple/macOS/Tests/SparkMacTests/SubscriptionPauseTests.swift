@@ -50,4 +50,23 @@ import Testing
             #expect(refreshed.first?.error==first.error)
         }
     }
+
+    /// What collecting one episode writes about the subscription must not refuse the next ones.
+    @Test func severalEpisodesOfOneShow() async throws {
+        let (_,library,_)=try await RoundOne().fixture()
+        let defaults=try #require(UserDefaults(suiteName:testSuite("several."+UUID().uuidString)))
+        let workspace=Workspace(local:library,defaults:defaults)
+        let jobs=try #require(workspace.jobs)
+        let feed=Subscription(title:"one",kind:"播客",url:URL(string:"https://www.youtube.com/@one")!,format:"youtube")
+        let entries=(1...3).map { FeedParser.Entry(title:"E\($0)",link:"https://www.youtube.com/watch?v=V000000000\($0)",key:"yt:video:V000000000\($0)") }
+        jobs.subscriptions=[feed]
+        jobs.presentedFeeds=[feed.id]
+        let rows=try FeedResult.discover(entries,feed:feed,library:library,previous:[],index:EpisodeIndex(library))
+        jobs.results[feed.id]=rows
+        jobs.collect(Set(rows.map(\.id)),mode:.link,workspace:workspace)
+        await jobs.task?.value
+        let collected=try #require(jobs.results[feed.id])
+        #expect(collected.map(\.error) == [nil,nil,nil])
+        #expect(collected.allSatisfy { $0.status == .link })
+    }
 }

@@ -57,12 +57,19 @@ public struct ResearchVersions: Codable, Sendable {
         public var items: [Item]
         var proof: String { (["第\(number)章 "+title] + items.map(\.proof)).joined(separator:"\n") }
     }
+    /// Body claims signed out of all planned ones. Only a partly signed
+    /// edition has it; its status stays `.partial` so older apps still read it.
+    public struct Tally: Codable, Sendable, Equatable {
+        public let signed, total: Int
+    }
     public struct Version: Codable, Sendable {
         public let status: Status
         public let markdown: String
         public let sections: [Section]
         public let lead: [Item]
         public let pending: [String]
+        public var tally: Tally? = nil
+        public var label: String { tally.map { "部分签发 \($0.signed)/\($0.total)" } ?? status.rawValue }
         public var items: [Item] { sections.flatMap(\.items) + lead }
 
         /// A failed check reopens every dependent conclusion, even outside its chapter.

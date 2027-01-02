@@ -239,7 +239,7 @@ struct SubscriptionResults:View {
                 jobs.retrySummary(retryRow,workspace:workspace,approval:retryTarget)
             }
             Button("取消",role:.cancel) {}
-        } message: { Text(retryTarget.map { "将完整字幕或转写正文分批发送至 " + $0.description + " 生成摘要或节目整理稿。此 1 份文稿可能发起多次请求，可能产生费用，总价未知。" } ?? "") }
+        } message: { Text(retryTarget.map { "将完整字幕或转写正文（播客另含节目标题、节目名和稿件开头的简介）分批发送至 " + $0.description + " 生成摘要或节目整理稿。此 1 份文稿可能发起多次请求，可能产生费用，总价未知。" } ?? "") }
         .confirmationDialog("重新检查 \(failed.count) 个失败来源？仅检查，不消耗模型额度。",isPresented:$confirmRetry) {
             Button("确认刷新"){jobs.checkSubscriptions(failed,workspace:workspace,retry:true)}
         }

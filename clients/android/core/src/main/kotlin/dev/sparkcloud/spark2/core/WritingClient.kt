@@ -18,6 +18,7 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
         PREVIEW("preview"), SUBMIT("submit"), PAUSE("pause"), RESUME("resume"), CANCEL("cancel"), RETRY("retry"),
         PUT("put"), ARCHIVE("archive"), RESTORE("restore"), PERSONAL("personal_patch"), READING("reading_save"),
         FOLLOW("public_follow"), SUGGEST("public_suggest"), PUBLISH("publication_publish"), WITHDRAW("publication_withdraw"), COUNT("public_count"),
+        BEGIN("research_start"), END("research_stop"),
         RESEARCH_NEW("investment_create"), RESEARCH("investment_write"), VISIT("visit")
     }
 
@@ -48,6 +49,14 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
         }
         throw problem
     }
+
+    suspend fun startResearch(task: ResearchTask, model: CloudResearchCapability.Model?): ResearchProgress =
+        call(Operation.BEGIN, buildMap {
+            put("task", json.encodeToJsonElement(task))
+            if (model != null) put("model", json.encodeToJsonElement(model))
+        })
+
+    suspend fun stopResearch(id: String): ResearchProgress = call(Operation.END, mapOf("id" to JsonPrimitive(id)))
 
     @Serializable
     private class Visit(val since: Long? = null)

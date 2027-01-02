@@ -87,8 +87,9 @@ extension MacSync {
             let remove = left.filter { keys in
                 isThere(keys) && here.isDisjoint(with: keys) && !keys.contains { PrivateAddress.looks("https://" + $0) }
             }
+            // One that is not updated here must not start to bring articles by way of the Mac.
             let new = own.feeds.filter { feed in
-                contents.feeds?[feed.id.uuidString] == nil && (feed.feed != nil || feed.failure != nil) && !Self.isSecret(feed) && !isThere(known(feed))
+                !feed.paused && contents.feeds?[feed.id.uuidString] == nil && (feed.feed != nil || feed.failure != nil) && !Self.isSecret(feed) && !isThere(known(feed))
             }
             if !remove.isEmpty || !new.isEmpty {
                 answer = try await ask(.init(add: new.map { feed in

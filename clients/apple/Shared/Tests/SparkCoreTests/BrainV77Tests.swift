@@ -36,7 +36,7 @@ import Testing
         let corpus = try ResearchCorpus([.init(title:"运行记录",paragraphs:paragraphs)])
         return P(question:"能耗",corpus:corpus,limit:40,chapterLimit:2,tracking:true,policy:.atomic)
     }
-    private let oneCounter = #"{"counters":[{"passage":2,"sentences":[1],"relation":"bounds","summary":"只在单机成立"}]}"#
+    private let oneCounter = #"{"counters":[{"passage":2,"sentences":[1],"relation":"contradicts","summary":"只在单机成立"}]}"#
 
     @Test func aFailedRecheckKeepsTheOpenObjection() async throws {
         let p = try engine(["风机功耗下降。","并机效果未知。"])
@@ -115,10 +115,19 @@ import Testing
                     ? chapter(1,"单机功耗",[("风机功耗下降。",["F1"]),("错引。",["F3"])])
                     : chapter(1,"单机功耗",[("低载功耗下降。",["F2"])])
             case .review: return verdicts(["C1.1","C1.3","C2.1"].filter { req.context.contains($0+"【") },[])
-            default: throw ResearchFailure("缺段时不应进入签发")
+            case .summary:
+                #expect(!req.context.contains("C1.2"))
+                return #"{"titles":["单机记录","并机未知"],"summary":[{"kind":"观点","text":"单机功耗下降。","claims":["C1.1"]}],"insights":[{"title":"范围","kind":"观点","text":"单机功耗下降。","claims":["C1.1"]}]}"#
+            case .crossCheck:
+                return #"{"checks":[{"id":"H1","pass":true,"reason":"忠于正文"},{"id":"H2","pass":true,"reason":"忠于正文"},{"id":"S1","pass":true,"reason":"忠于正文"},{"id":"I1","pass":true,"reason":"忠于正文"}]}"#
+            default: throw ResearchFailure("缺段时不应进入这一步")
             }
         })
-        #expect(report.versions?.current?.items.map(\.id) == ["C1.1","C1.3","C2.1"])
+        // The missing paragraph counts against the total and is listed, not signed.
+        #expect(report.versions?.current?.tally == .init(signed:3,total:4))
+        #expect(report.markdown.contains("（C1.2 段落修复未通过，没有正文）"))
+        #expect(report.versions?.signingComplete == false)
+        #expect(report.versions?.current?.items.map(\.id).filter { $0.hasPrefix("C") } == ["C1.1","C1.3","C2.1"])
         #expect(report.unresolved.contains { $0.hasPrefix("C1.2") })
         #expect(report.versions?.current?.status == .partial)
     }
@@ -130,7 +139,7 @@ import Testing
         let report = try await p.runTeam(team,send:{ _,req in
             switch req.stage {
             case .read: return facts([1,1,2])
-            case .challenge: return #"{"counters":[{"passage":3,"sentences":[1],"relation":"bounds","summary":"甲"},{"passage":3,"sentences":[1],"relation":"bounds","summary":"乙"}]}"#
+            case .challenge: return #"{"counters":[{"passage":3,"sentences":[1],"relation":"contradicts","summary":"甲"},{"passage":3,"sentences":[1],"relation":"contradicts","summary":"乙"}]}"#
             case .write: return req.prompt.contains("只写第1章")
                 ? chapter(1,"功耗记录",[("单机与低载功耗下降。",["F1","F2"])])
                 : chapter(2,"并机效果未知",[("并机效果未知。",["F3"])])
@@ -151,7 +160,8 @@ import Testing
             default: throw ResearchFailure("不应进入签发")
             }
         })
-        #expect(edits == 2)
+        // Two split batches, then the one extra round for the open contradiction.
+        #expect(edits == 3)
         #expect(report.versions?.current?.items.first { $0.id == "C1.1" }?.evidence == [1,2])
     }
 
@@ -162,7 +172,7 @@ import Testing
         let report = try await p.runTeam(team,send:{ _,req in
             switch req.stage {
             case .read: return facts([1,1,2])
-            case .challenge: return #"{"counters":[{"passage":3,"sentences":[1],"relation":"bounds","summary":"甲"},{"passage":3,"sentences":[1],"relation":"bounds","summary":"乙"}]}"#
+            case .challenge: return #"{"counters":[{"passage":3,"sentences":[1],"relation":"contradicts","summary":"甲"},{"passage":3,"sentences":[1],"relation":"contradicts","summary":"乙"}]}"#
             case .write: return req.prompt.contains("只写第1章")
                 ? #"{"chapter":1,"title":"功耗记录","paragraphs":[{"analysisKind":"无","observations":[{"text":"单机功耗下降。","cardIDs":["F1"]}]},{"analysisKind":"观点","observations":[{"text":"低载功耗下降。","cardIDs":["F2"]}],"analysis":"依赖单机结果。","dependsOn":[1]}]}"#
                 : chapter(2,"并机效果未知",[("并机效果未知。",["F3"])])
@@ -180,10 +190,13 @@ import Testing
                 let ids = ["C1.2"].filter { req.context.contains($0+"【") }
                 let cards = ["X1","X2"].filter { req.context.contains("["+$0+"]") }
                 return verdicts(ids,cards,open:["C1.2 X1","C1.2 X2"])
+            // Two of three passed, so the lead is attempted; an unusable one signs nothing.
+            case .summary: throw ResearchFailure(invalidResponse:"导读缺项")
             default: throw ResearchFailure("不应进入签发")
             }
         })
-        #expect(edits == 2)
+        // Two split batches, then the one extra round for the open contradiction.
+        #expect(edits == 3)
         #expect(report.versions?.current?.sections.flatMap(\.items).first { $0.id == "C1.2" }?.dependencies == ["C1.1"])
     }
 

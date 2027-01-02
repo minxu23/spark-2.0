@@ -316,7 +316,7 @@ struct RichArticle: NSViewRepresentable {
     @media(max-width:540px){main{width:min(calc(100% - 38px),var(--width))}}
     [data-reader-kind="播客"] :is(main,.episode-row){max-width:var(--width)}
     [data-reader-kind="播客"] main > .episode-type-heading > h1,
-    [data-reader-kind="播客"] main > .episode-type-body > :is(h1,h2,h3):not(.part,.episode-type-turn),
+    [data-reader-kind="播客"] main > .episode-type-body > :is(h1,h2,h3,h4):not(.part,.episode-type-turn),
     [data-reader-kind="播客"] .episode-type-points > li > strong:first-child,
     [data-reader-kind="播客"] .episode-type-points > li > p:first-child > strong:first-child{font-family:var(--heading),var(--episode-ui)}
     [data-reader-kind="播客"] main > article.episode-type-body > .episode-type-lead{font-size:var(--size);line-height:var(--line)}

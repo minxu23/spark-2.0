@@ -471,6 +471,11 @@ import SparkCore
         return parts.isEmpty ? "" : parts.joined(separator: "\n\n") + "\n"
     }
 
+    /// Research that the service does by itself. Not with one's own Mac, which has research of its own.
+    public var cloudResearch: (any CloudResearchService)? {
+        !isLocal && !ended && [.team, .cloud].contains(service) ? PairedResearch(reader: client, writer: writer) : nil
+    }
+
     public func offer(_ video: String, allowAudio: Bool) async throws -> WritingClient.EpisodeOffer {
         try await writer.offer(video: video, allowAudio: allowAudio)
     }

@@ -130,6 +130,7 @@ class Place {
         data object Suggest : Over
         data object Vault : Over
         data object Cleanup : Over
+        class CloudForm(val model: dev.sparkcloud.spark2.core.CloudResearch) : Over
         /** 「联网与花费」. */
         data object Spending : Over
         data object FocusSettings : Over
@@ -529,7 +530,7 @@ class Place {
             Over.Licenses -> box.putString("over", "licenses")
             is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
             is Over.Edit -> if (now.page == null && now.service == null) { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Tasks, is Over.Mark, is Over.Notes, is Over.Files, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, Over.Spending, Over.FocusSettings, Over.Orgs, is Over.OfResearch, null -> Unit
+            is Over.CloudForm, is Over.Tasks, is Over.Mark, is Over.Notes, is Over.Files, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, Over.Spending, Over.FocusSettings, Over.Orgs, is Over.OfResearch, null -> Unit
         }
     }
 
@@ -675,7 +676,7 @@ class Place {
             is Over.File -> over.page
             else -> null
         }?.let { if (it.hasEnded) this.over = null }
-        if (over is Over.Tasks || over is Over.Publish || over is Over.PublicMarks || over == Over.Suggest || (over as? Over.OfResearch)?.hasEnded == true) over = null
+        if (over is Over.CloudForm || over is Over.Tasks || over is Over.Publish || over is Over.PublicMarks || over == Over.Suggest || (over as? Over.OfResearch)?.hasEnded == true) over = null
         for (tab in Tab.entries) looks[tab]?.let { all -> looks[tab] = all.filter { !it.isRemote && !(it is Side.Noted && it.article.isAway) } }
         gathered.clear()
         roundups = emptyList()
@@ -908,6 +909,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
         }
         if (connection != null) LeavingQuestion(connection, place)
         if (connection != null) when (val over = place.over) {
+            is Place.Over.CloudForm -> CloudResearchForm(over.model) { place.over = null }
             Place.Over.Inbox -> InboxScreen(session, place)
             is Place.Over.Evidence -> EvidenceScreen(place, over)
             is Place.Over.QuickReview -> QuickReviewPanel(place, over)

@@ -4,22 +4,22 @@ import kotlinx.serialization.Serializable
 
 /** The scope names revisions, never their contents. Money is in millionths of a US dollar. */
 @Serializable
-internal data class ResearchTask(
+data class ResearchTask(
     val id: String, val kind: Kind, val question: String, val place: Place,
     val scope: Scope, val consent: Consent? = null,
 ) {
     enum class Kind { topic, tracking }
     enum class Place { mac, team, cloud }
     enum class Refusal { stranger, material, localOnly, consent }
-    enum class Permission { cloudModel, localOnly, readOnly }
-    enum class Health { normal, limited, withheld }
+    internal enum class Permission { cloudModel, localOnly, readOnly }
+    internal enum class Health { normal, limited, withheld }
 
-    @Serializable class Scope(val space: String, val member: String, val materials: List<Source>)
-    @Serializable class Source(val material: String, val revision: String)
-    @Serializable class Consent(val usesCloudModel: Boolean, val limit: Long, val until: Long)
-    class Material(val revision: String, val permission: Permission, val health: Health)
+    @Serializable data class Scope(val space: String, val member: String, val materials: List<Source>)
+    @Serializable data class Source(val material: String, val revision: String)
+    @Serializable data class Consent(val usesCloudModel: Boolean, val limit: Long, val until: Long)
+    internal class Material(val revision: String, val permission: Permission, val health: Health)
 
-    fun refusal(space: String, member: String, library: Map<String, Material>, usesCloudModel: Boolean, now: Long): Refusal? {
+    internal fun refusal(space: String, member: String, library: Map<String, Material>, usesCloudModel: Boolean, now: Long): Refusal? {
         if (scope.space != space || scope.member != member) return Refusal.stranger
         val local = place == Place.mac && !usesCloudModel
         for (source in scope.materials) {
@@ -33,12 +33,12 @@ internal data class ResearchTask(
 }
 
 @Serializable
-internal data class ResearchProgress(
+data class ResearchProgress(
     val task: String, val number: Int, val state: State, val done: Int, val all: Int, val spent: Long,
     val at: Long, val refusal: ResearchTask.Refusal? = null, val result: String? = null,
 ) {
     enum class State { waiting, running, paused, refused, failed, finished }
 
-    fun follows(earlier: ResearchProgress?) = earlier == null ||
+    internal fun follows(earlier: ResearchProgress?) = earlier == null ||
         (task == earlier.task && number > earlier.number && earlier.state != State.finished)
 }

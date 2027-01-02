@@ -61,7 +61,7 @@ struct FollowingPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             StudyHeading(text: "当前主题")
             StudyLine(label: "研究主题", title: report.studyTitle,
-                      detail: StudyWords(english: false).status(report.versions?.current?.status), compact: true) {
+                      detail: StudyWords(english: false).status(report.versions?.current), compact: true) {
                 show(.study(StudyDesk(archive: report.id, section: .overview)))
             }
             StudyHeading(text: "研究档案").padding(.top, 15)
