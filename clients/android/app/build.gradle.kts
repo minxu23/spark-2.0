@@ -21,8 +21,8 @@ android {
         applicationId = "dev.sparkcloud.spark2.beta"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "2.0 Beta 96"
+        versionCode = 18
+        versionName = "2.0 Beta 97"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
