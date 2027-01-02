@@ -667,7 +667,7 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
     /** How many have the new name now. */
     private suspend fun rename(names: Map<String, String>): Int {
         val subscriptions = session.subscriptions ?: return 0
-        for ((id, name) in names) subscriptions.state.value.feeds.firstOrNull { it.id == id }?.let { subscriptions.change(id, name, it.kind, it.group, it.skipsShorts) }
+        for ((id, name) in names) subscriptions.state.value.feeds.firstOrNull { it.id == id }?.let { subscriptions.change(id, name, it.kind, it.group) }
         return subscriptions.state.value.feeds.count { it.title == names[it.id] }
     }
 
