@@ -77,7 +77,7 @@ extension LibraryJobs {
         busy = true
         importSummary = ""
         importProgress = "正在写" + what
-        task = Task {
+        task = tracked(what, plan.show.name) { note in
             var written: String?
             defer {
                 busy = false
@@ -105,7 +105,10 @@ extension LibraryJobs {
                 let fresh = try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: library)
                 if workspace.jobs === self { workspace.reload(fresh) }
             } catch {
-                if written == nil { importSummary = Task.isCancelled ? "已停止，没有保存\(what)。" : "\(what)没有完成：" + error.localizedDescription }
+                if written == nil {
+                    importSummary = Task.isCancelled ? "已停止，没有保存\(what)。" : "\(what)没有完成：" + error.localizedDescription
+                    note.failure = importSummary
+                }
             }
         }
     }

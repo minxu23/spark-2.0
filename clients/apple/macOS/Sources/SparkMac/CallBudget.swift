@@ -11,16 +11,20 @@ final class CallBudget: @unchecked Sendable {
     private let lock = NSLock()
     private var left: Int
 
-    init(_ most: Int = CallBudget.perEpisode) { left = most }
+    private let onTake: @Sendable () -> Void
+
+    /// `onTake` writes down each request, so that going on later stays inside what was confirmed.
+    init(_ most: Int = CallBudget.perEpisode, onTake: @escaping @Sendable () -> Void = {}) { (left, self.onTake) = (most, onTake) }
 
     func take() throws {
         lock.lock()
         defer { lock.unlock() }
-        guard left > 0 else {
-            throw LibraryWriter.Failure("模型请求已到确认的次数，没有再发。原稿和已译的段落、已整理的分段都保留着，可以继续整理。")
-        }
+        guard left > 0 else { throw LibraryWriter.Failure(Self.exhausted) }
         left -= 1
+        onTake()
     }
+
+    static let exhausted = "模型请求已到确认的次数，没有再发。原稿和已译的段落、已整理的分段都保留着，可以继续整理。"
 
     /// For the sheet that asks before anything is sent.
     static func notice(episodes: Int, target: ModelConnection) -> String {

@@ -235,7 +235,7 @@ struct SubscriptionResults:View {
                             scope:changes.intersection(available),mode:outputMode,target:jobs.episodeTarget,
                             dailyTarget:daily ? jobs.target(.summary) : nil)
                     }.buttonStyle(.borderedProminent).tint(prefs.control).disabled(selection.isEmpty && changes.isEmpty)
-                }.disabled(jobs.busy).frame(height:60)
+                }.frame(height:60)
             }
             TaskBar(board:jobs.board,jobs:jobs,workspace:workspace).padding(.horizontal,-24)
         }.padding(.horizontal,24).background(Theme.paper).foregroundStyle(Theme.ink)
@@ -275,6 +275,11 @@ struct SubscriptionResults:View {
         let restore=snapshot.feeds.contains{feed in snapshot.rows[feed.id]?.contains{$0.ignored==true && snapshot.selected.contains($0.choice(feed))}==true}
         return VStack(alignment:.leading,spacing:16) {
             Text("输出计划 · "+snapshot.mode.rawValue).font(.title2)
+            let asked=jobs.asked(snapshot), paying=LibraryJobs.paying(asked)
+            Text("\(asked.count)期 · \(Set(asked.map(\.0.id)).count)个来源 · "
+                 + (jobs.estimate(snapshot.mode,episodes:asked.count).map{"预计约 "+BatchRun.span($0)} ?? "还没有可参考的用时"))
+                .font(.headline).monospacedDigit()
+            if let consent, paying>0 { Text(CallBudget.notice(episodes:paying,target:consent)+"。").fixedSize(horizontal:false,vertical:true) }
             ScrollView {Text(snapshot.preview).frame(maxWidth:.infinity,alignment:.leading)}
             Text("保存只应用明确标记的忽略和恢复，其他条目不变。确认任务只处理已选内容。普通 RSS 播客保存节目简介和链接，不下载音频。")
             if restore || !snapshot.scope.isEmpty {Text("请先保存更改，再确认任务。")}
@@ -291,15 +296,15 @@ struct SubscriptionResults:View {
                 Button("保存计划"){
                     if jobs.savePlan(snapshot,workspace:workspace) { selected.subtract(changes); changes.removeAll() }
                     plan=nil
-                }
-                Button(snapshot.includesYouTube && snapshot.mode == .fallback ? "确认任务及无字幕转写":"确认任务"){
-                    if jobs.current(snapshot) {
-                        jobs.collect(snapshot.selected,mode:snapshot.mode,workspace:workspace,approval:consent,plan:snapshot)
-                    } else {jobs.importSummary="结果已变化，请重新确认。"}
+                }.disabled(jobs.busy)
+                let start=jobs.busy || jobs.chain ? "加入队列":"确认任务"
+                Button(snapshot.includesYouTube && snapshot.mode == .fallback ? start+"及无字幕转写":start){
+                    if consent == jobs.paidModel(snapshot) { jobs.enqueue(snapshot,workspace:workspace); selected.subtract(snapshot.selected) }
+                    else {jobs.importSummary="模型已变化，请重新确认。"}
                     plan=nil
-                }.disabled(snapshot.selected.isEmpty || restore || !snapshot.scope.isEmpty || jobs.busy)
+                }.disabled(snapshot.selected.isEmpty || restore || !snapshot.scope.isEmpty)
             }
-        }.padding(24).frame(width:550,height:420)
+        }.padding(24).frame(width:550,height:480)
     }
 
     private func result(_ row:FeedResult, feed:Subscription)->some View {

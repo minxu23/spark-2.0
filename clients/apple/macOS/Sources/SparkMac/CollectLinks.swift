@@ -138,19 +138,30 @@ extension LibraryJobs {
         let known = Set(library.articles.compactMap { $0.meta.episodeURL.map(LinkIntake.pageKey) })
         var unread = [URL](), saved = 0, old = 0, missing = 0
         var firstFailure: String?
+        let board = board
+        let run = pages.isEmpty ? nil : board.begin(title: "收录链接 · \(pages.count) 个网页", canPause: false,
+                                                    items: pages.map { ($0.absoluteString, ($0.host ?? "") + $0.path) })
         for (number, url) in pages.enumerated() {
             if Task.isCancelled || !service.permits(library.location) { unread += pages[number...]; break }
             importProgress = "正在收录\(number + 1) / \(pages.count)　" + (url.host ?? "")
-            if known.contains(LinkIntake.pageKey(url)) { old += 1; continue }
+            if known.contains(LinkIntake.pageKey(url)) {
+                old += 1
+                if let run { board.end(url.absoluteString, of: run, .skipped, reason: "资料库里已有") }
+                continue
+            }
+            let meter = CostMeter()
+            if let run { board.start(url.absoluteString, of: run, meter: meter) }
             do {
-                missing += try await collectPage(url, filing, library: library, read: read, pictureFetch: pictureFetch)
+                missing += try await ModelUsage.$meter.withValue(meter) { try await collectPage(url, filing, library: library, read: read, pictureFetch: pictureFetch) }
                 saved += 1
+                if let run { board.end(url.absoluteString, of: run, .done) }
             } catch {
                 unread.append(url)
                 if !Task.isCancelled {
                     let reason = (url.host ?? "") + " · " + error.localizedDescription
                     if firstFailure == nil { firstFailure = reason }
                     log.insert("没有收录 " + reason, at: 0)
+                    if let run { board.end(url.absoluteString, of: run, .failed, reason: error.localizedDescription, kind: BatchRun.kind(of: error)) }
                 }
             }
         }
@@ -160,6 +171,7 @@ extension LibraryJobs {
             if let firstFailure { importSummary += "\n" + firstFailure }
             log.insert(importSummary, at: 0)
         }
+        if let run { board.finish(run, Task.isCancelled || !service.permits(library.location) ? .stopped : .done) }
         return unread
     }
 

@@ -1,10 +1,11 @@
 import Foundation
 import Darwin
+import SparkIngestion
 import SwiftUI
 
 /// What one task has done, episode by episode. Kept by the app, never in the library folder.
 struct BatchRun: Codable, Identifiable, Equatable, Sendable {
-    enum State: String, Codable, Sendable { case running, paused, stopped, interrupted, done }
+    enum State: String, Codable, Sendable { case queued, running, paused, stopped, interrupted, done }
     struct Step: Codable, Equatable, Sendable {
         var name: String
         var began: Date
@@ -17,6 +18,8 @@ struct BatchRun: Codable, Identifiable, Equatable, Sendable {
         var state: State = .waiting
         var steps = [Step]()
         var reason: String?
+        /// Why it failed, in a few words that several episodes can share.
+        var kind: String?
         var began, ended: Date?
         var requests = 0
         /// Nil when a model without a known price was asked.
@@ -60,6 +63,36 @@ struct BatchRun: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+/// What a run of this Mac still has to do, as it was confirmed. Nothing in it is a secret.
+struct QueuedBatch: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    var mode: String
+    var sources: [UUID]
+    var rows: [String: [FeedResult]]
+    /// The paid model that was confirmed, and for an own endpoint its address. Nil when none was.
+    var provider, model: String?
+    var base: String?
+    /// False once it was stopped: then it goes on only when the person says so.
+    var waiting = true
+    /// Only the process that heard the confirmation starts it by itself.
+    var process: Int32 = ProcessInfo.processInfo.processIdentifier
+}
+
+extension BatchRun {
+    static func kind(of error: Error) -> String {
+        if error is NoCaptionTracks { return "没有字幕" }
+        if error is URLError { return "网络" }
+        guard let failure = error as? LibraryWriter.Failure else { return "其他" }
+        if failure.errorDescription == CallBudget.exhausted { return "到了确认的次数" }
+        if failure.pauseYouTube { return "YouTube 限制访问" }
+        return switch failure.sourceIssue {
+        case .access, .limited: "YouTube 限制访问"
+        case .pending, .incomplete, .unavailable: "字幕还不能用"
+        case nil: "其他"
+        }
+    }
+}
+
 /// Counts what the requests of one episode cost.
 final class CostMeter: @unchecked Sendable {
     private let lock = NSLock()
@@ -89,6 +122,10 @@ final class CostMeter: @unchecked Sendable {
     }
 
     private(set) var runs = [BatchRun]()
+    /// In the order they are done.
+    private(set) var queue = [QueuedBatch]()
+    /// What can be done to a batch of a device.
+    @ObservationIgnored var devices: (pause: (String) -> Void, resume: (String) -> Void, retry: (String) -> Void)?
     /// Finished ones that the person has put away.
     private(set) var seen = Set<String>()
     /// What counts the requests of an episode in hand, and what it had before this attempt.
@@ -100,6 +137,7 @@ final class CostMeter: @unchecked Sendable {
     init(_ defaults: UserDefaults?, _ key: String) {
         (self.defaults, self.key) = (defaults, key + ".runs")
         seen = Set(defaults?.stringArray(forKey: self.key + ".seen") ?? [])
+        queue = defaults?.data(forKey: self.key + ".queue").flatMap { try? JSONDecoder().decode([QueuedBatch].self, from: $0) } ?? []
         refresh()
     }
 
@@ -113,7 +151,7 @@ final class CostMeter: @unchecked Sendable {
             list.removeAll { $0.id == run.id }
             list.append(mine)
         }
-        for i in list.indices where list[i].state == .running && list[i].process != process && kill(list[i].process, 0) != 0 && errno == ESRCH {
+        for i in list.indices where (list[i].state == .running || list[i].state == .queued) && list[i].process != process && kill(list[i].process, 0) != 0 && errno == ESRCH {
             list[i].state = .interrupted
             for j in list[i].items.indices where list[i].items[j].state == .running {
                 list[i].items[j].state = .waiting
@@ -144,7 +182,10 @@ final class CostMeter: @unchecked Sendable {
                 list[i] = mine
             } else { list.append(mine) }
         }
-        runs = Array(list.sorted { $0.began > $1.began }.prefix(Self.most))
+        // What can still be gone on with is not pushed out by newer ones.
+        let queued = Set(queue.map(\.id))
+        runs = list.sorted { $0.began > $1.began }.enumerated()
+            .filter { $0.offset < Self.most || queued.contains($0.element.id) || $0.element.state == .running }.map(\.element)
         if let data = try? JSONEncoder().encode(runs) { defaults?.set(data, forKey: key) }
     }
 
@@ -208,13 +249,89 @@ final class CostMeter: @unchecked Sendable {
         }
     }
 
-    func end(_ item: String, of run: String, _ state: BatchRun.Item.State, reason: String? = nil) {
+    func end(_ item: String, of run: String, _ state: BatchRun.Item.State, reason: String? = nil, kind: String? = nil) {
         change(run, item) {
             count(&$0, of: run)
-            ($0.state, $0.reason, $0.ended) = (state, reason, Date())
+            ($0.state, $0.reason, $0.ended, $0.kind) = (state, reason, Date(), state == .failed ? kind ?? "其他" : nil)
             if let last = $0.steps.indices.last, $0.steps[last].ended == nil { $0.steps[last].ended = Date() }
         }
         meters[run + "/" + item] = nil
+    }
+
+    private func keepQueue() {
+        if let data = try? JSONEncoder().encode(queue) { defaults?.set(data, forKey: key + ".queue") }
+    }
+
+    func add(_ entry: QueuedBatch, title: String, ceiling: String?, items: [(id: String, title: String)]) {
+        queue.append(entry)
+        keepQueue()
+        begin(entry.id, title: title, ceiling: ceiling, mode: entry.mode, items: items)
+        change(entry.id) { $0.state = .queued }
+    }
+
+    /// Waits for its turn again. Asked for by the person.
+    func release(_ id: String) {
+        guard let i = queue.firstIndex(where: { $0.id == id }) else { return }
+        (queue[i].waiting, queue[i].process) = (true, process)
+        keepQueue()
+        change(id) { ($0.state, $0.process, $0.note, $0.pauseAsked) = (.queued, process, nil, nil) }
+    }
+
+    func hold(_ id: String, note: String? = nil) {
+        guard let i = queue.firstIndex(where: { $0.id == id }) else { return }
+        queue[i].waiting = false
+        keepQueue()
+        change(id) {
+            if $0.state == .queued { $0.state = .paused }
+            if let note { $0.note = note }
+        }
+    }
+
+    /// After a pause or a stop nothing further starts by itself.
+    func holdAll(_ note: String) {
+        for entry in queue where entry.waiting && entry.process == process { hold(entry.id, note: note) }
+    }
+
+    func drop(_ id: String) {
+        // Of what is all done the count is not needed any more.
+        if let run = runs.first(where: { $0.id == id }), run.left == 0, run.failed == 0 {
+            for item in run.items { defaults?.removeObject(forKey: spentKey(item.id, id)) }
+        }
+        queue.removeAll { $0.id == id }
+        keepQueue()
+    }
+
+    func move(_ id: String, by step: Int) {
+        guard let i = queue.firstIndex(where: { $0.id == id }), queue.indices.contains(i + step) else { return }
+        queue.swapAt(i, i + step)
+        keepQueue()
+    }
+
+    /// Taken from the queue for good.
+    func remove(_ id: String) {
+        drop(id)
+        if runs.first(where: { $0.id == id })?.state != .done { finish(id, .stopped, note: "已从队列移除。") }
+    }
+
+    var nextQueued: QueuedBatch? { queue.first { $0.waiting && $0.process == process } }
+
+    /// To be done once more.
+    func reset(_ item: String, of run: String) {
+        defaults?.removeObject(forKey: spentKey(item, run))
+        change(run, item) { ($0.state, $0.reason, $0.kind, $0.began, $0.ended, $0.steps) = (.waiting, nil, nil, nil, nil, []) }
+    }
+
+    private func spentKey(_ item: String, _ run: String) -> String { key + ".spent." + run + "." + item }
+
+    func spent(_ item: String, of run: String) -> Int { defaults?.integer(forKey: spentKey(item, run)) ?? 0 }
+
+    /// What is left of the requests that were confirmed for one episode, across pauses and restarts.
+    func budget(_ item: String, of run: String) -> CallBudget {
+        let name = spentKey(item, run)
+        nonisolated(unsafe) let store = defaults
+        return CallBudget(max(CallBudget.perEpisode - spent(item, of: run), 0)) {
+            store?.set((store?.integer(forKey: name) ?? 0) + 1, forKey: name)
+        }
     }
 
     func rest(_ run: String) { change(run) { $0.resting = true } }
@@ -257,7 +374,7 @@ final class CostMeter: @unchecked Sendable {
     var shown: BatchRun? {
         // One that only waits does not hide what is being done, or what has just ended.
         runs.first { $0.state == .running && $0.resting != true }
-            ?? runs.first { $0.resting != true }.flatMap { seen.contains($0.id) ? nil : $0 }
+            ?? runs.first { $0.resting != true && $0.state != .queued }.flatMap { seen.contains($0.id) ? nil : $0 }
             ?? runs.first { $0.state == .running }
     }
 }

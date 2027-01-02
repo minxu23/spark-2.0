@@ -6,7 +6,7 @@ import Testing
 @MainActor struct ContentProductionFlowTests {
     private enum Interrupted: Error { case model }
 
-    private actor PodcastModel {
+    actor PodcastModel {
         let attempt: Int
         private(set) var requests = [String]()
 

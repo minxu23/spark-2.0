@@ -15,6 +15,8 @@ struct BatchLedger: Codable, Equatable {
         var note: String?
         /// The model or the library is no longer the one that was confirmed. The rest waits for the device.
         var isHeld = false
+        /// Paused on this Mac. Optional, so that an older record is still read.
+        var isPaused: Bool?
         /// Stopped by the person. The record stays, so that the same request does not start it again.
         var isCancelled = false
         /// How often an article met something that passes, and when it is tried again.
@@ -94,7 +96,7 @@ struct BatchLedger: Codable, Equatable {
     }
 
     private func isOpen(_ task: Task, _ library: String, _ now: Date) -> Bool {
-        !task.isHeld && !task.isCancelled && task.submit.conditions.library == library
+        !task.isHeld && !task.isCancelled && task.isPaused != true && task.submit.conditions.library == library
             && (task.submit.action == .collect || now.timeIntervalSince(heard[task.device] ?? now) < Self.unheard)
     }
 
@@ -137,6 +139,12 @@ struct BatchLedger: Codable, Equatable {
     mutating func hold(_ request: String, device: String, _ note: String) {
         guard let index = index(request, device) else { return }
         (tasks[index].isHeld, tasks[index].note) = (true, note)
+    }
+
+    mutating func pause(_ request: String, _ paused: Bool) {
+        for index in tasks.indices where tasks[index].submit.request == request && !tasks[index].isOver {
+            tasks[index].isPaused = paused ? true : nil
+        }
     }
 
     /// A device that was removed has nothing done for it any more.
@@ -250,11 +258,32 @@ struct BatchLedger: Codable, Equatable {
         guard running == nil || self.location != location else { return }
         stop()
         self.location = location
+        board(location)?.devices = (
+            pause: { [weak self] in self?.pause(Self.request($0), true) },
+            resume: { [weak self] in self?.pause(Self.request($0), false) },
+            retry: { [weak self] in self?.again(Self.request($0)) })
         change { $0.hold(otherThan: conditions(location).library) }
         running = Swift.Task { [weak self] in
             await self?.run(location)
             if !Swift.Task.isCancelled { self?.running = nil }
         }
+    }
+
+    private static func request(_ run: String) -> String { String(run.dropFirst("phone-".count)) }
+
+    /// The article in hand is finished first.
+    func pause(_ request: String, _ paused: Bool) {
+        change { $0.pause(request, paused) }
+        guard let location else { return }
+        if !paused { wake(location) } else { sleeper?.cancel() }
+    }
+
+    /// Asked again on this Mac, which the person has confirmed here.
+    func again(_ request: String) {
+        guard let location, let task = ledger.tasks.first(where: { $0.submit.request == request }) else { return }
+        let board = board(location)
+        for (item, state) in task.states where state == .failed { board?.reset(item, of: "phone-" + request) }
+        retry([request], of: task.device, location)
     }
 
     private func wake(_ location: LibraryLocation) {
@@ -301,7 +330,10 @@ struct BatchLedger: Codable, Equatable {
             board?.begin(run, title: "手机交来的 \(next.submit.items.count) 篇", origin: "手机", canPause: false,
                          items: next.submit.items.map { ($0.id, $0.title) })
             board?.start(next.item.id, of: run, meter: meter)
-            let work = Swift.Task { await ModelUsage.$meter.withValue(meter) { await perform(next.item, next.submit.action, location) } }
+            let budget = board?.budget(next.item.id, of: run)
+            let work = Swift.Task {
+                await CallBudget.$current.withValue(budget) { await ModelUsage.$meter.withValue(meter) { await perform(next.item, next.submit.action, location) } }
+            }
             current = (next.submit.request, work)
             let outcome = await work.value
             let (item, request, device) = (next.item.id, next.submit.request, next.device)
@@ -388,6 +420,7 @@ struct BatchLedger: Codable, Equatable {
             }
             if task.isCancelled { if run.state != .stopped { board.finish(run.id, .stopped, note: "手机停止了这一批。") } }
             else if task.isHeld { if run.state != .paused { board.finish(run.id, .paused, note: task.note) } }
+            else if task.isPaused == true && !task.isOver { if run.state != .paused { board.finish(run.id, .paused, note: "在这台 Mac 上暂停了。") } }
             else if task.isOver { board.finish(run.id, .done) }
         }
     }
