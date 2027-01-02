@@ -286,7 +286,7 @@ import WebKit
         let file = page.files.first.flatMap { file in known.contains { $0.name == file.name } || known.reduce(file.data.count) { $0 + $1.size } > InboxFolder.maxBytes ? nil : file }
         let beside = known + (file.map { [.init(name: $0.name, digest: "", size: $0.data.count)] } ?? [])
         var taken = if expectedRevision != nil {
-            PagePictures.embedded(page.text, data: embedded, beside: beside)
+            PagePictures.embedded(page.text, data: embedded, beside: beside, page: address)
         } else if entry?.feed == nil {
             await pictures.take(page.text, of: address, beside: beside, isNew: true)
         } else { PagePictures.Taken(text: page.text) }

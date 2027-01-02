@@ -349,7 +349,8 @@ enum OfflineCapture {
     try Task.checkCancellation()
     let aliases = PagePictureSource.duplicates(keys: keys, data: assets.mapValues(\.data))
     var names = [String:String]()
-    for key in keys where aliases[key] == nil {
+    let advertisements = Set(AdPictures.places(in: text, of: origin) { assets[PagePictureSource.key($0)]?.data }.map { PagePictureSource.key($0) })
+    for key in keys where aliases[key] == nil && !advertisements.contains(key) {
       try Task.checkCancellation()
       guard let asset = assets[key] else {continue}
       do {
@@ -369,6 +370,16 @@ enum OfflineCapture {
     for (i, raw) in lines.enumerated() {
       var line = "", standalone: String?, cursor = raw.startIndex
       for (range,key,alt) in references[i] ?? [] {
+        // A link around the picture goes with it.
+        if advertisements.contains(key) {
+          var gone = range
+          if raw[..<range.lowerBound].last == "[", let link = raw[range.upperBound...].prefixMatch(of: /\]\((?:<[^<>]*>|[^)\s]*)\)/) {
+            gone = raw.index(before: range.lowerBound)..<link.range.upperBound
+          }
+          line += raw[cursor..<max(cursor, gone.lowerBound)]
+          cursor = gone.upperBound
+          continue
+        }
         guard let name = names[aliases[key] ?? key] else { continue }
         if raw.trimmingCharacters(in:.whitespaces) == raw[range] { standalone = name }
         let replacement = "![\(alt)](<\(name)>)"
@@ -381,7 +392,7 @@ enum OfflineCapture {
       if !line.trimmingCharacters(in:.whitespaces).isEmpty { previous = standalone }
       result.append(line)
     }
-    let missing = keys.filter { names[aliases[$0] ?? $0] == nil }.count + omitted.count
+    let missing = keys.filter { names[aliases[$0] ?? $0] == nil && !advertisements.contains($0) }.count + omitted.count
     return .init(text: result.joined(separator: "\n"), missing: missing)
   }
 

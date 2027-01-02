@@ -69,16 +69,16 @@ struct PagePictures: Sendable {
         let missing = chosen.filter { found[$0]?.useful != true }
         let fetched = await collect(missing.map { ($0, variants[$0] ?? []) }, of: page, allowPageReload: allowPageReload)
         found.merge(fetched) { _, new in new }
-        return Self.attach(original: original, text: text, references: references, keys: keys, found: found, files: files, isNew: isNew)
+        return Self.attach(original: original, text: text, references: references, keys: keys, found: found, files: files, isNew: isNew, page: page)
     }
 
     /// The share extension has no network. Use exactly the same validation and file naming as the app.
-    static func embedded(_ text: String, data: [String: Data], beside files: [LocalLibrary.Entry.File]) -> Taken {
+    static func embedded(_ text: String, data: [String: Data], beside files: [LocalLibrary.Entry.File], page: String? = nil) -> Taken {
         let plain = apart(text)
         let refs = references(in: plain)
         var seen = Set<String>()
         let keys = refs.map { PagePictureSource.key($0.address) }.filter { seen.insert($0).inserted }
-        return attach(original: text, text: plain, references: refs, keys: keys, found: loaded(data), files: files, isNew: true)
+        return attach(original: text, text: plain, references: refs, keys: keys, found: loaded(data), files: files, isNew: true, page: page)
     }
 
     private static func loaded(_ data: [String: Data]) -> [String: Loaded] {
@@ -92,7 +92,7 @@ struct PagePictures: Sendable {
     }
 
     private static func attach(original: String, text: String, references: [Reference], keys: [String], found: [String: Loaded],
-                               files: [LocalLibrary.Entry.File], isNew: Bool) -> Taken {
+                               files: [LocalLibrary.Entry.File], isNew: Bool, page: String?) -> Taken {
         let chosen = keys.prefix(max(0, min(Self.most, InboxFolder.maxFiles - files.count)))
         let aliases = isNew ? PagePictureSource.duplicates(keys: Array(chosen), data: found.filter { $0.value.useful }.mapValues(\.original)) : [:]
 
@@ -102,12 +102,16 @@ struct PagePictures: Sendable {
         }
 
         var taken = Taken(text: text), names = [String: String?]()
+        // Only a text that is new here: one that is there already stays as the person has seen it.
+        let advertisements = isNew ? Set(AdPictures.places(in: text, of: page.flatMap { URL(string: $0) }) { found[PagePictureSource.key($0)]?.original }
+            .map { PagePictureSource.key($0) }) : []
         var used = Set(files.map { $0.name.lowercased() }), number = 0
         var room = min(Self.mostBytes, InboxFolder.maxBytes - files.reduce(0) { $0 + $1.size })
         var written = Set<String>()
         for key in keys {
             let canonical = aliases[key] ?? key
             guard written.insert(canonical).inserted else { continue }
+            if advertisements.contains(key) { names[canonical] = .some(nil); continue }
             guard taken.files.count < chosen.count else { taken.missing += 1; continue }
             let answer = found[canonical]?.answer ?? .missing
             let fitting = ([canonical] + (alternatives[canonical] ?? [])).lazy.compactMap { candidate -> (Data, String)? in
