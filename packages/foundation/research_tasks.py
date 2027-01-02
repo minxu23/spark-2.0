@@ -175,7 +175,10 @@ def _ready(space, db, me, data, now):
         if flat:
             # The report quotes at most so many paragraphs and characters of all of them.
             heaviest = min(_weight(flat, question), REPORT * 4 + _weight([], question) + reports.SOURCES * 400)
-            most = sum(worst(price, _weight(part, question), len(part), "research") for part in steps) + worst(price, heaviest, min(len(flat), reports.SOURCES), "report")
+            costs = [worst(price, _weight(part, question), len(part), "research") for part in steps] + [worst(price, heaviest, min(len(flat), reports.SOURCES), "report")]
+            # A step that no day can pay for would only fail later.
+            require(max(costs) <= space.research["daily"], 409, "daily_limit")
+            most = sum(costs)
             parts = len(steps) + 1
     return dict(materials=items, most=most, parts=parts, skipped=skipped, left=max(0, space.research["daily"] - _today(db, me, now)),
                 model=dict(provider=choice["provider"], name=choice["model"]))

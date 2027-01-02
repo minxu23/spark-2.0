@@ -397,6 +397,7 @@ public protocol CloudResearchService: Sendable {
         case .refused(_, "model_unavailable"): CloudResearchEntry.model.words!
         case .refused(_, "price_unknown"): CloudResearchEntry.price.words!
         case .refused(_, "too_large"): "所选资料太长，一次最多读40万字。请少选几篇。"
+        case .refused(_, "daily_limit"): "每天的费用上限不够做这项研究。请换一个便宜些的模型，或请管理员调高上限。"
         case .refused(_, "research_full"): "进行中的研究已经有20项，请先停止一些再发起。"
         case .refused(_, "research_material"): "有资料刚刚改过或已移除，请重新核对。"
         case .refused(_, "research_consent"): "这次同意已过期，请重新核对后再发起。"

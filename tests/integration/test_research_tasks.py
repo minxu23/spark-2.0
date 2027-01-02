@@ -235,6 +235,8 @@ class Research(Shelf):
         for bad in (dict(materials=[], question="问"), dict(materials=["a", "a"], question="问"), dict(materials=["a"], question=""), dict(materials=[1], question="问")):
             self.refused("invalid_request", self.alice, "research_prepare", **bad)
         self.refused("model_unavailable", self.bob, "research_prepare", materials=["foreign"], question="问")
+        self.space.research["daily"] = DOLLAR // 100
+        self.refused("daily_limit", self.alice, "research_prepare", materials=["a"], question="问")
 
     def test_the_entrance_says_why_it_is_closed(self):
         contract = json.loads((FORMATS / "research-task.json").read_text())["entry"]
@@ -459,6 +461,8 @@ class Research(Shelf):
         found = self.call(self.alice, "research_findings", id=task["id"], after=0)
         self.assertEqual([(one["material"], one["reason"], one["word"]) for one in found["items"]], [("a", "revised", ""), ("n", "added", "星图")])
         self.assertTrue(all(one["title"] for one in found["items"]))
+        sample = json.loads((FORMATS / "research-task.json").read_text())["found"]
+        self.assertEqual((set(found), set(found["items"][0])), (set(sample), set(sample["items"][0])))
         self.assertEqual((self.state(task)["state"], self.state(task)["spent"], self.space.worker.seen), ("waiting", 0, []))
         self.run_all(clock=lambda: later + 86_400 * 4)
         self.assertEqual(self.state(task)["refusal"], "consent")
