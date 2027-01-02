@@ -149,7 +149,12 @@ extension PersonalCatalog {
     private func known(_ change: MacShare.Change, in library: LocalLibrary) -> String? {
         if let id = ledger?.aliases?[change.id], places[id] != nil { return id }
         guard let article = ArrivingEpisode.find(change, in: library) else { return nil }
-        return living.first { library.articles[$0.article].id == article.id }?.id
+        guard let one = living.first(where: { library.articles[$0.article].id == article.id }) else { return nil }
+        // Files of the device are not carried into a file that is there. Where that one has nothing of the episode and
+        // the device has, it is taken in as before, or neither would get it.
+        let there = EpisodeContent.Held(change.body)
+        if !change.files.isEmpty, there.summary || there.words, let text = article.originals.values.first, EpisodeContent(text) == .intro { return nil }
+        return one.id
     }
 
     /// Puts what the device has and the file has not into the file, where that can be done without doubt: into one

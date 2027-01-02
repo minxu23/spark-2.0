@@ -74,6 +74,18 @@ extension PersonalShareTests {
         #expect(try String(contentsOf: folder.appendingPathComponent("播客/合成节目/一.md"), encoding: .utf8) == mine)
     }
 
+    // A show that names its own page as the link of every episode, and two of them on one day.
+    @Test(arguments: ["another title", "same title, another sound", "the same one"]) func twoOfOneDayWithOneAddressStayApart(_ what: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("播客/合成节目/一.md", "---\nspark_id: 11111111-1111-1111-1111-111111111111\ntitle: \"甲\"\nkind: \"播客\"\npublished: \"2026-02-02T08:00:00Z\"\nurl: \"https://example.com/show\"\n---\n\n简介。\n\n[媒体](<https://example.com/a.mp3>)\n")
+        let same = what == "the same one"
+        let change = arrival(what == "another title" ? "乙" : "甲", Self.full.replacingOccurrences(of: "原网页：https://youtu.be/aaaaaaaaaaa\n\n", with: ""), link: "https://example.com/show",
+                             published: 1_770_022_800, audio: same ? "https://example.com/a.mp3" : "https://example.com/b.mp3")
+        let done = try await catalog().take(change)
+        #expect((done.same != nil) == same && done.outcome == (same ? .passed : .written))
+        #expect(try markdown().count == (same ? 1 : 2))
+    }
+
     @Test func aSummaryAloneDoesNotCoverTheWords() {
         let short = EpisodeContent.Held("---\ntitle: \"一\"\n---\n\n## 小结\n\n很长很长很长很长很长很长很长很长的小结。\n")
         #expect(!short.covers(.init("## 整理稿\n\n全文。")))
@@ -131,6 +143,22 @@ extension PersonalBatchWorkTests {
         let text = try String(contentsOf: file, encoding: .utf8)
         #expect(text.contains("> 节目方的一段简介。") && text.contains("spark_id: 22222222") && text.contains("## 整理稿") && text.contains("spark_summary: complete"))
         #expect(try await LocalLibrary.load(LocalLibrary.scan(location)).articles.count == 1)
+    }
+
+    // A line that a model wrote is not thrown away when the words are fetched.
+    @Test func aLineOfItsOwnStaysInTheHead() async throws {
+        let root = try WorkflowTests().root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite("batch-tldr-" + UUID().uuidString))), location = try LibraryLocation(root)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Spark/播客"), withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("Spark/播客/一.md")
+        try Data("---\ntitle: \"合成视频\"\nkind: \"播客\"\ntldr: \"模型写过的一句话。\"\nurl: \"https://www.youtube.com/watch?v=aaaaaaaaaaa\"\n---\n\n简介。\n".utf8).write(to: file)
+        var tools = PersonalBatchWork.Tools()
+        tools.subtitles = { _ in captions() }
+        let item = BatchTask.Item(link: "https://www.youtube.com/watch?v=aaaaaaaaaaa", title: "合成视频", kind: "播客", source: "合成频道", video: "aaaaaaaaaaa")
+        #expect(await PersonalBatchWork(defaults: defaults, tools: tools).perform(item, .collect, location) == .done)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        #expect(text.contains("tldr: \"模型写过的一句话。\"") && text.contains("## 整理稿"))
     }
 
     @Test func wordsThatCannotBeFetchedAreNeverCountedAsDone() async throws {

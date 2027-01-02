@@ -428,7 +428,10 @@ enum EpisodeWriter {
         var fields=old == nil ? feed.groupField + extraFields : ""
         // The line of an excerpt gives way to one of the words, which the summary replaces later.
         if intro,let end=text.range(of:"\n---\n") {
-            let head=text[..<end.lowerBound].split(separator:"\n",omittingEmptySubsequences:false).filter{!$0.hasPrefix("tldr:")}
+            // One that says something else than the text, such as one that a model wrote, stays.
+            let body=ArrivingEpisode.bare(String(text[end.upperBound...]))
+            let head=text[..<end.lowerBound].split(separator:"\n",omittingEmptySubsequences:false)
+                .filter{!$0.hasPrefix("tldr:") || !body.contains(ArrivingEpisode.bare(String($0.dropFirst(5))))}
             text=head.joined(separator:"\n")+text[end.lowerBound...]
         }
         var transcriptAttachment: EpisodeTranscript?
