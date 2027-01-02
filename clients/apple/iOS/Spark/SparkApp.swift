@@ -31,6 +31,7 @@ import SwiftUI
                 .onOpenURL { session.open($0.absoluteString) }
                 .onContinueUserActivity(SparkHandoffPayload.activityType) { session.take(SparkHandoffPayload(userInfo: $0.userInfo ?? [:])) }
                 .task { session.restore() }
+                .task { session.batchDevice = batchDevice }
                 // A tablet, or a phone that unfolds to the size of one.
                 .onGeometryChange(for: Bool.self) { min($0.size.width, $0.size.height) >= 560 } action: {
                     if $0 || UIDevice.current.userInterfaceIdiom == .pad { session.mac?.takesLarge = true }

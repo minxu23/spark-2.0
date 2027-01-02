@@ -236,6 +236,8 @@ struct SummaryQuestion: ViewModifier {
     @State private var asking = false
     @State private var choosing = false
     @State private var isChosen = false
+    @State private var handoff: BatchRequest?
+    @State private var handed: String?
 
     func body(content: Content) -> some View {
         content
@@ -244,11 +246,23 @@ struct SummaryQuestion: ViewModifier {
                 let owner = scope
                 let new = await episodes.plan(ids)
                 guard !Task.isCancelled, wanted == ids, scope == owner else { return }
+                if BatchLimit.isLarge(new.articles.count, on: batchDevice) {
+                    let found = await session.batchItems(of: new.articles.map(\.id))
+                    guard !Task.isCancelled, wanted == ids, scope == owner else { return }
+                    handoff = BatchRequest(items: found.items, action: .process, unable: found.unable)
+                    wanted = nil
+                    return
+                }
                 plannedFor = owner
                 plan = new
                 if new.articles.isEmpty || episodes.assistant.choice != nil { asking = true } else { (isChosen, choosing) = (false, true) }
             }
-            .onChange(of: scope) { clearPlan(); wanted = nil }
+            .onChange(of: scope) { clearPlan(); wanted = nil; handoff = nil }
+            .batchHandoff($handoff) {
+                handed = $0
+                begun()
+            }
+            .alert("批量任务", isPresented: Binding(get: { handed != nil }, set: { if !$0 { handed = nil } })) {} message: { Text(simplified: handed ?? "") }
             .confirmationDialog(title, isPresented: $asking, titleVisibility: .visible) {
                 if let plan, !plan.articles.isEmpty {
                     Button("开始") {

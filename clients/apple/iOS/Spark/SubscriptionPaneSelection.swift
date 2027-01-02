@@ -266,6 +266,7 @@ private struct SubscriptionPanePlan: View {
     @State private var reviewed: Episodes.SubscriptionPlan?
     @State private var choosing = false
     @State private var starting = false
+    @State private var handoff: BatchRequest?
     @State private var output = false
     @State private var problem: String?
 
@@ -335,7 +336,17 @@ private struct SubscriptionPanePlan: View {
         let count = reviewed.review.articles.count
         let limit = session.spending.limit
         return VStack(alignment: .leading, spacing: 8) {
-            if !session.spending.isOn || session.spending.isStopped() {
+            if BatchLimit.isLarge(count, on: batchDevice) {
+                Note(text: t("一次超过 \(BatchLimit.own(batchDevice)) 项，这台设备不自己做。", "This device does not process more than \(BatchLimit.own(batchDevice)) items at once."))
+                Button(t("交给别处处理 · \(count)", "Hand over \(count) items")) {
+                    Task {
+                        let found = await session.batchItems(of: reviewed.review.articles.map(\.id))
+                        handoff = BatchRequest(items: found.items, action: .process, unable: found.unable)
+                    }
+                }
+                .buttonStyle(PrimaryButton())
+                .batchHandoff($handoff) { problem = $0 }
+            } else if !session.spending.isOn || session.spending.isStopped() {
                 Note(text: t("请在「我的 → 联网与花费」检查开关和今日剩余额度。", "Check the switch and today's budget in Me → Network and costs."))
             } else if let choice = episodes.assistant.choice {
                 let service = choice.provider == .compatible ? choice.base : choice.provider.title

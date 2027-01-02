@@ -29,6 +29,9 @@ import SparkMobile
             if let video = item.video {
                 return try await episode(item, video: video, url: url, action, jobs: jobs, library: library)
             }
+            if let audio = item.audio, let address = item.feed.flatMap(URL.init) {
+                return try await sound(item, audio: audio, address: address, action, jobs: jobs, library: library)
+            }
             return try await page(item, url: url, action, jobs: jobs, library: library)
         } catch {
             if (error as? LibraryWriter.Failure)?.pauseYouTube == true { return .later("YouTube 要求暂停。") }
@@ -52,11 +55,28 @@ import SparkMobile
             return isWhole || !summarizes ? .done : .failed(item.title + "：视频已保存，没有取到字幕。")
         }
         // It is on the shelf already. Only a summary that is still missing is written.
-        guard summarizes, let original = try? LibraryWriter.latest(library.location, path: row.path),
-              EpisodeWriter.pendingSummary(original) else { return .done }
+        guard summarizes else { return .done }
+        let original = try LibraryWriter.latest(library.location, path: row.path)
+        guard EpisodeWriter.pendingSummary(original) else {
+            // Only one that has its summary counts as done. Anything else is said, not passed over.
+            let hasSummary = ArticleSummaryInput.summarySection(original.split(separator: "\n", omittingEmptySubsequences: false)) != nil
+            return hasSummary ? .done : .failed(item.title + "：已在书架，但没有可续做的字幕稿，请在 Mac 上打开整理。")
+        }
         try await EpisodeWriter.completeSummary(library: library, path: row.path, original: original, model: target.model,
                                                 translationRoot: jobs.translationRoot, approvedCloud: cloud)
         return .done
+    }
+
+    /// An episode that is sound only is kept as a check of its list would keep it. Writing its words takes a transcription,
+    /// which a batch does not start.
+    private static func sound(_ item: BatchTask.Item, audio: String, address: URL, _ action: BatchTask.Action,
+                              jobs: LibraryJobs, library: LocalLibrary) async throws -> PersonalBatches.Outcome {
+        let feed = jobs.subscriptions.first { $0.url == address }
+            ?? Subscription(title: item.source.isEmpty ? item.title : item.source, kind: "播客", url: address)
+        let entries = try await FeedSource.entries(feed, library: library)
+        guard entries.contains(where: { $0.enclosure == audio }) else { return .failed(item.title + "：订阅里已经没有这一期。") }
+        _ = try await LocalTasks.update(feed, library: library, prepare: { $0.filter { $0.enclosure == audio } }, read: { _, _ in entries })
+        return action == .collect ? .done : .failed(item.title + "：已收下。纯声音的节目要先有文字稿，请在 Mac 上打开这期整理。")
     }
 
     private static func page(_ item: BatchTask.Item, url: URL, _ action: BatchTask.Action,

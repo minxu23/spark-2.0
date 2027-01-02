@@ -666,6 +666,8 @@ public extension ShelfItem {
     public let library: LocalLibrary?
     /// Brings the library of the person's own Mac here. It stands beside a service and never takes its place.
     public let mac: MacSync?
+    /// How many articles this device works on by itself.
+    public var batchDevice = BatchLimit.Device.phone
     /// The pairing with that Mac, while it goes on.
     private var macPairing: Task<Void, Never>?
     private var macClient: ReadingClient?

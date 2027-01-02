@@ -39,16 +39,26 @@ public enum BatchTask {
         public var id, link, title, kind, source: String
         public var published: Int?
         public var video: String?
-        public init(link: String, title: String, kind: String, source: String, published: Int? = nil, video: String? = nil) {
-            (id, self.link, self.title, self.kind, self.source, self.published, self.video) = (Self.id(link: link, video: video), link, title, kind, source, published, video)
+        /// For an episode that is sound only: its file and the list it stands in. Its page may be that of the whole show.
+        public var audio, feed: String?
+        public init(link: String, title: String, kind: String, source: String, published: Int? = nil, video: String? = nil, audio: String? = nil, feed: String? = nil) {
+            (id, self.link, self.title, self.kind, self.source) = (Self.id(link: link, video: video, audio: audio), link, title, kind, source)
+            (self.published, self.video, self.audio, self.feed) = (published, video, audio, feed)
         }
-        public static func id(link: String, video: String?) -> String { video.map { "v:" + $0 } ?? String(SparkTransport.fingerprint(Data(link.utf8)).prefix(32)) }
+        public static func id(link: String, video: String?, audio: String? = nil) -> String {
+            video.map { "v:" + $0 } ?? String(SparkTransport.fingerprint(Data((audio ?? link).utf8)).prefix(32))
+        }
 
         /// Only an address of the web, and none that is a key.
         public var isValid: Bool {
-            guard let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil,
-                  !PrivateAddress.looks(link), ["播客", "信息", "会议", "剪藏", "论文"].contains(kind) else { return false }
+            guard [link, audio, feed].compactMap({ $0 }).allSatisfy(Self.isOpenAddress), (audio == nil) == (feed == nil),
+                  ["播客", "信息", "会议", "剪藏", "论文"].contains(kind) else { return false }
             return video.map { $0.wholeMatch(of: /[A-Za-z0-9_-]{11}/) != nil } ?? true
+        }
+
+        private static func isOpenAddress(_ address: String) -> Bool {
+            guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil else { return false }
+            return !PrivateAddress.looks(address)
         }
     }
 
