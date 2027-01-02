@@ -413,6 +413,21 @@ struct PersonalServerTests {
         sync.setSyncsFeeds(true)
         await next()
         #expect(own.feeds.map(\.title) == ["合成来源"] && sync.feedState.shared == 1 && sync.feedState.problem == nil)
+        // Skipping short videos goes both ways.
+        jobs.subscriptions[0].skipShorts = true
+        await next()
+        #expect(own.feeds.first?.skipsShorts == true)
+        jobs.subscriptions[0].skipShorts = nil
+        await next()
+        #expect(own.feeds.first?.skipsShorts == false)
+        let shared = try #require(own.feeds.first)
+        await own.change(shared.id, title: shared.title, kind: shared.kind, group: shared.group, skipsShorts: true)
+        await next()
+        #expect(jobs.subscriptions.first?.skipShorts == true && own.feeds.first?.skipsShorts == true)
+        await own.change(shared.id, title: shared.title, kind: shared.kind, group: shared.group, skipsShorts: false)
+        await next()
+        #expect(jobs.subscriptions.first?.skipShorts == false && own.feeds.first?.skipsShorts == false)
+
         own.remove(try #require(own.feeds.first).id)
         await next()
         #expect(jobs.subscriptions.isEmpty && own.feeds.isEmpty)

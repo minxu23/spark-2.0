@@ -3,6 +3,25 @@ import Testing
 @testable import SparkMac
 
 @MainActor struct LocalAutomationTests {
+    // The scheduled check itself, with links only and with captions asked for.
+    @Test(arguments:[false,true]) func aScheduledCheckLeavesShortVideosOut(_ captions:Bool) async throws {
+        let location=try LibraryLocation(WorkflowTests().root())
+        let prefs=try #require(UserDefaults(suiteName:testSuite("scheduled-shorts-"+UUID().uuidString)))
+        let jobs=LibraryJobs(location,defaults:prefs)
+        var feed=Subscription(title:"合成频道",kind:"播客",url:URL(string:"https://www.youtube.com/feeds/videos.xml?channel_id=UC0000000000000000000000")!)
+        (feed.format,feed.automatic,feed.skipShorts)=("youtube",true,true)
+        // Nothing is newer than this, so no captions are fetched.
+        if captions {feed.captionsSince=Date.distantFuture}
+        jobs.subscriptions=[feed]
+        let day=ISO8601DateFormatter().string(from:Date())
+        let short=FeedParser.Entry(title:"短",link:"https://www.youtube.com/shorts/V0000000001",key:"yt:video:V0000000001",published:day)
+        let long=FeedParser.Entry(title:"长",link:"https://www.youtube.com/watch?v=V0000000002",key:"yt:video:V0000000002",published:day,duration:"600")
+        await jobs.perform([feed],media:nil,automatic:false,scheduled:true,scheduledAt:Date(),read:{_,_ in [short,long]})
+        #expect(jobs.results[feed.id]?.compactMap(\.video)==["V0000000002"])
+        let library=try await LocalLibrary.load(LocalLibrary.scan(location))
+        #expect(!library.articles.contains{$0.title=="短"})
+    }
+
     @Test func discoverOnce() async throws {
         let location=try LibraryLocation(WorkflowTests().root())
         let prefs=WorkerPreferences(location.folder)
