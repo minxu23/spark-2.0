@@ -80,4 +80,79 @@ extension SitePageTests {
             try PDFWordSpacing.restore(input, bounds: { _ in .zero }, fontText: { nil }, cancelled: { true })
         }
     }
+
+    /// A page as TeX sets it: the font declares its widths, no space is written, and words
+    /// are moved apart, by less than PDFKit takes for a space.
+    private static func typeset(_ stream: String, toUnicode: String? = nil, asForm: Bool = false) throws -> PDFPage {
+        let widths = [String](repeating: "500", count: 95).joined(separator: " ")
+        func object(_ body: String, _ head: String = "") -> String { "<< \(head) /Length \(body.utf8.count) >>\nstream\n\(body)\nendstream" }
+        var font = "<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+Fictional /FirstChar 32 /LastChar 126 /Widths [\(widths)] /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R"
+        if toUnicode != nil { font += " /ToUnicode 8 0 R" }
+        let resources = "/Resources << /Font << /F1 4 0 R >> /XObject << /X1 7 0 R >> >>"
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \(resources) /Contents 5 0 R >>",
+            font + " >>",
+            object(asForm ? "/X1 Do" : stream),
+            "<< /Type /FontDescriptor /FontName /ABCDEF+Fictional /Flags 34 /FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 750 /Descent -250 /CapHeight 680 /StemV 80 >>",
+            object(asForm ? stream : "", "/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >>"),
+            object(toUnicode ?? "")
+        ]
+        var pdf = "%PDF-1.4\n", offsets = [Int]()
+        for (index, body) in objects.enumerated() {
+            offsets.append(pdf.utf8.count)
+            pdf += "\(index + 1) 0 obj\n\(body)\nendobj\n"
+        }
+        let table = pdf.utf8.count
+        pdf += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+        for offset in offsets { pdf += String(format: "%010d 00000 n \n", Int32(offset)) }
+        pdf += "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(table)\n%%EOF\n"
+        let document = try #require(PDFDocument(data: Data(pdf.utf8)))
+        return try #require(document.page(at: 0))
+    }
+
+    private static let tight = "BT /F1 11 Tf 72 700 Td [(The) -180 (quiet,) -180 (an) -30 (xious) -180 (otter) -180 (found) -180 (a) -180 (boat.)] TJ "
+        + "0 -14 Td [(It) -165 (rowed) -165 (home) -165 (before) -165 (dark.)] TJ ET"
+
+    @Test func pdfTightWordsAreSetApartOnEveryLine() throws {
+        for asForm in [false, true] {
+            let page = try Self.typeset(Self.tight, asForm: asForm)
+            #expect(try PDFWordSpacing.text(on: page, cancelled: { false }) == "The quiet, anxious otter found a boat.\nIt rowed home before dark.")
+        }
+        #expect(throws: CancellationError.self) { try PDFWordSpacing.text(on: Self.typeset(Self.tight), cancelled: { true }) }
+    }
+
+    @Test func pdfWidthsLeaveAddressesFormulasAndSpacedHeadingsAlone() throws {
+        for operation in [
+            "(https://example.org/a-long/path.html) Tj",
+            "[(well-) -40 (known) -60 (x=y+z)] TJ",
+            // Small capitals, each letter set apart by the same little.
+            "[(L) -126 (A) -126 (N) -126 (T) -126 (E) -126 (R) -126 (N)] TJ",
+            "0.3 Tc (AUTHENTICATION) Tj",
+            // The room that a slanted letter of a formula leaves.
+            "[(so) -126 (Q)] TJ"
+        ] {
+            let page = try Self.typeset("BT /F1 11 Tf 72 700 Td \(operation) ET")
+            let original = try #require(page.string)
+            #expect(try PDFWordSpacing.text(on: page, cancelled: { false }) == original)
+        }
+    }
+
+    @Test func pdfChineseIsNotSetApart() throws {
+        let map = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <00> <FF> endcodespacerange "
+            + "3 beginbfchar <41> <4E2D> <42> <6587> <43> <0078> endbfchar endcmap end end"
+        let page = try Self.typeset("BT /F1 11 Tf 72 700 Td [(AB) -250 (AB) -250 (C) -250 (AB)] TJ ET", toUnicode: map)
+        let original = try #require(page.string)
+        #expect(original.contains("中文"))
+        #expect(try PDFWordSpacing.text(on: page, cancelled: { false }) == original)
+    }
+
+    /// Without widths only the boxes remain, and those are counted without line breaks.
+    @Test func pdfFontsWithoutWidthsAreMeasuredOnTheRightLine() throws {
+        let data = Self.positionedPDF("[(First) -110 (words) -110 (here.)] TJ 0 -16 Td [(Many) -110 (words) -110 (joined) -110 (without) -110 (spaces.)] TJ")
+        let document = try #require(PDFDocument(data: data))
+        let page = try #require(document.page(at: 0))
+        #expect(try PDFWordSpacing.text(on: page, cancelled: { false }) == "First words here.\nMany words joined without spaces.")
+    }
 }
