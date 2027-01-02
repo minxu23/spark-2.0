@@ -96,6 +96,107 @@ struct ServiceConnectionTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath:folder.path).filter { $0.hasSuffix(".md") }.count == 1)
     }
 
+    // A programme keeps one summary: the copy that the service replaced goes once the new one is here, and only then.
+    @MainActor @Test(arguments: ["replaced", "kept by the service", "edited", "held", "no answer"])
+    func anOlderDownloadedSummaryLeavesWhenTheServiceHasReplacedIt(_ state: String) async throws {
+        @Sendable func wire(_ id: String, archived: Bool = false) -> String {
+            #"{"id":"\#(id)","owner":"owner","title":"示例节目","rev":1,"body":"合成正文\#(id)","archived":\#(archived),"digest":{"kind":"show","category":"播客","source":"示例节目"}}"#
+        }
+        let api = try ServiceConnection(address:"https://fixture.invalid",token:String(repeating:"a",count:32)) { request in
+            if state == "no answer" { throw URLError(.timedOut) }
+            return (Data(wire("old", archived: state != "kept by the service").utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let info = ServiceConnection.Info(version:1,workspace:"fixture",service:"team",member:"owner",role:"owner",
+                                          paired:false,episode:false,remaining:0)
+        let root = try LibraryLocation(WorkflowTests().root())
+        let book = SyncReceipts(nil)
+        func sync() async throws -> ServiceSync {
+            ServiceSync(link:.init(api:api,info:info),library:try await LocalLibrary.load(LocalLibrary.scan(root)),book:book)
+        }
+        func doc(_ id: String) throws -> ServiceConnection.Document {
+            try JSONDecoder().decode(ServiceConnection.Document.self, from: Data(wire(id).utf8))
+        }
+        let first = try await sync().accept(doc("old"))
+        if state == "edited" {
+            let file = root.folder.appending(path: first.path)
+            try Data((String(contentsOf: file, encoding: .utf8) + "\n我加的一句\n").utf8).write(to: file)
+        }
+        let next = try await sync()
+        let plan = try next.previewDownload(doc("new"))
+        let saved = try next.accept(doc("new"))
+        var gone: [String] = []
+        let result = try await next.retireOlderSummaries(than: saved, of: plan, holds: { _, _, _, _ in state == "held" ? "有划线或批注" : nil },
+                                                         discard: { url in gone.append(url.lastPathComponent); try FileManager.default.removeItem(at: url) })
+        let folder = root.folder.appending(path: (saved.path as NSString).deletingLastPathComponent)
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".md") }
+        if state == "replaced" {
+            #expect(gone == [(first.path as NSString).lastPathComponent] && result.kept.isEmpty)
+            // One file, under the name of the programme alone, and a later text of it still finds it.
+            #expect(names == ["示例节目（服务副本）.md"] && (result.path as NSString).lastPathComponent == names[0])
+            let later = ServiceConnection.Document(id:"new",owner:"owner",title:"示例节目",rev:2,body:"更新的正文",archived:false,
+                                                   digest:.init(kind:"show",category:"播客",source:"示例节目"))
+            #expect(try await sync().accept(later).path == result.path)
+        } else {
+            #expect(gone.isEmpty && names.count == 2 && result.kept.count == 1 && result.path == saved.path)
+        }
+    }
+
+    // What the person has put into a downloaded copy keeps it, as the real rules of the programme page see it.
+    // A copy that cannot be moved stays too, and another programme or a meeting in the same folder is left alone.
+    @MainActor @Test(arguments: ["highlight", "star", "later", "cannot move", "another programme", "meeting"])
+    func whatIsNotTheSameSummaryOrWasMarkedStays(_ state: String) async throws {
+        let meeting = state == "meeting", strange = state == "another programme"
+        @Sendable func wire(_ id: String, archived: Bool = false) -> String {
+            // Names that cannot be folders: both programmes' copies go to the one shared folder.
+            let source = strange ? (id == "old" ? "甲/节目" : "乙/节目") : "示例节目"
+            return #"{"id":"\#(id)","owner":"owner","title":"示例","rev":1,"body":"一段合成正文\#(id)","archived":\#(archived),"digest":{"kind":"\#(meeting ? "meeting" : "show")","category":"播客","source":"\#(source)"}}"#
+        }
+        let api = try ServiceConnection(address:"https://fixture.invalid",token:String(repeating:"a",count:32)) { request in
+            (Data(wire("old", archived: true).utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let info = ServiceConnection.Info(version:1,workspace:"fixture",service:"team",member:"owner",role:"owner",
+                                          paired:false,episode:false,remaining:0)
+        let root = try LibraryLocation(WorkflowTests().root())
+        let book = SyncReceipts(nil)
+        let suite = try #require(UserDefaults(suiteName: testSuite("retire." + UUID().uuidString)))
+        func sync() async throws -> ServiceSync {
+            ServiceSync(link:.init(api:api,info:info),library:try await LocalLibrary.load(LocalLibrary.scan(root)),book:book)
+        }
+        func doc(_ id: String) throws -> ServiceConnection.Document {
+            try JSONDecoder().decode(ServiceConnection.Document.self, from: Data(wire(id).utf8))
+        }
+        let first = try await sync().accept(doc("old"))
+        let library = try await LocalLibrary.load(LocalLibrary.scan(root))
+        let workspace = Workspace(local: library, defaults: suite)
+        let jobs = try #require(workspace.jobs)
+        let page = try #require(library.articles.first { $0.documents.contains { $0.path == first.path } })
+        if state == "highlight" {
+            try workspace.journal?.save(LocalMark(id: "m1", block: 0, start: 0, quote: "一段合成正文", comment: "", total: 6, before: "", after: ""),
+                                        path: first.path)
+        }
+        if state == "star" { workspace.toggleFlag(page, star: true) }
+        if state == "later" { workspace.toggleFlag(page, star: false) }
+        let next = try await sync()
+        let plan = try next.previewDownload(doc("new"))
+        let saved = try next.accept(doc("new"))
+        var moved = 0
+        let result = try await next.retireOlderSummaries(than: saved, of: plan, holds: { page, path, text, fresh in
+            jobs.holds(page, path: path, text: text, workspace: workspace, library: fresh)
+        }, discard: { _ in
+            moved += 1
+            if state == "cannot move" { throw CocoaError(.fileWriteNoPermission) }
+        })
+        #expect(FileManager.default.fileExists(atPath: root.folder.appending(path: first.path).path))
+        #expect(FileManager.default.fileExists(atPath: root.folder.appending(path: result.path).path))
+        #expect(moved == (state == "cannot move" ? 1 : 0))
+        #expect(result.kept.count == (meeting || strange ? 0 : 1))
+        // The one that the service put away cannot be downloaded again.
+        #expect(throws: ServiceConnection.Failure.self) {
+            _ = try next.previewDownload(JSONDecoder().decode(ServiceConnection.Document.self, from: Data(wire("old", archived: true).utf8)))
+        }
+    }
+
     @MainActor @Test func existingFilesCannotClaimOrOverwriteNamedCopy() async throws {
         let address = "https://fixture.invalid"
         let api = try ServiceConnection(address:address,token:String(repeating:"a",count:32)) { _ in

@@ -132,6 +132,7 @@ import SparkCore
     @ObservationIgnored private var isFlawed = false
     /// How many failed that way in this step without one in between that worked.
     @ObservationIgnored private var misses = 0
+    @ObservationIgnored private var waitingForReplacement = false
     /// What the person reads until that one.
     @ObservationIgnored private var delay: String?
     @ObservationIgnored private var retry: Task<Void, Never>?
@@ -589,6 +590,8 @@ import SparkCore
             try save()
             if place % 50 == 49, changed { await connection.session?.local?.refreshLists() }
         }
+        // A summary that a new one replaced was kept until the new one arrived.
+        if waitingForReplacement { try await followRemovals(versions, client, member) }
         progress = nil
         if changed { await connection.session?.local?.refreshLists() }
     }
@@ -612,8 +615,16 @@ import SparkCore
         let trash = Dictionary(try await client.archived(by: member).map { ($0.id, $0) }) { first, _ in first }
         try check()
         misses = 0
+        waitingForReplacement = false
+        let here = Set(contents.pairs.values.map(\.remote))
         for (id, pair) in inOrder(missing.sorted { $0.key < $1.key }, { $0.value.remote }) {
             do {
+                // The summary of a programme carries its name. The one before it stays until the new one is on this phone.
+                if let there = trash[pair.remote],
+                   rows.values.contains(where: { $0.overview == true && $0.title == there.title && $0.source == there.title && !here.contains($0.id) }) {
+                    waitingForReplacement = true
+                    continue
+                }
                 guard let there = trash[pair.remote] else {
                     // It may have been taken out of the trash since the first question.
                     do { _ = try await client.content(pair.remote) } catch ReadingProblem.refused(404, _) { drop(id) }

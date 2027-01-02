@@ -1117,14 +1117,31 @@ struct ServicePanel: View {
             do {
                 guard let library = workspace.local, library.location == state.location,
                       let jobs = workspace.jobs, jobs.accepts(state.location) else { throw LibraryIssue.changed }
-                let saved = try await ServiceSync(link:hit.link,library:library,book:workspace.receipts)
+                let sync = ServiceSync(link:hit.link,library:library,book:workspace.receipts)
+                var saved = try await sync
                     .confirmDownload(state.plan,separateCopy:separateCopy) {
                         guard pulling?.id == state.id, canPull(hit), workspace.jobs === jobs,
                               jobs.accepts(state.location) else { throw LibraryIssue.changed }
                     }
+                var kept: [String] = []
+                // A programme keeps one summary. The older copies that the service replaced leave, once the new one is here.
+                if !separateCopy {
+                    let retired = try? await sync.retireOlderSummaries(than:saved,of:state.plan) { page, path, text, fresh in
+                        jobs.holds(page,path:path,text:text,workspace:workspace,library:fresh)
+                            ?? ((try? jobs.checkPodcastWrite(workspace,location:fresh.location,path:path)) == nil ? "现在不能改动" : nil)
+                    }
+                    if let retired {
+                        saved = .init(path:retired.path,attachmentFolder:saved.attachmentFolder)
+                        kept = retired.kept
+                    }
+                }
                 guard pulling?.id == state.id else { return }
                 pulling?.saved = saved
-                pulling?.notice = separateCopy ? "已在「服务同步」另存远端副本。" : "已同步到本机随手记的「服务同步」目录。"
+                pulling?.notice = separateCopy ? "已在「服务同步」另存远端副本。"
+                    : "已同步到本机「" + (saved.path as NSString).deletingLastPathComponent + "」。"
+                if !kept.isEmpty {
+                    pulling?.notice += "旧稿没有移走：" + kept.joined(separator:"；") + "。要不要删请你决定。"
+                }
                 let fresh = try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library)
                 if workspace.jobs === jobs, jobs.service.permits(library.location) { workspace.reload(fresh) }
             } catch is LibraryWriter.Conflict {
