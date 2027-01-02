@@ -192,7 +192,8 @@ extension MacSync {
         // Nothing but what is here is new to the Mac.
         contents.pairs[entry.id] = Pair(text: entry.id, rev: entry.rev, base: MacShare.State())
         defer { contents.pairs[entry.id] = nil }
-        _ = try await note(entry, store, client)
+        // Gone from the Mac since it named it: the copy stays here, and is not asked about for ever.
+        do { _ = try await note(entry, store, client) } catch ReadingProblem.refused(404, _) { return try end(isKept: true) }
         let pair = contents.pairs.removeValue(forKey: entry.id)
         // A highlight that has no place in the text there stays with its copy.
         guard let pair, pair.missed == nil, pair.marks.count == was.highlights.count,

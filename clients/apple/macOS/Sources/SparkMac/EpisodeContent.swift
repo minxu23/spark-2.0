@@ -115,14 +115,21 @@ enum ArrivingEpisode {
             let one = only { article in !differs(article) && sounds(of: article).contains(audio) }
             if one.found != nil || one.several { return one.found }
         }
-        // Some shows give every episode the address of the show. So the address alone is not enough.
+        // Some shows give every episode the address of the show, also two of one day. So the title has to agree as
+        // well, and an episode that is known to have another sound is not it.
         guard let page = change.link.flatMap(EpisodeIndex.address), URLComponents(string: page).map({ $0.path.count > 1 }) == true,
-              let found = only({ pages(of: $0).contains(page) }).found, !differs(found) else { return nil }
+              let found = only({ pages(of: $0).contains(page) }).found, !differs(found),
+              change.title == MacShare.title(found.title) else { return nil }
+        let heard = sounds(of: found)
+        if !heard.isEmpty, change.audio.flatMap(BatchTask.Item.mark(ofSound:)).map(heard.contains) != true { return nil }
         if let there = change.published, let own = found.meta.published {
-            return Calendar.current.isDate(own, inSameDayAs: Date(timeIntervalSince1970: Double(there))) ? found : nil
+            guard Calendar.current.isDate(own, inSameDayAs: Date(timeIntervalSince1970: Double(there))) else { return nil }
         }
-        return change.title == MacShare.title(found.title) ? found : nil
+        return found
     }
+
+    /// The letters and digits alone, to see whether one text is taken from another.
+    static func bare(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
 
     /// The sections of the text of a phone, without what it says about the article before them.
     static func sections(_ body: String) -> String? {
