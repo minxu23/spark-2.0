@@ -18,7 +18,7 @@ const waitReasons = new Map([
   ["pause_requested", "等待暂停任务"], ["quota_exhausted", "任务额度已用完"], ["stage_failed", "处理失败"],
   ["storage_limit", "存储空间已满"], ["model_unavailable", "整理模型不可用"], ["model_key", "模型密钥无效"],
   ["model_credit", "模型账户余额不足"], ["model_limited", "模型服务限流"], ["model_refused", "模型服务拒绝了请求"],
-  ["model_answer", "模型的回答不合格"], ["model_down", "模型服务连不上"], ["cancel_requested", "等待取消任务"]
+  ["model_answer", "模型的回答不合格"], ["model_down", "模型服务连不上"], ["model_slow", "模型太久没有答完"], ["call_limit", "模型请求已到确认的次数"], ["cancel_requested", "等待取消任务"]
 ]);
 const taskStates = {
   queued: "排队中", running: "处理中", done: "已完成", failed: "失败",
@@ -3574,7 +3574,7 @@ function canJobAction(action, job, batch = false) {
   if (action === "resume" && !canProcessEpisodes) return false;
   if (action === "retry" && !canRetry) return false;
   // Writing the missing summary of a finished manuscript. It takes the member's own model, so it is asked for one by one.
-  if (action === "retry" && !batch && job.canSummarize === true) return true;
+  if (action === "retry" && job.canSummarize === true && (!batch || job.mostCalls > 0)) return true;
   if (action === "recollect") return !batch && canProcessEpisodes && job.canRecollect === true;
   if (action === "reader" && (capabilities?.reading !== true || job.state !== "done")) return false;
   if (capabilities?.taskExecution !== true) return action === "status";
@@ -3700,6 +3700,7 @@ function prepareBatch(action) {
     pendingBatch = model ? { ...payload, model } : payload;
     modal(`确认批量${batchActions[action]}`, `<p>将${batchActions[action]}已选的 ${chosen.length} 条任务。</p>
       ${model ? `<p>由 ${esc(model)} 翻译和写小结，费用由模型服务商向你收取。</p>` : ""}
+      ${model && chosen.some(job => job.mostCalls) ? `<p>已有文稿的 ${chosen.filter(job => job.mostCalls).length} 条最多发 ${chosen.reduce((sum, job) => sum + (job.mostCalls ?? 0), 0)} 次模型请求。</p>` : ""}
       ${caps ? `<p>${known ? `当前剩余额度 ${caps.remaining} 次，本批重试需要 ${chosen.length} 次。` : "当前剩余额度无法确认。"}</p>` : ""}`,
       button("返回", "close") + button("确认" + batchActions[action], "confirm-batch", "", "primary", Boolean(caps) && !enough));
   });
@@ -4343,6 +4344,7 @@ function showPlan() {
     ${plan.organizing > 0 ? `<p>${esc(plan.organizing)} 篇文章收录后由 ${esc(plan.model)} 写小结，外文同时翻译，费用由模型服务商向你收取。</p>` : ""}
     ${count > episodes && articleModel() ? `<p><label><span><input type="checkbox" id="organize-articles" ${staged.payload.organize ? "checked" : ""}> 文章也翻译并写小结 · 更改后重新预览</span></label></p>` : ""}
     <p>节目任务 ${episodes} 个 · 剩余任务额度 ${esc(plan.remaining)} 次</p>
+    ${ownModel(plan) ? callText(plan) : ""}
     ${ignore.length + restore.length ? `<p>${count ? "同时保存：" : ""}忽略 ${ignore.length} 条 · 恢复 ${restore.length} 条</p>` : ""}
     ${episodes ? `<p>${ownModel(plan) ? "翻译和小结由你选的模型完成，费用由模型服务商向你收取" : "模型费用 0"} · 不上传本机音频。优先使用字幕。</p>` : ""}
     ${audioEligible ? `<p><label><span><input type="checkbox" id="allow-audio" ${plan.allowAudio ? "checked" : ""}> 无字幕时允许转写 · 更改后重新预览</span></label></p>${
@@ -4450,12 +4452,21 @@ function jobFailure(error) {
     model_refused: "文稿已保留。模型服务拒绝了请求，请在「我的」检查模型名称和地址。",
     model_answer: "文稿已保留。模型的回答不合格，可以重试或换一个模型。",
     model_down: "文稿已保留。模型服务连不上，请稍后重试。",
+    model_slow: "文稿已保留。模型太久没有答完，没有重发，以免重复计费。可以重试。",
+    call_limit: "文稿已保留。模型请求已到确认时的次数，没有再发。重试会先告诉你还要发多少次。",
     asr_missing: "服务器没有安装转写模型，请联系管理员。",
     audio_unavailable: "没有取到完整的音频，或节目超过 10 小时。",
     no_speech: "音频里没有识别到说话声。",
     interrupted: "服务中断，可重试当前步骤。",
     unavailable: "连接超时或服务不可用，请检查网络后重试。",
     stage_failed: "当前步骤失败，请检查服务后重试。" })[error] ?? error;
+}
+
+function callText(plan) {
+  if (!Number.isSafeInteger(plan.mostCalls)) return "";
+  const money = typeof plan.usd === "number" ? `约 $${plan.usd}，最多约 $${plan.mostUsd}` : "这个模型没有价格资料";
+  const unknown = plan.unknownLengths > 0 ? ` ${plan.unknownLengths} 期不知道时长，按两小时算。` : "";
+  return `<p>模型请求约 ${plan.calls} 次，最多 ${plan.mostCalls} 次，到了就停；${money}。${esc(unknown)}</p>`;
 }
 
 function showJob(job) {
@@ -4515,6 +4526,7 @@ async function prepareRetry(id, operation = "retry") {
       ${again ? "<p>适合字幕语言不对或内容残缺的节目。取到新字幕后会替换现在的整理稿和小结，旧稿上的划线和批注不会带过来。没有取到时，旧稿会恢复。整理期间，这期节目暂时不在书架上。</p>" : ""}
       ${showModel(caps.episodeTerms) ? `<p>由 ${esc(shownModel)} 翻译和写小结，费用由模型服务商向你收取。</p>` :
         again && job.summary ? "<p>现在没有选模型，取到新字幕后只有文字稿，旧的小结和译文会去掉。</p>" : ""}
+      ${!again && job.mostCalls ? `<p>最多发 ${job.mostCalls} 次模型请求，到了就停。</p>` : ""}
       <p>${known ? `当前剩余额度 ${caps.remaining} 次。${again ? "重新取字幕" : "重试"}会消耗 1 次额度。` : "当前剩余额度无法确认，请稍后再试。"}</p>`,
       button("返回任务", canJobAction("status", job) ? "job" : "back-job", id) +
       button(again ? "重新取字幕" : "确认重试", operation, id, "primary", !known || caps.remaining === 0));

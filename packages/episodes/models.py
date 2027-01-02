@@ -97,11 +97,13 @@ def _usage(content):
         return None
 
 
-def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once=False, end=None, used=None, most=None):
+def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once=False, end=None, used=None, most=None, spend=None):
     """One answer as text. Waits and asks again when the provider is busy.
 
     `used` is told how many tokens the provider counted, in and out, and its bill, or None when it does not say.
     `most` is the highest price for a million tokens, in and out. OpenRouter passes over whoever asks for more.
+
+    `spend` is called before every request that goes out, and raises when no more may be sent.
 
     With `once`, a request that was sent and not answered is not repeated, because it may be billed again.
     After `end`, on the monotonic clock, nobody waits any more, so nothing is sent shortly before it."""
@@ -119,6 +121,8 @@ def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once
         if most and provider == "openrouter":
             asked["provider"] = {"max_price": {"prompt": most[0], "completion": most[1], "request": 0}}
         body = json.dumps(asked, ensure_ascii=False).encode()
+        if spend:
+            spend()
         try:
             status, answered, content = (post(address(choice), headers, body) if post else _post(address(choice), headers, body, left))
         except ValueError:
