@@ -200,6 +200,17 @@ class SubscriptionTest {
         assertTrue(item.category == "信息" && item.source == "海边 & 书房" && item.summary!!.startsWith("这是正文里的一句话。"))
     }
 
+    @Test fun aSourceUpdatedByHandIsAskedOnlyOnItsOwn() = runTest {
+        val session = opened()
+        val feeds = session.subscribed()
+        val id = feeds.state.value.feeds.single().id
+        val feed = feeds.state.value.feeds.single()
+        feeds.change(id, feed.title, feed.kind, feed.group, feed.skipsShorts, manual = true)
+        assertTrue(feeds.state.value.feeds.single().manual)
+        feeds.checkIfDue(session.now() + 7_200)
+        assertEquals(2, session.titles().size)
+    }
+
     @Test fun aShowThatMovesBringsNothingTwice() = runTest {
         val session = opened()
         fun show(host: String) = "<rss><channel><title>电台</title>" + listOf(3, 2, 1).joinToString("") {

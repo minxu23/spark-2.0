@@ -376,10 +376,10 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         session.work { ask(state.value.feeds.filter { it.checked == null }.map { it.id }.toSet()) }
     }
 
-    suspend fun change(id: String, title: String, kind: String, group: String, skipsShorts: Boolean, paused: Boolean? = null) = withContext(NonCancellable) {
+    suspend fun change(id: String, title: String, kind: String, group: String, skipsShorts: Boolean, paused: Boolean? = null, manual: Boolean? = null) = withContext(NonCancellable) {
         val old = feed(id) ?: return@withContext
         val name = title.trim().firstPoints(TITLE).ifEmpty { old.title }
-        if (!save(old.copy(title = name, kind = if (kind in Feed.KINDS) kind else old.kind, group = group.trim(), skipsShorts = skipsShorts, paused = paused ?: old.paused))) return@withContext
+        if (!save(old.copy(title = name, kind = if (kind in Feed.KINDS) kind else old.kind, group = group.trim(), skipsShorts = skipsShorts, paused = paused ?: old.paused, manual = manual ?: old.manual))) return@withContext
         try { follow() } catch (problem: LocalLibrary.Problem) { _state.update { it.copy(problem = problem.words) } }
         val folded = session.openLibrary()?.folded
         if (folded != null && old.title in folded.names.value) {
@@ -423,7 +423,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         if (round == null && open() && hasBacklog()) ask(emptySet())
         // A round that is going on asks them, or was stopped on purpose.
         if (round != null || isRecent(stopped) || !open() || !state.value.isAutomatic || round != null) return
-        val due = state.value.feeds.filter { !it.paused && !isRecent(it.attempted) && !isRecent(tried[it.id]) }.map { it.id }.toSet()
+        val due = state.value.feeds.filter { !it.paused && !it.manual && !isRecent(it.attempted) && !isRecent(tried[it.id]) }.map { it.id }.toSet()
         if (due.isEmpty()) return
         val (times, last) = disk { begun() }
         if (round != null) return
@@ -528,7 +528,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
 
     private suspend fun run(ids: Set<String>, round: Round) {
         val shelved = shelveBacklog()
-        val asked = state.value.feeds.filter { !it.paused && it.id in ids }
+        val asked = state.value.feeds.filter { !it.paused && it.id in ids && (!it.manual || ids.size == 1) }
         if (asked.isEmpty()) {
             if (shelved > 0) withContext(NonCancellable) {
                 tell(summary(shelved, 0, emptyList(), 1))

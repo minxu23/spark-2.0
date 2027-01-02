@@ -51,6 +51,8 @@ data class Feed internal constructor(
     /** The marks of what was taken or left out. */
     internal val seen: List<String> = emptyList(),
     val paused: Boolean = false,
+    /** Asked only when the person asks this one source, neither on opening nor with the others. */
+    val manual: Boolean = false,
     internal val pending: List<FeedItem> = emptyList(),
     /** Last completed playlist check, in Unix seconds. */
     internal val wholeAt: Long? = null,
