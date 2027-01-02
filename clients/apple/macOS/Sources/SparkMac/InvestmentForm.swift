@@ -682,7 +682,7 @@ enum InvestmentHistory {
             return items.compactMap(\.string).map { project.label(type + ":" + $0) }.joined(separator: "、")
         case .object:
             if key == "rule" { return InvestmentLabel.rule(record, in: project) }
-            if key == "feed" { return "SEC " + value.text("tag") + "，" + value.text("filed") + " 申报" }
+            if key == "feed" { return "SEC " + value.text("tag") + "，" + value.text("filed") + "申报" }
             if key == "limits" { return "\(value["rounds"]?.integer ?? 1)轮，\(value["minutes"]?.integer ?? 0)分钟，$" + value.text("cost") }
             if key == "sensitivity" {
                 return ["row", "column"].map { side in InvestmentLabel.input(value.text(side), method: record.text("method")) + " " + value.strings(side + "s").map { InvestmentLabel.input(value.text(side), value: $0) }.joined(separator: "、") }.joined(separator: "，")

@@ -138,7 +138,7 @@ struct PublicDirectoryView: View {
     private func status(_ source: PublicDirectory.Source) -> String {
         let kind = PublicDirectory.kindName(source.kind) + " · "
         guard source.active else { return kind + "已从目录移除，不再更新" }
-        return kind + (source.checked > 0 ? "检查于 " + day(source.checked) : "尚未检查")
+        return kind + (source.checked > 0 ? "检查于" + day(source.checked) : "尚未检查")
             + (source.error.isEmpty ? "" : " · 最近检查失败")
     }
 
@@ -150,7 +150,7 @@ struct PublicDirectoryView: View {
             ForEach(directory.review ?? []) { entry in
                 line {
                     Text(verbatim: entry.name).font(.system(size: 14, weight: .semibold))
-                    detail(PublicDirectory.kindName(entry.kind) + " · 建议于 " + day(entry.created))
+                    detail(PublicDirectory.kindName(entry.kind) + " · 建议于" + day(entry.created))
                     detail(entry.url).textSelection(.enabled)
                     if !entry.note.isEmpty { detail(entry.note) }
                 } actions: {

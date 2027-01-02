@@ -135,7 +135,7 @@ struct InvestmentPreviews: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(preview.text("title")).fontWeight(.semibold)
-                    Text(InvestmentLabel.period(preview.data?["period"]) + "　保存于 " + InvestmentLabel.date(preview.at, in: context.zone)).foregroundStyle(Theme.muted)
+                    Text(InvestmentLabel.period(preview.data?["period"]) + "　保存于" + InvestmentLabel.date(preview.at, in: context.zone)).foregroundStyle(Theme.muted)
                     Spacer()
                     InvestmentRecordMenu(context: context, record: preview)
                 }
@@ -160,7 +160,7 @@ struct InvestmentPreviews: View {
                                 }.frame(width: 120, alignment: .leading)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item["expected"]?.string.map { InvestmentLabel.amount($0, metric) } ?? "—")
-                                    if let gap = row.expected { note("实际 " + InvestmentLabel.change(gap.change, gap.ratio, metric)) }
+                                    if let gap = row.expected { note("实际" + InvestmentLabel.change(gap.change, gap.ratio, metric)) }
                                 }.frame(width: 130, alignment: .leading)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(InvestmentLabel.known(row.actual, metric)).fontWeight(.semibold)
@@ -187,9 +187,9 @@ struct InvestmentPreviews: View {
 
     private func guidance(_ item: InvestmentValue, _ metric: InvestmentRecord?) -> String {
         switch (item["low"]?.string, item["high"]?.string) {
-        case (let low?, let high?): low == high ? InvestmentLabel.amount(low, metric) : low + " 到 " + InvestmentLabel.amount(high, metric)
-        case (let low?, nil): "不低于 " + InvestmentLabel.amount(low, metric)
-        case (nil, let high?): "不高于 " + InvestmentLabel.amount(high, metric)
+        case (let low?, let high?): low == high ? InvestmentLabel.amount(low, metric) : low + "到" + InvestmentLabel.amount(high, metric)
+        case (let low?, nil): "不低于" + InvestmentLabel.amount(low, metric)
+        case (nil, let high?): "不高于" + InvestmentLabel.amount(high, metric)
         default: "—"
         }
     }
@@ -197,8 +197,8 @@ struct InvestmentPreviews: View {
     private func cell(_ known: InvestmentKnown, _ metric: InvestmentRecord?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(InvestmentLabel.known(known, metric))
-            if let change = known.change { note("实际 " + InvestmentLabel.change(change, known.ratio, metric)) }
-            if let revised = known.revised { note("公司后来更新为 " + InvestmentLabel.amount(revised, metric), strong: true) }
+            if let change = known.change { note("实际" + InvestmentLabel.change(change, known.ratio, metric)) }
+            if let revised = known.revised { note("公司后来更新为" + InvestmentLabel.amount(revised, metric), strong: true) }
         }.frame(width: 130, alignment: .leading)
     }
 }
@@ -328,7 +328,7 @@ struct InvestmentPlan: View {
                         Text(metric.map(project.label) ?? "指标").frame(width: 120, alignment: .leading)
                         Text(InvestmentLabel.period(row.period)).frame(width: 130, alignment: .leading)
                         Text((row.approved ? "批准时 " : "计划 ") + InvestmentLabel.known(row.plan, metric)).frame(width: 150, alignment: .leading)
-                        Text("实际 " + InvestmentLabel.known(row.actual, metric)).fontWeight(.medium).frame(width: 150, alignment: .leading)
+                        Text("实际" + InvestmentLabel.known(row.actual, metric)).fontWeight(.medium).frame(width: 150, alignment: .leading)
                         Text(InvestmentLabel.change(row.difference?.change, row.difference?.ratio, metric)).foregroundStyle(Theme.muted)
                         Spacer()
                         if let variance { InvestmentRecordMenu(context: context, record: variance) }

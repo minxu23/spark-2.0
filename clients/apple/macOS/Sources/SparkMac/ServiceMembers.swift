@@ -422,12 +422,12 @@ private struct ServiceMembershipPage: View {
             Text("恢复后，新主凭据接替旧凭据，原私人空间保留。原有设备与共享授权仍须重新建立。")
                 .foregroundStyle(Theme.muted)
         case .unpair(let device):
-            detailBox(device.label + (device.expires.map { "\n设备凭据有效至 " + date($0) } ?? ""))
+            detailBox(device.label + (device.expires.map { "\n设备凭据有效至" + date($0) } ?? ""))
             Text("当前服务提供设备授权信息。同步差异、冲突和传输回执尚不可用。").foregroundStyle(Theme.muted)
             Text("解除配对只影响这台设备，账号和其他设备仍可访问。").foregroundStyle(Theme.muted)
         case .withdraw(let invitation):
             let target = invitation.recoveryMember.map { "\n恢复对象：" + $0 } ?? ""
-            detailBox(invitation.title + target + "\n有效至 " + date(invitation.expires))
+            detailBox(invitation.title + target + "\n有效至" + date(invitation.expires))
             Text("撤回后，尚未接受的邀请无法再兑换。").foregroundStyle(Theme.muted)
         case .cancelPair:
             Text("撤销后，尚未兑换的设备配对码会立即失效。")

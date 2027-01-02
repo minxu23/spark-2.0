@@ -282,7 +282,7 @@ globalThis.createInvestmentReviews = page => {
       return `${label("round:" + id)}：${record("round", id)?.data.cancelled ?? ""}。取消前有${now.submitted}人提交过意见，内容没有公开。`;
     }));
     add("引用的材料", [...used].map(id => project().materials.find(item => item.id === id)).map(item =>
-      [item.title, item.published && "发布于 " + item.published.slice(0, 10), "放入于 " + page.day(item.added), "版本" + item.digest.slice(0, 8), item.origin].filter(Boolean).join("　")));
+      [item.title, item.published && "发布于" + item.published.slice(0, 10), "放入于" + page.day(item.added), "版本" + item.digest.slice(0, 8), item.origin].filter(Boolean).join("　")));
     if (parts?.changes) {
       const { fields, records, added, removed } = parts.changes, names = Object.fromEntries(page.forms.memo.map(([name, text]) => [name, text]));
       add("和上一版相比", [fields.length && "改写了：" + fields.map(name => names[name]).join("、"),

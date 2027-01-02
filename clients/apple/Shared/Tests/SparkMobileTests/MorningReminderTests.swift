@@ -57,13 +57,18 @@ struct MorningReminderTests {
 
     @Test func saysWhenItReminds() {
         var settings = MorningPreferences()
-        #expect(settings.reminderWords == "每日 07:30 提醒。")
+        #expect(settings.reminderWords == "每日07:30提醒。")
         settings.frequency = "每周"
-        #expect(settings.reminderWords == "每周一 07:30 提醒。")
+        #expect(settings.reminderWords == "每周一07:30提醒。")
         settings.endQuiet = Calendar.current.date(bySettingHour: 8, minute: 0, second: 0, of: .now)!
         #expect(settings.reminderWords.contains("免打扰"))
         settings.frequency = "手动"
         #expect(settings.reminderWords.contains("手动"))
         #expect(!settings.reminder)
     }
+}
+
+@Test func aSpanWrittenEitherWayIsRead() {
+    #expect(ReviewLead.zhSpan("2026-06-05到2026-10-27") == "2026年6月5日至2026年10月27日")
+    #expect(ReviewLead.zhSpan("2026-06-05 到 2026-10-27") == "2026年6月5日至2026年10月27日")
 }

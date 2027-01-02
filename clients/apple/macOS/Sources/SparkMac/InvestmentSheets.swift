@@ -184,8 +184,8 @@ struct InvestmentReader: View {
         InvestmentFrame(material?.title ?? "材料", width: 680) {
             if let material, let text = workspace.research.text(entry.id, material) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text([material.published.isEmpty ? "发布日期未记录" : "发布 " + material.published,
-                          "放入 " + InvestmentLabel.date(material.added, in: entry.project.info.zone)].joined(separator: "　·　")).foregroundStyle(Theme.muted)
+                    Text([material.published.isEmpty ? "发布日期未记录" : "发布" + material.published,
+                          "放入" + InvestmentLabel.date(material.added, in: entry.project.info.zone)].joined(separator: "　·　")).foregroundStyle(Theme.muted)
                     if let original { Text(original.note).foregroundStyle(original.isSame ? Theme.muted : Theme.gold) }
                     if let url = Workspace.webURL(material.origin) { Link("打开来源网页", destination: url).foregroundStyle(Theme.accent) }
                     if case .same(let article, let part) = original {
@@ -739,8 +739,8 @@ private struct InvestmentExcerptSheet: View {
         let material = entry.project.materials[evidence.text("material")]
         InvestmentFrame("摘录") {
             Text(material?.title ?? InvestmentLabel.unseen).font(.headline)
-            Text([material.flatMap { $0.published.isEmpty ? nil : "发布 " + $0.published }, InvestmentLabel.position(evidence.data?["position"]),
-                  material.map { "原文于 " + InvestmentLabel.date($0.withdrawn, in: entry.project.info.zone) + " 撤回，只保留这一段" }].compactMap { $0 }.joined(separator: "　·　"))
+            Text([material.flatMap { $0.published.isEmpty ? nil : "发布" + $0.published }, InvestmentLabel.position(evidence.data?["position"]),
+                  material.map { "原文于" + InvestmentLabel.date($0.withdrawn, in: entry.project.info.zone) + "撤回，只保留这一段" }].compactMap { $0 }.joined(separator: "　·　"))
                 .font(.caption).foregroundStyle(Theme.muted)
             Text(InvestmentPassage.shown(entry.project.excerpt(evidence) ?? "")).lineSpacing(4).textSelection(.enabled)
             if let note = evidence.data?["note"]?.string { Text("说明：" + note).foregroundStyle(Theme.muted) }

@@ -46,7 +46,7 @@ struct MediaArtwork: View {
         let visible = permanent || hovered || pressed
         SquareCover(title: title, size: label?.size ?? (title.count > 12 ? 18 : title.count > 7 ? 20 : 24),
                     index: index, color: Color(uiColor: UIColor(hex: rgb)),
-                    year: meeting ? (source.year.isEmpty ? "年份未知" : source.year + " 年") : nil, revealed: visible)
+                    year: meeting ? (source.year.isEmpty ? "年份未知" : source.year + "年") : nil, revealed: visible)
             .aspectRatio(1, contentMode: .fit)
             .animation(still ? nil : .easeOut(duration: 0.15), value: visible)
             .onHover { hovered = $0 }

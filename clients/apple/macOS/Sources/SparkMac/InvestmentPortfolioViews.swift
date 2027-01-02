@@ -94,7 +94,7 @@ struct InvestmentPortfolioPage: View {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text([item.name, item.code].filter { !$0.isEmpty }.joined(separator: "　")).fontWeight(.medium)
-                    Text("\(item.quantity) × " + (item.price.isEmpty ? "成本 " + item.cost : item.price) + " " + item.currency + (item.priced.isEmpty ? "" : "　·　" + item.priced))
+                    Text("\(item.quantity) × " + (item.price.isEmpty ? "成本" + item.cost : item.price) + " " + item.currency + (item.priced.isEmpty ? "" : "　·　" + item.priced))
                         .font(.caption).foregroundStyle(Theme.muted)
                 }
                 if let linked { Button(linked.project.info.name) { workspace.open(project: linked.id) }.buttonStyle(.link).lineLimit(1).foregroundStyle(Theme.accent) }

@@ -120,7 +120,7 @@ struct ShowSummary: Sendable {
         if let first = days.first, let last = days.last, let from = Self.date(first), let to = Self.date(last) {
             span = Int(to.timeIntervalSince(from) / 86400)
         }
-        let text = span >= 365 ? "，跨度约 " + String(format: "%.1f", Double(span) / 365) + "年" : span >= 60 ? "，跨度约\(Int((Double(span) / 30).rounded()))个月" : ""
+        let text = span >= 365 ? "，跨度约" + String(format: "%.1f", Double(span) / 365) + "年" : span >= 60 ? "，跨度约\(Int((Double(span) / 30).rounded()))个月" : ""
         if material.count <= 15, span <= 365 { return ("2-4", "3-8", "3-6", "", text) }
         if material.count <= 50, span <= 730 { return ("3-5", "6-12", "4-8", "节目跨度较长时，说明前后关注重心的变化。", text) }
         return ("4-6", "10-16", "5-10", "这个节目期数多、延续时间长：按时间说明关注重心怎么演变（大致分几个阶段，各阶段的代表期数）。", text)

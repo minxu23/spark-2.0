@@ -189,7 +189,7 @@ globalThis.createInvestmentAnalysis = page => {
 
   function item(type, value, method) {
     if (type === "investigation") return `${value.question}（${word("step", value.state)}）`;
-    if (value.metric) return [metricName(value.metric), value.low && "下限 " + value.low, value.high && "上限 " + value.high, value.expected && "预期 " + value.expected, value.guidance, value.question].filter(Boolean).join(" ");
+    if (value.metric) return [metricName(value.metric), value.low && "下限" + value.low, value.high && "上限" + value.high, value.expected && "预期" + value.expected, value.guidance, value.question].filter(Boolean).join(" ");
     if (value.changes) return `${value.name}（${value.changes.map(entry => item(type, entry, method)).join("，")}）`;
     if (value.multiple) return `${value.name} ${value.multiple}倍`;
     if (!value.key) return value.name ?? "";
@@ -227,7 +227,7 @@ globalThis.createInvestmentAnalysis = page => {
         + (value.revised ? `<br><small class="inv-alert">公司后来更新为${esc(page.amount(value.revised, metric(id)))}</small>` : "");
       const guide = ({ low, high, metric: id }) => {
         const amount = value => page.amount(value, metric(id));
-        return low && high ? (low === high ? amount(low) : `${low}到${amount(high)}`) : low ? "不低于 " + amount(low) : high ? "不高于 " + amount(high) : "—";
+        return low && high ? (low === high ? amount(low) : `${low}到${amount(high)}`) : low ? "不低于" + amount(low) : high ? "不高于" + amount(high) : "—";
       };
       return `<article class="inv-item"><div class="inv-line"><strong>${esc(title)}</strong><span class="muted">${esc(`${page.periodName(period)}　保存于${page.moment(entry.at)}`)}</span>${menu(entry)}</div>
         ${note ? `<p class="inv-prose">${esc(note)}</p>` : ""}

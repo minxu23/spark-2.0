@@ -558,7 +558,7 @@ globalThis.createInvestment = host => {
 
   function renderTracks() {
     return heading("跟踪的来源", editable() ? button("添加来源", "inv-track") : "") + (project.tracks.length ? project.tracks.map(item => `<div class="inv-item inv-line">
-      <span><strong>${esc(item.name || "来源")}</strong><br><small>${esc(item.keywords.length ? "关键词：" + item.keywords.join("、") : "全部条目")} · ${item.checked ? "最后成功检查 " + esc(moment(item.checked)) : "尚未成功检查"}${item.interval ? "" : " · 仅手动检查"}</small></span>
+      <span><strong>${esc(item.name || "来源")}</strong><br><small>${esc(item.keywords.length ? "关键词：" + item.keywords.join("、") : "全部条目")} · ${item.checked ? "最后成功检查" + esc(moment(item.checked)) : "尚未成功检查"}${item.interval ? "" : " · 仅手动检查"}</small></span>
       ${item.gap ? chip(word("gap", item.gap), true) : ""}
       ${editable() && (item.mine || isLead()) ? `<div class="actions">${item.mine ? button("关键词", "inv-track", item.source) : ""}${button("停止跟踪", "inv-untrack", item.source)}</div>` : ""}</div>`).join("")
       : nothing("还没有跟踪来源。可以从你的私人订阅里选择。"));
@@ -622,8 +622,8 @@ globalThis.createInvestment = host => {
       ${groups.some(([name]) => name) ? `<div class="inv-filter" role="group" aria-label="按分类筛选材料">${filter(null, "全部", items.length)}${groups.map(([name, title]) => filter(name, title, count(name))).join("")}</div>` : ""}
       ${items.filter(item => chosen === null || (item.category ?? "") === chosen).map(item => {
         const mine = item.owner === me(), usable = !item.withdrawn && item.readable !== false;
-        return `<div class="inv-item inv-line"><span><strong>${esc(item.title)}</strong><br><small>${esc([categories[item.category], item.kind === "manual" ? "手工摘录，尚未核对原文" : "", item.published && "发布于 " + item.published,
-          "放入于 " + day(item.added, zone()), person(item.owner), "模型：" + word("model", item.model), item.export ? "可导出" : "不可导出", reviews.audienceText(item), state[item.original] ?? ""].filter(Boolean).join(" · "))}</small></span>
+        return `<div class="inv-item inv-line"><span><strong>${esc(item.title)}</strong><br><small>${esc([categories[item.category], item.kind === "manual" ? "手工摘录，尚未核对原文" : "", item.published && "发布于" + item.published,
+          "放入于" + day(item.added, zone()), person(item.owner), "模型：" + word("model", item.model), item.export ? "可导出" : "不可导出", reviews.audienceText(item), state[item.original] ?? ""].filter(Boolean).join(" · "))}</small></span>
           ${usable ? "" : chip(item.withdrawn ? "材料已撤回" : "引用的材料已撤回")}
           ${past || item.withdrawn ? "" : `<div class="actions">${usable ? button("查看", "inv-material", item.id) : ""}
             ${mine && editable() ? button(canCategorize() ? "分类与授权" : "授权", "inv-permission", item.id) : ""}${mine || isLead() ? button("撤回", "inv-withdraw", item.id) : ""}</div>`}</div>`;
@@ -1243,7 +1243,7 @@ globalThis.createInvestment = host => {
       const quoted = position => at && (at.page ? position.page === at.page : position.section === at.section && position.paragraph >= at.paragraph && position.paragraph <= (at.through ?? at.paragraph));
       const state = { same: "原文与放入时一致", changed: "原文已更新。这里显示放入时的版本。", missing: "原文已移动或删除。这里显示放入时的版本。" };
       const items = blocks(text, item.kind);
-      modal(item.title, `<div class="reader-shell"><p class="muted">${esc([item.kind === "manual" ? "手工摘录，尚未核对原文" : state[item.original] ?? "放入项目时的版本", item.published && "发布于 " + item.published, "放入于 " + day(item.added, zone())].filter(Boolean).join(" · "))}</p>
+      modal(item.title, `<div class="reader-shell"><p class="muted">${esc([item.kind === "manual" ? "手工摘录，尚未核对原文" : state[item.original] ?? "放入项目时的版本", item.published && "发布于" + item.published, "放入于" + day(item.added, zone())].filter(Boolean).join(" · "))}</p>
         ${item.origin ? `<p>${host.link(item.origin, "打开原始链接")}</p>` : ""}
         <div id="reader-scroll" tabindex="0" role="region" aria-label="材料正文">${items.map(({ position, content }, index) => `<div class="inv-passage${quoted(position) ? " review-focus" : ""}">
           ${position.page ? `<small>第${position.page}页</small>` : ""}<p class="reader-text">${esc(content)}</p>
@@ -1291,7 +1291,7 @@ globalThis.createInvestment = host => {
 
   function showExcerpt(id) {
     const evidence = record("evidence", id), item = material(evidence.data.material);
-    modal("摘录", `<h3>${esc(item.title)}</h3><p class="muted">${esc([item.published && "发布于 " + item.published, positionText(evidence.data.position), `原文于 ${day(item.withdrawn, zone())} 撤回，只保留这一段`].filter(Boolean).join(" · "))}</p>
+    modal("摘录", `<h3>${esc(item.title)}</h3><p class="muted">${esc([item.published && "发布于" + item.published, positionText(evidence.data.position), `原文于${day(item.withdrawn, zone())}撤回，只保留这一段`].filter(Boolean).join(" · "))}</p>
       <p class="reader-text">${esc(excerpt(evidence))}</p>${evidence.data.note ? `<p class="muted">说明：${esc(evidence.data.note)}</p>` : ""}`);
   }
 

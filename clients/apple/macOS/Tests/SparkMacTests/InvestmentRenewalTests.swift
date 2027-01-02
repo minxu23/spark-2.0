@@ -243,7 +243,7 @@ struct InvestmentRenewalTests {
         #expect(passed.map(\.name) == ["封装产线投资", "海外工厂"])
         let first = try #require(passed.first)
         #expect(first.due && first.archived && first.corrections == ["其实有两家客户"] && first.outcome == nil)
-        #expect(InvestmentPassedList.schedule(first) == "应在 2026-09-30 回看。项目已归档，先恢复才能记录")
+        #expect(InvestmentPassedList.schedule(first) == "应在2026-09-30回看。项目已归档，先恢复才能记录")
         #expect(InvestmentPassedList.schedule(passed[1]) == "没有定回看日期")
     }
 

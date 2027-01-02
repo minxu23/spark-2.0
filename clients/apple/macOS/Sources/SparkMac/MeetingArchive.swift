@@ -12,7 +12,7 @@ extension ShelfPage {
                     ScrollView(.horizontal) {
                         HStack {
                             ForEach(index.years, id: \.self) { year in
-                                link(year.isEmpty ? "年份未知" : year + " 年") {
+                                link(year.isEmpty ? "年份未知" : year + "年") {
                                     proxy.scrollTo("year:" + year, anchor: .top)
                                 }
                             }
@@ -32,7 +32,7 @@ extension ShelfPage {
                             Text("按年份浏览").fontWeight(.semibold)
                             ScrollView {
                                 ForEach(index.years, id: \.self) { year in
-                                    railItem(year.isEmpty ? "年份未知" : year + " 年", grouped[year]?.count ?? 0, on: false) {
+                                    railItem(year.isEmpty ? "年份未知" : year + "年", grouped[year]?.count ?? 0, on: false) {
                                         proxy.scrollTo("year:" + year, anchor: .top)
                                     }
                                 }

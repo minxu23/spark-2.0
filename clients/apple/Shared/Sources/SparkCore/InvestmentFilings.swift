@@ -291,7 +291,7 @@ public enum InvestmentFilings {
                                          "form": .text(figure.form), "accession": .text(figure.accession), "filed": .text(figure.filed), "retrieved": .int(now)]
             var data: InvestmentValue = ["metric": .text(metric), "period": figure.period, "kind": "actual", "value": .text(figure.value),
                                          "confirmed": .bool(confirmed), "feed": feed]
-            if let first = figure.first { data = data.setting("note", .text("首次申报为 " + first + "，后来重述。")) }
+            if let first = figure.first { data = data.setting("note", .text("首次申报为" + first + "，后来重述。")) }
             guard let old = known.first(where: { InvestmentPeriod($0.data?["period"]) == InvestmentPeriod(figure.period) }) else {
                 let id = "sec-" + InvestmentText.digest(metric + (InvestmentPeriod(figure.period)?.key ?? "")).prefix(24)
                 result.changes.append(.init("observation", id, base: project.versions("observation", id).last?.rev ?? 0, data))

@@ -107,7 +107,7 @@ enum InvestmentLabel {
     static func rule(_ condition: InvestmentRecord, in project: InvestmentProject) -> String {
         guard let rule = condition.data?["rule"] else { return "由责任人判断" }
         if condition.text("kind") == "count" {
-            return "需要 " + String(rule["needed"]?.integer ?? 0) + " " + (rule["unit"]?.string ?? "份") + "有效证据"
+            return "需要" + String(rule["needed"]?.integer ?? 0) + " " + (rule["unit"]?.string ?? "份") + "有效证据"
         }
         let metric = project.record("metric", rule.text("metric"))
         let count = rule["periods"]?.integer ?? 1

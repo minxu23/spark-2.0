@@ -19,7 +19,7 @@ struct MeetingCover: View {
         let color = Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255,
                           blue: Double(rgb & 255) / 255)
         return SquareCover(title: title.text, size: title.size, index: index, color: color,
-                           year: year.isEmpty ? "年份未知" : year + " 年", revealed: permanent || hovered || focused)
+                           year: year.isEmpty ? "年份未知" : year + "年", revealed: permanent || hovered || focused)
     }
 
     var body: some View {

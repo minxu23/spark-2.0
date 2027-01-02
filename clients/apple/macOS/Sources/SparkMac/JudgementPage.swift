@@ -115,7 +115,7 @@ struct JudgementPage<Notices: View>: View {
             Text(thesis.text("statement")).font(.system(size: 27, weight: .bold)).lineSpacing(7)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled).padding(.top, 4)
                 .accessibilityAddTraits(.isHeader)
-            PageStatus(text: ([InvestmentLabel.value("status", thesis.text("status")), "上次确认 " + InvestmentLabel.date(thesis.at, in: context.zone)]
+            PageStatus(text: ([InvestmentLabel.value("status", thesis.text("status")), "上次确认" + InvestmentLabel.date(thesis.at, in: context.zone)]
                 + [thesis.data?["nextReview"]?.string.map { "下次复核 " + $0 }].compactMap { $0 }).joined(separator: "，")) {
                 InvestmentRecordMenu(context: context, record: thesis)
             }.padding(.bottom, 10)

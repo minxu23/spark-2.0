@@ -188,7 +188,7 @@ struct InvestmentIntakeSheet: View {
     private func details(_ item: InvestmentIntake.Item) -> String {
         let folder = item.file.folders.dropFirst().joined(separator: "/"), date = intake.published(item)
         return [folder.isEmpty ? nil : folder, intake.sorts(item) && !item.categoryBasis.isEmpty ? "分类依据：" + item.categoryBasis : nil,
-                item.projectBasis.isEmpty ? nil : "项目依据：" + item.projectBasis, item.isMaterial && !date.isEmpty ? "发布 " + date : nil,
+                item.projectBasis.isEmpty ? nil : "项目依据：" + item.projectBasis, item.isMaterial && !date.isEmpty ? "发布" + date : nil,
                 InvestmentSources.isClosed(item.file.origin) ? "来源的条款不允许交给模型" : nil].compactMap { $0 }.joined(separator: "　·　")
     }
 

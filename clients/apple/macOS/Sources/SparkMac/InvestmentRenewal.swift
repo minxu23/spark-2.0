@@ -178,7 +178,7 @@ struct InvestmentPassedList: View {
 
     /// When to look back, or that nobody set a day.
     static func schedule(_ item: InvestmentStore.Passed) -> String {
-        let text = item.next.isEmpty ? (item.outcome == nil ? "没有定回看日期" : "已回看，没有定下次日期") : (item.due ? "应在 " : "下次在 ") + item.next + " 回看"
+        let text = item.next.isEmpty ? (item.outcome == nil ? "没有定回看日期" : "已回看，没有定下次日期") : (item.due ? "应在" : "下次在") + item.next + "回看"
         return text + (item.due && item.archived ? "。项目已归档，先恢复才能记录" : "")
     }
 

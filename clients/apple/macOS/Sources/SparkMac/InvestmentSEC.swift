@@ -314,7 +314,7 @@ struct InvestmentImportSheet: View {
                             Text(InvestmentLabel.period(figure.period)).frame(width: 130, alignment: .leading)
                             Text("截至" + figure.period.text("end")).foregroundStyle(Theme.muted)
                             Text(figure.value).monospacedDigit().fontWeight(.medium)
-                            Text(figure.form + "，" + figure.filed + " 申报" + (figure.first.map { "，首次申报为 " + $0 } ?? "")).foregroundStyle(Theme.muted)
+                            Text(figure.form + "，" + figure.filed + "申报" + (figure.first.map { "，首次申报为" + $0 } ?? "")).foregroundStyle(Theme.muted)
                         }.font(.callout)
                     }
                     switch merge.refusal {
@@ -341,7 +341,7 @@ struct InvestmentImportSheet: View {
         Text("不勾选时标为「未确认」，可以查看，但不参与条件和测算。").font(.caption).foregroundStyle(Theme.muted)
         let events = events(entry)
         ForEach(events.filter { $0.data?.text("status") == "occurred" }, id: \.id) { event in
-            Text("日历里的「" + (entry.project.record("event", event.id)?.text("title") ?? "") + "」会改为已在 " + (event.data?.text("date") ?? "") + " 发布。").font(.callout)
+            Text("日历里的「" + (entry.project.record("event", event.id)?.text("title") ?? "") + "」会改为已在" + (event.data?.text("date") ?? "") + "发布。").font(.callout)
         }
         if let next = events.last(where: { $0.data?.text("status") == "expected" }) {
             Toggle("把下次财报的预计日期 " + (next.data?.text("date") ?? "") + " 加入日历", isOn: $calendar)

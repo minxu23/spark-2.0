@@ -26,7 +26,7 @@ struct InvestmentDrafts: View {
                                 let mine = InvestmentRecord(type: change.type, id: change.id, rev: change.base + 1, at: 0, author: entry.me, seq: 0, data: data)
                                 ForEach(InvestmentHistory.differences(mine, current, in: entry), id: \.self) { Text($0).font(.callout).textSelection(.enabled) }
                                 if draft.conflict, let current, current.rev != change.base {
-                                    Text(entry.name(current.author) + "在 " + InvestmentLabel.date(current.at, in: entry.project.info.zone) + " 改过这一条，现在是：")
+                                    Text(entry.name(current.author) + "在" + InvestmentLabel.date(current.at, in: entry.project.info.zone) + "改过这一条，现在是：")
                                         .font(.callout).foregroundStyle(Theme.gold)
                                     ForEach(InvestmentHistory.differences(current, mine, in: entry), id: \.self) { Text($0).font(.callout).textSelection(.enabled) }
                                 }
@@ -82,7 +82,7 @@ struct InvestmentTrackingLine: View {
     let zone: TimeZone
     var body: some View {
         Text([item.track.keywords.isEmpty ? "全部条目" : "关键词：" + item.track.keywords.joined(separator: "、"),
-              item.checked == 0 ? "尚未成功检查" : "最后成功检查 " + InvestmentLabel.date(item.checked, in: zone),
+              item.checked == 0 ? "尚未成功检查" : "最后成功检查" + InvestmentLabel.date(item.checked, in: zone),
               item.interval == 0 ? "仅手动检查" : nil].compactMap { $0 }.joined(separator: "　·　"))
             .font(.caption).foregroundStyle(Theme.muted)
     }

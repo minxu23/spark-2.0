@@ -796,7 +796,7 @@ private struct InvestmentMaterials: View {
                     Text([context.entry.sorts ? InvestmentSorting.name(material.category) : nil,
                           material.kind == "manual" ? "手工录入，尚未核对原文" : InvestmentLabel.value("kind", material.kind),
                           context.entry.shared ? "由" + context.entry.name(material.owner) + "放入" : nil,
-                          "放入 " + InvestmentLabel.date(material.added, in: context.zone), material.published.isEmpty ? nil : "发布 " + material.published,
+                          "放入" + InvestmentLabel.date(material.added, in: context.zone), material.published.isEmpty ? nil : "发布" + material.published,
                           "模型：" + InvestmentLabel.value("model", material.model.rawValue),
                           material.viewers.map { "只有部分参与人能看到：" + $0.map(context.entry.name).joined(separator: "、") }].compactMap { $0 }.joined(separator: "　·　"))
                         .font(.caption).foregroundStyle(Theme.muted)
@@ -991,7 +991,7 @@ private struct InvestmentReports: View {
                     if let memo = decision.data?["memo"]?.string.flatMap({ project.record("memo", $0) }) {
                         Button("依据的决策材料：" + memo.text("title")) { context.present(.memo(memo)) }.buttonStyle(.link).foregroundStyle(Theme.accent)
                     }
-                    if let number = decision.data?["external"]?.string { Text("外部审批编号 " + number).font(.callout) }
+                    if let number = decision.data?["external"]?.string { Text("外部审批编号" + number).font(.callout) }
                     ForEach(decisions.filter { $0.text("about") == decision.id }) { later in
                         Text(InvestmentLabel.value("kind", later.text("kind")) + "（" + InvestmentClock.day(later.at, in: context.zone) + "）：" + later.text("reason")
                              + (later.data?["cause"]?.string.map { "\n主要原因：" + InvestmentLabel.value("cause", $0) } ?? "")

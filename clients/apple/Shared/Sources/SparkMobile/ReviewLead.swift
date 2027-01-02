@@ -45,9 +45,11 @@ enum ReviewLead {
 
     /// 「2026-06-05 到 2026-10-27」→「2026年6月5日 至 2026年10月27日」；不是这个样子的部分原样留着
     static func zhSpan(_ span: String) -> String {
-        span.components(separatedBy: " 到 ").map { p in
-            p.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil ? zhCompact(p.replacingOccurrences(of: "-", with: "")) : p
-        }.joined(separator: " 至 ")
+        span.components(separatedBy: "到").map { part in
+            // A span written earlier has a space on both sides.
+            let p = part.trimmingCharacters(in: .whitespaces)
+            return p.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil ? zhCompact(p.replacingOccurrences(of: "-", with: "")) : p
+        }.joined(separator: "至")
     }
 
     static func topic(_ topic: String, count: Int, span: String, written: String) -> String {
