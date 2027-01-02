@@ -100,7 +100,7 @@ struct RowFacts: View {
             }
             .layoutPriority(1)
         }
-        .lettered(.meta).foregroundStyle(Color.tone(.muted))
+        .lettered(.meta).foregroundStyle(Color.tone(.muted)).tightDigits()
     }
 }
 
@@ -117,7 +117,7 @@ struct PlainRow: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(simplified: title).lettered(.title).fontWeight(isBold ? .bold : .semibold).foregroundStyle(Color.tone(.ink))
             // A reason may be long, so it is never cut.
-            if !detail.isEmpty { Text(simplified: detail).lettered(.meta).foregroundStyle(Color.tone(tone)).padding(.top, 6) }
+            if !detail.isEmpty { Text(simplified: detail).lettered(.meta).foregroundStyle(Color.tone(tone)).tightDigits().padding(.top, 6) }
         }
         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).contentShape(.rect)
         .accessibilityElement(children: .combine)

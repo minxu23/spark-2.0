@@ -1,3 +1,4 @@
+import SparkMobile
 import SwiftUI
 
 struct TodayEvent: Identifiable {
@@ -52,7 +53,7 @@ struct TodayEvents: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 14.5, weight: .semibold)).lineSpacing(4).lineLimit(3)
-                Text(date).font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                Text(date).font(.system(size: 12.5)).foregroundStyle(Theme.muted).tightDigits()
             }
             .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 8).padding(.bottom, 10).contentShape(Rectangle())

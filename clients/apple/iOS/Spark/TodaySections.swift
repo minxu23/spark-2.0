@@ -163,7 +163,7 @@ struct SectionTitle: View {
 
     @ViewBuilder private var plain: some View {
         let name = Text(title).lettered(.section).foregroundStyle(Color.tone(isAside ? .muted : .ink))
-        let more = Text(detail).lettered(.meta).foregroundStyle(Color.tone(.muted))
+        let more = Text(detail).lettered(.meta).foregroundStyle(Color.tone(.muted)).tightDigits()
         Group {
             if textSize.isAccessibilitySize, !detail.isEmpty {
                 VStack(alignment: .leading) { name; more }

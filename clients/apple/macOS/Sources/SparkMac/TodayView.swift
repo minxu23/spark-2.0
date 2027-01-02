@@ -1,3 +1,4 @@
+import SparkMobile
 import SwiftUI
 
 struct TodayView: View {
@@ -116,7 +117,7 @@ struct TodayView: View {
     /// Episodes that wait for a choice. They are neither read nor unread yet.
     private func waiting(_ edition: TodayEdition, _ jobs: LibraryJobs) -> some View {
         HStack(spacing: 8) {
-            Text("\(edition.pendingCount)期节目待选，来自\(edition.pending.count)个订阅").font(.system(size: 14)).foregroundStyle(Theme.muted)
+            Text(verbatim: "\(edition.pendingCount)期节目待选，来自\(edition.pending.count)个订阅").font(.system(size: 14)).foregroundStyle(Theme.muted).tightDigits()
             Spacer(minLength: 0)
             PageLink("选择节目") {
                 jobs.presentedFeeds = edition.pending

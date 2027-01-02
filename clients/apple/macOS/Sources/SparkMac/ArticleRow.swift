@@ -1,3 +1,4 @@
+import SparkMobile
 import SwiftUI
 
 struct ArticleRow: View {
@@ -16,7 +17,7 @@ struct ArticleRow: View {
                     if !article.sourceWord.isEmpty {
                         Text(article.sourceWord).font(.caption).lineLimit(1).truncationMode(.middle)
                     }
-                }.foregroundStyle(Theme.muted)
+                }.foregroundStyle(Theme.muted).tightDigits()
                 Text(article.title).font(.headline)
                     .foregroundStyle(hovered ? prefs.accent : Theme.ink)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)

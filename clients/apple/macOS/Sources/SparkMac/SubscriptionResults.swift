@@ -1,3 +1,4 @@
+import SparkMobile
 import SwiftUI
 
 extension FeedResult {
@@ -155,10 +156,10 @@ struct SubscriptionResults:View {
                 }
             }.padding(.top,20)
             if jobs.busy {
-                Text(jobs.importProgress.isEmpty ? "正在刷新\(jobs.completed) / \(jobs.total)个来源…":jobs.importProgress).lineLimit(1).padding(.vertical,10)
+                Text(jobs.importProgress.isEmpty ? "正在刷新\(jobs.completed) / \(jobs.total)个来源…":jobs.importProgress).lineLimit(1).tightDigits().padding(.vertical,10)
             } else {
                 Text("\(sources.count)个来源　·　\(pending)期待选" + (awaiting>0 ? "　·　\(awaiting)期待转写":"") + "　·　\(recorded)条已收录" + (linked>0 ? "（含\(linked)期仅链接）":""))
-                    .foregroundStyle(Theme.muted).padding(.vertical,10)
+                    .foregroundStyle(Theme.muted).tightDigits().padding(.vertical,10)
                 if !jobs.importSummary.isEmpty {
                     Text(jobs.importSummary).foregroundStyle(Theme.muted).padding(.bottom,10)
                 }
@@ -215,9 +216,9 @@ struct SubscriptionResults:View {
                     Button(!choices.isEmpty && choices.isSubset(of:selection) ? "取消当前结果":"全选当前结果"){
                         if choices.isSubset(of:selected) {selected.subtract(choices)} else {selected.formUnion(choices)}
                     }.disabled(choices.isEmpty).buttonStyle(.link)
-                    Text("已选\(selection.count)期")
-                    if !changes.isEmpty { Text("待更改\(changes.count)") }
-                    Text("筛选外\(selection.subtracting(choices).count)").foregroundStyle(Theme.muted)
+                    Text(verbatim: "已选\(selection.count)期").tightDigits()
+                    if !changes.isEmpty { Text(verbatim: "待更改\(changes.count)").tightDigits() }
+                    Text(verbatim: "筛选外\(selection.subtracting(choices).count)").foregroundStyle(Theme.muted).tightDigits()
                     Spacer()
                     if outputMode != .link {
                         Text(cloud?.provider.rawValue ?? "本机整理").font(.caption).foregroundStyle(Theme.muted)

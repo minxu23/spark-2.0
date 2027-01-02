@@ -451,14 +451,14 @@ private struct FeedRow: View {
             HStack(spacing: 11) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: feed.title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(2)
-                    Text(simplified: detail).font(.footnote).foregroundStyle(Color.tone(feed.failure == nil ? .muted : .warm)).lineLimit(2)
+                    Text(simplified: detail).font(.footnote).foregroundStyle(Color.tone(feed.failure == nil ? .muted : .warm)).lineLimit(2).tightDigits()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .trailing, spacing: 4) {
                     if pendingCount > 0 {
                         let amount = feed.kind == "播客" ? "\(pendingCount)期待选" : "\(pendingCount)篇待选"
                         Text(t(amount, "\(pendingCount) pending"))
-                            .font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.accent))
+                            .font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.accent)).tightDigits()
                     }
                     if feed.paused {
                         Text(t("已暂停", "Paused")).font(.footnote).foregroundStyle(Color.tone(.muted))

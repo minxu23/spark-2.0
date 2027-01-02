@@ -1,3 +1,4 @@
+import SparkMobile
 import SwiftUI
 
 extension ShelfPage {
@@ -24,7 +25,7 @@ extension ShelfPage {
                 scrolling {
                     HStack {
                         link("‹　返回单集") { change { $0.mode = "首页" } }
-                        Text("\(names.count)档节目").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                        Text(verbatim: "\(names.count)档节目").font(.system(size: 12)).foregroundStyle(Theme.muted).tightDigits()
                         Spacer()
                         MediaShelfFilter(field: .topic, values: topics, selection: view.group) { topic in
                             change { $0.group = topic }
@@ -114,7 +115,7 @@ extension ShelfPage {
                 ShowArt(ws: ws, name: item.showName, episodes: episodes, permanent: true).frame(width: 82, height: 82)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(item.showName).font(.system(size: 24, weight: .bold))
-                    Text(item.shelfSubject + "　·　共\(episodes.count)期").foregroundStyle(Theme.muted)
+                    Text(item.shelfSubject + "　·　共\(episodes.count)期").foregroundStyle(Theme.muted).tightDigits()
                 }
             }
         }.padding(.bottom, 24)
@@ -236,7 +237,7 @@ extension ShelfPage {
                         HStack {
                             Text(name).lineLimit(1)
                             Spacer()
-                            Text(shelf.recentUnread[name].map { "\($0)期" } ?? "—")
+                            Text(shelf.recentUnread[name].map { "\($0)期" } ?? "—").tightDigits()
                                 .foregroundStyle(Theme.muted).font(.system(size: 12))
                         }.frame(height: 38).contentShape(Rectangle())
                     }.help(name)

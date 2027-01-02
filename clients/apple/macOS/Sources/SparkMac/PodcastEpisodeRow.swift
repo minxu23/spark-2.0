@@ -1,3 +1,4 @@
+import SparkMobile
 import SwiftUI
 
 struct PodcastEpisodeRow: View {
@@ -66,7 +67,7 @@ struct PodcastEpisodeRow: View {
                 }
             }
             if item.meta.seconds > 0 {
-                Text((name.isEmpty ? "" : "·   ") + "\(item.meta.seconds / 60)分钟").fixedSize()
+                Text((name.isEmpty ? "" : "·   ") + "\(item.meta.seconds / 60)分钟").fixedSize().tightDigits()
             }
             if elapsed >= 1 {
                 let stamp = ShelfPlayer.stamp(elapsed)

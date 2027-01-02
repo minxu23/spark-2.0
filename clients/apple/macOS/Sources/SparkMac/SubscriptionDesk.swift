@@ -1,4 +1,5 @@
 import SparkCore
+import SparkMobile
 import SwiftUI
 import ServiceManagement
 import UniformTypeIdentifiers
@@ -62,7 +63,7 @@ struct SubscriptionDesk:View {
         VStack(alignment:.leading,spacing:0) {
             HStack(spacing:18) {
                 Text("订阅").font(.system(size:26,weight:.bold))
-                Text("\(jobs.subscriptions.count)个来源").foregroundStyle(Theme.muted)
+                Text(verbatim: "\(jobs.subscriptions.count)个来源").foregroundStyle(Theme.muted).tightDigits()
                 Spacer()
                 Button {panel = .add} label:{Label("添加订阅",systemImage:"plus")}
                 if jobs.busy {
@@ -137,7 +138,7 @@ struct SubscriptionDesk:View {
                     Text(jobs.currentFeed==nil ? "正在处理任务…" : "刷新中  \(min(jobs.total,jobs.completed+1)) / \(jobs.total)")
                     if let active=jobs.subscriptions.first(where:{$0.id==jobs.currentFeed}) {Text(active.title).lineLimit(1)}
                 } else {
-                    Text("显示\(rows.count)个").foregroundStyle(Theme.muted).fixedSize()
+                    Text(verbatim: "显示\(rows.count)个").foregroundStyle(Theme.muted).fixedSize().tightDigits()
                     if !jobs.unfinished.isEmpty {
                         Button("继续未完成的\(jobs.unfinished.count)个"){refresh(jobs.unfinished)}.foregroundStyle(prefs.accent)
                     } else if let last=jobs.log.first { Text(last).foregroundStyle(Theme.muted).lineLimit(1) }
@@ -273,7 +274,7 @@ private struct SubscriptionLine:View {
                     } else {Text("等待下次唤醒")}
                 } else if let date=feed.lastChecked { Text(date.dayAndClock).foregroundStyle(Theme.muted) }
                 else if feed.result==nil && !active { Text("尚未刷新").foregroundStyle(Theme.muted) }
-            }.lineLimit(1).font(.system(size:12)).frame(width:148,alignment:.trailing)
+            }.lineLimit(1).font(.system(size:12)).tightDigits().frame(width:148,alignment:.trailing)
             Button(action:refresh){Image(systemName:"arrow.clockwise").frame(width:30,height:30).foregroundStyle(prefs.accent)}
                 .buttonStyle(.plain).disabled(jobs.busy).help("刷新 "+feed.title).accessibilityLabel("刷新 "+feed.title)
             Menu {

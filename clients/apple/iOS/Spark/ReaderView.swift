@@ -1188,7 +1188,7 @@ private struct ReadingScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             let facts = page.line
             if !facts.isEmpty {
-                Text(simplified: facts.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.tone(.muted)).padding(.bottom, 10)
+                Text(simplified: facts.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.tone(.muted)).tightDigits().padding(.bottom, 10)
             }
             ArticleTitle(text: page.document?.title ?? page.item.title)
             if isPaper { pdfEntry.padding(.top, 10) }

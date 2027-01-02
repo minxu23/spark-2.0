@@ -384,12 +384,12 @@ struct CatalogArticleRow: View {
                 Spacer(minLength: 0)
                 if !compact, timestamp == nil, let date = dateLabel {
                     Text(date).catalogText(.meta, followsToday: followsToday, fallback: .footnote)
-                        .foregroundStyle(Color.tone(.muted)).fixedSize()
+                        .foregroundStyle(Color.tone(.muted)).fixedSize().tightDigits()
                 }
             }
             if compact {
                 if let metadata = compactMetadata {
-                    Text(verbatim: metadata).font(.footnote).foregroundStyle(Color.tone(.muted))
+                    Text(verbatim: metadata).font(.footnote).foregroundStyle(Color.tone(.muted)).tightDigits()
                 }
             } else {
                 HStack(spacing: 7) {
@@ -413,6 +413,7 @@ struct CatalogArticleRow: View {
                 }
                 .catalogText(.meta, followsToday: followsToday, fallback: .footnote)
                 .foregroundStyle(Color.tone(.muted))
+                .tightDigits()
                 .padding(.top, followsToday ? ArticleListSpacing.metadata : 0)
             }
             if let summary = hit?.excerpt ?? (compact ? nil : item.summary), !summary.isEmpty {
