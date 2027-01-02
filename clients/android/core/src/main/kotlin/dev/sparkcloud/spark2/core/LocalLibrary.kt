@@ -478,7 +478,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** Those of this phone. What was read on the service counts as read. */
     internal suspend fun unread(sources: Set<String>, own: Map<String, State>, guests: Guests.Snapshot?): List<String> = work {
         val states = lists(own, guests).second
-        present().filter { it.source in sources && states[it.id]?.read != true }.map { it.id }
+        present().filter { it.source in sources && states[it.id]?.read != true && !isNoNews(it) }.map { it.id }
     }
 
     data class BrowsingOptions(val years: List<Int>, val sources: List<ShelfFacets.Count>, val count: Int, val limited: Boolean = false)
@@ -523,7 +523,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     internal suspend fun tallies(own: Map<String, State>, guests: Guests.Snapshot?): Map<String, Tally> = work {
         val (lists, states) = lists(own, guests)
-        lists.present().groupBy { it.source }.mapValues { (_, all) -> Tally(all.size, all.count { states[it.id]?.read != true }, all.first().updated) }
+        lists.present().groupBy { it.source }.mapValues { (_, all) -> Tally(all.size, all.count { states[it.id]?.read != true && !isNoNews(it) }, all.first().updated) }
     }
 
     /** Whether a publisher wrote it, and not the person. */
@@ -1160,7 +1160,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val chosen = Picks(all.map {
             val away = lists.rows[it.id]
             // Without the service nobody could open it.
-            val isReady = it.page == null && it.category != "随手记" && Guests.key(it.id) !in without && (away == null || away.key !in without && guests?.isReachable == true)
+            val isReady = it.page == null && it.category != "随手记" && !isNoNews(it) && Guests.key(it.id) !in without && (away == null || away.key !in without && guests?.isReachable == true)
             Picks.Article(it.id, it.category, it.source, it.updated, isReady, states[it.id] ?: State(), away?.away == ShelfItem.Away.SHARED && guests != null && guests.now - it.updated < 7 * 86_400)
         }).choose()
         chosen.mapNotNull { (id, reason) -> all.firstOrNull { it.id == id }?.let { Pick(lists.row(it, states[id]), reason) } }
@@ -1172,7 +1172,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
      */
     internal suspend fun arrivals(since: Long, limit: Int, own: Map<String, State>, guests: Guests.Snapshot?, group: (ShelfItem) -> String? = { null }): List<Arrival> = work {
         val (lists, states) = lists(own, guests)
-        val present = lists.present().filter { it.category != "简报" && !isAbout(it, Guests.key(it.id).isAway) && !isRoundup(it) }
+        val present = lists.present().filter { it.category != "简报" && !isNoNews(it) && !isLegacyRoundup(it) }
         fun batch(entry: Entry) = if (entry.category in GATHERED && entry.source.isNotEmpty() && entry.updated >= since) entry.category + "\n" + entry.source else null
         val counts = present.mapNotNull(::batch).groupingBy { it }.eachCount()
         val result = mutableListOf<Arrival>()
@@ -1209,9 +1209,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         return summarizes && says("节目总结")
     }
 
+    private fun isNoNews(entry: Entry): Boolean =
+        entry.category == "播客" && entry.role == MeetingRole.THEME.word || isAbout(entry, Guests.key(entry.id).isAway)
+
     /** What Spark 1.0 wrote about one theme of several episodes. It stays with its programme and is no episode of it. */
-    private fun isRoundup(entry: Entry): Boolean {
-        if (entry.category == "播客" && entry.role == MeetingRole.THEME.word) return true
+    private fun isLegacyRoundup(entry: Entry): Boolean {
         // An episode has something to be heard or seen, so its text need not be read.
         if (entry.category != "播客" || entry.page != null || entry.feed != null || entry.audio != null || video(entry) != null || Guests.key(entry.id).isAway) return false
         return try {
@@ -1236,7 +1238,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             val twins = guests?.meld?.twins?.get(entry.id)?.rows.orEmpty()
             Gatherings.Piece(lists.row(entry, states[entry.id]), entry.link ?: entry.video, entry.seconds ?: 0, entry.published, entry.updated,
                              entry.track ?: twins.firstNotNullOfOrNull { it.track?.ifEmpty { null } }, entry.number ?: twins.firstNotNullOfOrNull { it.number },
-                             isSummary, !isSummary && isRoundup(entry), about, MeetingRole.of(entry.role))
+                             isSummary, !isSummary && entry.role == null && isLegacyRoundup(entry), about, MeetingRole.of(entry.role))
         }
         Gatherings.make(pieces, category, Introductions.read(root))
     }
@@ -1670,7 +1672,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                 (tag.isEmpty() || tag in state?.tags.orEmpty() && entry.page == null && entry.category !in SUMMARIES && !Guests.key(entry.id).isAway) && when (list) {
                     "starred" -> state?.starred == true
                     "later" -> state?.later == true
-                    "unread" -> state?.read != true
+                    "unread" -> state?.read != true && !isNoNews(entry)
                     "notes" -> (state?.notes ?: 0) > 0
                     "remarked" -> state != null && (state.reflection.isNotBlank() || state.marks.any { it.note.isNotBlank() })
                     "shared" -> entry.id in lists.shared
@@ -1681,7 +1683,14 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     }
 
     private fun isShelfOverview(entry: Entry): Boolean {
-        if (entry.category !in GATHERED || entry.number != null || entry.singleEpisode) return false
+        if (entry.category !in GATHERED) return false
+        when (MeetingRole.of(entry.role)) {
+            MeetingRole.OVERVIEW -> return true
+            MeetingRole.THEME -> return entry.category == "播客"
+            MeetingRole.INDEX -> if (entry.category == "会议") return false
+            null -> Unit
+        }
+        if (entry.number != null || entry.singleEpisode) return false
         if (entry.audio != null || entry.video != null || entry.feed != null || isMediaDetailPath(entry.id)) return false
         if (entry.source.isBlank()) return mediaOverviewTitle(entry.category, entry.title, null)
         return isAbout(entry, Guests.key(entry.id).isAway)
@@ -1757,21 +1766,23 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     private fun facets(lists: Joined, states: Map<String, State>): ShelfFacets {
         val all = lists.present()
+        val quiet = all.filter(::isNoNews).mapTo(HashSet()) { it.id }
+        fun isUnread(entry: Entry) = states[entry.id]?.read != true && entry.id !in quiet
         val categories = all.groupBy { it.category }
         val sources = all.filter { it.source.isNotEmpty() }.groupBy { it.source }
         fun count(matches: (State?) -> Boolean) = all.count { matches(states[it.id]) }
         return ShelfFacets(
             all.size, all.size,
-            (CATEGORIES + "").mapNotNull { name -> categories[name]?.let { rows -> ShelfFacets.Count(name, rows.size, rows.count { states[it.id]?.read != true }) } },
-            sources.entries.sortedWith(compareByDescending<Map.Entry<String, List<Entry>>> { it.value.size }.thenBy { it.key }).take(200).map { (name, rows) -> ShelfFacets.Count(name, rows.size, rows.count { states[it.id]?.read != true }) },
-            ShelfFacets.Lists(count { it?.starred == true }, count { it?.later == true }, count { it?.read != true }, count { (it?.notes ?: 0) > 0 }, lists.shared.size),
-            rules().let { rules -> if (rules.isEmpty()) emptyList() else all.map { it to Organizer.subject(it, null) }.let { subjects -> rules.map { rule -> subjects.filter { rule.where.matches(it.second) }.let { rows -> ShelfFacets.Count(rule.id, rows.size, rows.count { states[it.first.id]?.read != true }) } } } })
+            (CATEGORIES + "").mapNotNull { name -> categories[name]?.let { rows -> ShelfFacets.Count(name, rows.size, rows.count(::isUnread)) } },
+            sources.entries.sortedWith(compareByDescending<Map.Entry<String, List<Entry>>> { it.value.size }.thenBy { it.key }).take(200).map { (name, rows) -> ShelfFacets.Count(name, rows.size, rows.count(::isUnread)) },
+            ShelfFacets.Lists(count { it?.starred == true }, count { it?.later == true }, all.count(::isUnread), count { (it?.notes ?: 0) > 0 }, lists.shared.size),
+            rules().let { rules -> if (rules.isEmpty()) emptyList() else all.map { it to Organizer.subject(it, null) }.let { subjects -> rules.map { rule -> subjects.filter { rule.where.matches(it.second) }.let { rows -> ShelfFacets.Count(rule.id, rows.size, rows.count { isUnread(it.first) }) } } } })
     }
 
     /** Three that were not read yet. The sources take turns, as on the service. */
     private fun brief(today: Long, states: Map<String, State>): DailyBrief {
         val new = present().filter { it.updated >= today }
-        val rest = new.filter { it.category !in SUMMARIES }
+        val rest = new.filter { it.category !in SUMMARIES && !isNoNews(it) }
         val unread = rest.filter { states[it.id]?.read != true }
         val groups = unread.groupBy { it.category to it.source }.values
         val chosen = (0 until 3).flatMap { turn -> groups.mapNotNull { it.getOrNull(turn) } }.take(3)

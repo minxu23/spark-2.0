@@ -55,6 +55,30 @@ class MacFeedsTest {
         }
     }
 
+    @Test fun theMacSaysWhichSourcesAreNotCheckedOnTheirOwn() = runTest {
+        val quiet = feed("https://a.example/feed").copy(manual = true)
+        val automatic = feed("https://b.example/feed").copy(manual = false)
+        val older = feed("https://c.example/feed")
+        mac.feeds = mutableListOf(quiet, automatic, older)
+        val session = phone()
+        val sync = turnOn(session)
+        fun manual(address: String) = session.feeds.first { it.address == address }.manual
+        assertEquals(true to false, manual("https://a.example/feed") to manual("https://b.example/feed"))
+        // A choice made here stays while the Mac says the same.
+        val own = session.subscriptions!!
+        val first = session.feeds.first { it.address == "https://a.example/feed" }
+        own.change(first.id, first.title, first.kind, first.group, first.skipsShorts, manual = false)
+        val third = session.feeds.first { it.address == "https://c.example/feed" }
+        own.change(third.id, third.title, third.kind, third.group, third.skipsShorts, manual = true)
+        sync(session)
+        assertEquals(false, manual("https://a.example/feed"))
+        // The first word of a Mac that did not say before leaves "by hand" chosen here, and a second row of a source does not undo the first.
+        mac.feeds = mutableListOf(quiet, automatic.copy(manual = true), older.copy(manual = false), quiet.copy(manual = false))
+        sync(session)
+        assertEquals(false to true, manual("https://a.example/feed") to manual("https://b.example/feed"))
+        assertEquals(true, manual("https://c.example/feed"))
+    }
+
     @Test fun nothingIsAskedUntilThePersonWantsIt() = runTest {
         mac.feeds = mutableListOf(feed("https://a.example/feed"))
         subscribe("https://b.example/feed" to "https://b.example/feed")

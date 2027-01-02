@@ -39,7 +39,8 @@ import SparkMobile
             for jobs in open { _ = jobs.scheduledFeeds() }
         }
         return .init(feeds: rows.filter(Self.isShared).map {
-            .init(addresses: $0.addresses, title: $0.title, kind: $0.kind, group: $0.legacyGroup ?? "", skipsShorts: $0.skipShorts == true)
+            .init(addresses: $0.addresses, title: $0.title, kind: $0.kind, group: $0.legacyGroup ?? "", skipsShorts: $0.skipShorts == true,
+                  manual: $0.kind == "信息" ? !$0.automatic : nil)
         }, gone: defaults.stringArray(forKey: key + Subscription.left) ?? [], secret: rows.count(where: \.isSecret),
                      unreadable: rows.count(where: { !$0.isSecret && !Self.isShared($0) }))
     }

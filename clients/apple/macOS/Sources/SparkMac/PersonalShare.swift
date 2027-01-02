@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Network
 import Observation
 import SparkCore
 import SparkMobile
@@ -83,6 +84,7 @@ import SystemConfiguration
     @ObservationIgnored var performsBatch: PersonalBatches.Perform?
     /// What devices handed over to be done here.
     private(set) var batches: PersonalBatches?
+    @ObservationIgnored private var networks: Swift.Task<Void, Never>?
     @ObservationIgnored private var identity: PersonalIdentity?
     /// How the last look through the library ended.
     @ObservationIgnored private var outcome: Result<Void, any Error>?
@@ -144,6 +146,7 @@ import SystemConfiguration
         retrying = nil
         disconnectAndroid()
         server?.stop()
+        networks?.cancel()
         batches?.stop()
         batches = nil
         cable?.stop()
@@ -197,6 +200,15 @@ import SystemConfiguration
                 wrote: { NotificationCenter.default.post(name: .personalWrote, object: $0.folder) })
             batches?.keep(devices: Set(active.map(\.id)))
             batches?.start(location)
+            networks?.cancel()
+            networks = Swift.Task { [weak self] in
+                var network: String?
+                for await path in NWPathMonitor() where path.status == .satisfied {
+                    let now = path.availableInterfaces.map(\.name).joined(separator: " ")
+                    if network != nil, network != now { self?.batches?.networkChanged(location) }
+                    network = now
+                }
+            }
         }
         Task {
             // Making the certificate takes a moment the first time.

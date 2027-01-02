@@ -50,6 +50,9 @@ import SparkCore
         /// When something that may pass kept Spark from the words of a new episode for the first time.
         var delayed: Date?
         public internal(set) var changed = Date.now
+        /// Its captions have to come from YouTube, which refuses for now.
+        var youtube: Bool?
+        public var awaitsYouTube: Bool { youtube == true && state == .waiting }
 
         public var isReview: Bool { if case .review = work { true } else { false } }
         public var isBrief: Bool { if case .brief = work { true } else { false } }
@@ -104,7 +107,15 @@ import SparkCore
         var briefed: Date?
         /// From where the one that is not written yet looks back.
         var owed: Date?
+        var youtube: YouTubePause?
     }
+    /// YouTube refused, and what needs it waits together.
+    public private(set) var youtube: YouTubePause?
+    public var isHeldByYouTube: Bool { youtube != nil && jobs.contains(where: \.awaitsYouTube) }
+    /// One try before the pause is over, because the network is another one.
+    @ObservationIgnored private var early = false
+    /// Tries again when the pause is over, while Spark is running.
+    @ObservationIgnored private var alarm: Task<Void, Never>?
     @ObservationIgnored private var lacking = Set<String>()
     @ObservationIgnored private var spent = [Date]()
     @ObservationIgnored var briefed: Date?
@@ -165,7 +176,7 @@ import SparkCore
         guard !loaded else { return true }
         do {
             let data = try Data(contentsOf: file)
-            if let saved = try? JSONDecoder().decode(Saved.self, from: data) { (jobs, halt, lacking, spent, briefed, owed) = (saved.jobs, saved.halt, saved.lacking ?? [], saved.spent ?? [], saved.briefed, saved.owed) }
+            if let saved = try? JSONDecoder().decode(Saved.self, from: data) { (jobs, halt, lacking, spent, briefed, owed, youtube) = (saved.jobs, saved.halt, saved.lacking ?? [], saved.spent ?? [], saved.briefed, saved.owed, saved.youtube) }
         } catch CocoaError.fileReadNoSuchFile {} catch { return false }
         for index in jobs.indices where jobs[index].state == .running {
             // Otherwise a file that ends the app would end it again at every start.
@@ -174,6 +185,7 @@ import SparkCore
             }
         }
         loaded = true
+        setAlarm()
         if !assistant.isAutomatic { dropAutomatic() }
         // The app may have ended before a report that was stopped was thrown away.
         library.forgetReports(but: Set(jobs.filter(\.makes).map(\.id)))
@@ -200,7 +212,7 @@ import SparkCore
         // Confirmed requests must be recorded durably before they can leave the device.
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         do {
-            try JSONEncoder().encode(Saved(jobs: jobs, halt: halt, lacking: lacking.isEmpty ? nil : lacking, spent: spent.isEmpty ? nil : spent, briefed: briefed, owed: owed)).write(to: file, options: LocalLibrary.workOptions)
+            try JSONEncoder().encode(Saved(jobs: jobs, halt: halt, lacking: lacking.isEmpty ? nil : lacking, spent: spent.isEmpty ? nil : spent, briefed: briefed, owed: owed, youtube: youtube)).write(to: file, options: LocalLibrary.workOptions)
             return true
         } catch { return false }
     }
@@ -340,8 +352,85 @@ import SparkCore
         for job in jobs where job.isAutomatic && job.isOpen { remove(job.id) }
     }
 
+    // MARK: YouTube
+
+    /// The person does not want to wait. Should YouTube refuse again, the next pause is still longer.
+    public func retryYouTube() {
+        guard read(), youtube != nil else { return }
+        youtube?.isStopped = false
+        youtube?.until = .now
+        early = false
+        alarm?.cancel()
+        tellHeld()
+        wish()
+        resume()
+    }
+
+    /// No further try until the person asks. What waits stays on the list.
+    public func stopYouTube() {
+        guard read(), youtube != nil else { return }
+        youtube?.isStopped = true
+        early = false
+        alarm?.cancel()
+        tellHeld()
+    }
+
+    private func holds(_ job: Job) -> Bool { job.youtube == true && job.listens == nil && youtube?.holds() == true && !early }
+
+    /// Another network may be let in. One try for each pause, however often the network changes.
+    public func networkChanged() {
+        guard read(), let pause = youtube, !pause.isStopped, pause.holds(), !pause.usedEarly,
+              jobs.contains(where: { $0.awaitsYouTube && $0.listens == nil }) else { return }
+        youtube?.usedEarly = true
+        early = true
+        write()
+        resume()
+    }
+
+    private func refused(_ blocked: Captions.Blocked, wasEarly: Bool) {
+        // A try ahead of time that fails leaves the pause as it was.
+        if !wasEarly {
+            let stopped = youtube?.isStopped == true
+            youtube = YouTubePause.after(youtube, isLimited: blocked.isLimited)
+            youtube?.isStopped = stopped
+        }
+        tellHeld()
+        setAlarm()
+    }
+
+    /// YouTube answers again.
+    private func answeredYouTube() {
+        guard youtube != nil else { return }
+        youtube = nil
+        early = false
+        alarm?.cancel()
+        for index in jobs.indices where jobs[index].youtube == true {
+            jobs[index].youtube = nil
+            if jobs[index].state == .waiting { jobs[index].words = Job.queued }
+        }
+        write()
+    }
+
+    private func tellHeld() {
+        guard let youtube else { return }
+        for index in jobs.indices where jobs[index].awaitsYouTube { jobs[index].words = youtube.words }
+        write()
+    }
+
+    private func setAlarm() {
+        alarm?.cancel()
+        guard let youtube, !youtube.isStopped, youtube.until > .now else { return }
+        let seconds = youtube.until.timeIntervalSinceNow
+        alarm = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(seconds))) != nil else { return }
+            self?.tellHeld()
+            self?.resume()
+        }
+    }
+
     public func retry(_ id: String) {
         guard let job = job(id), !job.needsConfirmation, job.approval == nil || job.state == .failed else { return }
+        if job.awaitsYouTube { return retryYouTube() }
         change(id) {
             ($0.state, $0.words, $0.isWordless, $0.isAutomatic, $0.broken) = (.waiting, "排队中", false, false, nil)
             if $0.approval == nil { $0.paid = nil }
@@ -386,7 +475,7 @@ import SparkCore
     /// Goes on with what waits. Called whenever the app comes back.
     public func resume() {
         guard work == nil else { return again = true }
-        guard read(), halt == nil || wished || isFull, jobs.contains(where: { $0.state == .waiting && (!isFull || !$0.isAutomatic || wished) }) else { return }
+        guard read(), halt == nil || wished || isFull, jobs.contains(where: { $0.state == .waiting && !holds($0) && (!isFull || !$0.isAutomatic || wished) }) else { return }
         wished = false
         assistant.reload()
         work = Task {
@@ -442,7 +531,7 @@ import SparkCore
     private func run() async {
         var failures = 0, later = Set<UUID>()
         func next() -> Job? {
-            let waiting = jobs.filter { $0.state == .waiting && !later.contains($0.wish) && (halt == nil || !$0.isAutomatic) }
+            let waiting = jobs.filter { $0.state == .waiting && !later.contains($0.wish) && !holds($0) && (halt == nil || !$0.isAutomatic) }
             // The person's own wishes go first.
             return waiting.first { !$0.isAutomatic } ?? waiting.first
         }
@@ -504,9 +593,10 @@ import SparkCore
                     continue
                 }
                 if error is Captions.Blocked {
-                    // Nobody can do anything about it now, and it says nothing about the others.
+                    // It waits with all the others that need YouTube. The rest goes on.
                     later.insert(next.wish)
-                    change(id) { ($0.state, $0.words) = (.waiting, Self.message(error)) }
+                    let words = youtube?.words ?? Self.message(error)
+                    change(id) { ($0.state, $0.words, $0.youtube) = (.waiting, words, true) }
                     continue
                 }
                 if let delay = error as? Delayed, next.isAutomatic {
@@ -660,13 +750,22 @@ import SparkCore
             }
         }
         if words == nil, job.listens == nil, let video = material.video {
-            step(id, "正在取字幕")
-            do {
-                let (found, hasCaptions) = try await Captions(load: load).read(video)
-                if hasCaptions { words = found }
-            } catch {
-                if Self.isPaused(error) { throw error }
-                refusal = error
+            if let youtube, youtube.holds(), !early {
+                // Not one request until the pause is over.
+                refusal = Captions.Blocked(isLimited: youtube.isLimited)
+            } else {
+                step(id, "正在取字幕")
+                let wasEarly = early && youtube?.holds() == true
+                early = false
+                do {
+                    let (found, hasCaptions) = try await Captions(load: load).read(video)
+                    answeredYouTube()
+                    if hasCaptions { words = found }
+                } catch {
+                    if let blocked = error as? Captions.Blocked { refused(blocked, wasEarly: wasEarly) }
+                    if Self.isPaused(error) { throw error }
+                    refusal = error
+                }
             }
         }
         if words == nil, let language = job.listens, let audio = material.audio.flatMap(URL.init(string:)) {
@@ -688,7 +787,7 @@ import SparkCore
             throw material.video == nil ? none : Delayed(reason: "还没有字幕，稍后再看", cause: none)
         }
         guard let new = try await library.keep(words, of: id) else { throw Gone() }
-        change(id) { ($0.title, $0.listens, $0.delayed) = (new.title, nil, nil) }
+        change(id) { ($0.title, $0.listens, $0.delayed, $0.youtube) = (new.title, nil, nil, nil) }
         gotFurther(id)
         await session?.local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
         return words

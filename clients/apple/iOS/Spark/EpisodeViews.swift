@@ -24,6 +24,7 @@ struct EpisodeBar: View {
                     if job.state == .running { ProgressView() }
                     Text(simplified: job.words).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
+                    if job.awaitsYouTube { Button("现在重试", action: episodes.retryYouTube).buttonStyle(RoomyButton()) }
                     Button("停止") { episodes.remove(id) }.buttonStyle(RoomyButton())
                 }
                 .font(.callout).foregroundStyle(Color.tone(.muted)).padding(.top, 12)
@@ -185,6 +186,18 @@ struct JobsView: View {
     var body: some View {
         List {
             if let halt = episodes.halt { Note(text: halt, action: ("继续", episodes.goOn)).plainRow() }
+            if episodes.isHeldByYouTube, let pause = episodes.youtube {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(simplified: pause.words + "。其他整理照常进行。Safari 里的 YouTube 登录，Spark 用不到。")
+                        .lettered(.meta).foregroundStyle(Color.tone(.muted)).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 18) {
+                        Button("现在重试", action: episodes.retryYouTube).buttonStyle(RoomyButton())
+                        if !pause.isStopped { Button("停止重试", action: episodes.stopYouTube).buttonStyle(RoomyButton()) }
+                    }
+                    .font(.callout)
+                }
+                .plainRow()
+            }
             if episodes.jobs.isEmpty { Note(text: "还没有整理任务。打开一篇节目或文章，点「整理」「写小结」或「翻译成中文」，也可以在「复盘」里写一篇。").plainRow() }
             ForEach(episodes.jobs.filter(\.isOpen) + episodes.jobs.filter { !$0.isOpen }.reversed()) { job in
                 VStack(alignment: .leading, spacing: 5) {

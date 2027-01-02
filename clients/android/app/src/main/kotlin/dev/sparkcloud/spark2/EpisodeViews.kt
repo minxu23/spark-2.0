@@ -74,7 +74,8 @@ fun EpisodeBar(page: ReaderPage, episodes: Episodes, place: Place) {
     LaunchedEffect(job?.isOpen == true) { if (job?.isOpen == true) worked = true else if (worked) { worked = false; page.open(); episodes.look(id) } }
     if (job?.isOpen == true) return Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.weight(1f)) { if (job.step == Episodes.Job.Step.RUNNING) Working(job.words) else Text(job.words, color = Spark.colors.muted) }
-        if (state.running == null) PlainButton("继续") { episodes.retry(id) }
+        if (job.awaitsYouTube) PlainButton("现在重试", run = episodes::retryYouTube)
+        else if (state.running == null) PlainButton("继续") { episodes.retry(id) }
         PlainButton("停止") { episodes.remove(id) }
     }
     val offer = state.offers[id] ?: return
@@ -207,6 +208,14 @@ fun JobsScreen(episodes: Episodes, place: Place, embedded: Boolean = false, clos
             if (embedded && clear != null) item { clear() }
             state.problem?.let { item("problem") { Inset { Note(it) } } }
             state.halt?.let { item("halt") { Inset { Note(it, "继续", episodes::goOn) } } }
+            state.youtube?.takeIf { state.isHeldByYouTube }?.let { pause ->
+                item("youtube") {
+                    Inset {
+                        Note(episodes.youtubeWords(pause) + "。其他整理照常进行。浏览器里的 YouTube 登录，Spark 用不到。", "现在重试", episodes::retryYouTube)
+                        if (!pause.isStopped) PlainButton("停止重试", run = episodes::stopYouTube)
+                    }
+                }
+            }
             if (state.jobs.isEmpty()) item("empty") { Inset { Note("还没有整理任务。打开一篇节目或文章，点「整理」「写小结」或「翻译成中文」，也可以在「复盘」里写一篇。") } }
             val all = state.open + ended
             itemsIndexed(all, { _, job -> job.id }) { _, job ->
@@ -221,7 +230,7 @@ fun JobsScreen(episodes: Episodes, place: Place, embedded: Boolean = false, clos
                             if (episodes.canHear(job, state.offers[job.id])) PlainButton("转写") { listening = job.id }
                             else PlainButton("重试") { episodes.withModel(place) { episodes.retry(job.id) } }
                         }
-                        if (job.step == Episodes.Job.Step.WAITING && state.running == null) PlainButton("继续") { episodes.retry(job.id) }
+                        if (job.step == Episodes.Job.Step.WAITING && !job.awaitsYouTube && state.running == null) PlainButton("继续") { episodes.retry(job.id) }
                         PlainButton(if (job.isOpen) "停止" else "移除", if (job.isOpen) Spark.colors.accent else Spark.colors.muted) { episodes.remove(job.id) }
                     }
                     HorizontalDivider(color = Spark.colors.rule)

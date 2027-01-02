@@ -284,6 +284,55 @@ import Testing
         #expect(session.episodes!.halt != nil && world.asked.count == asked)
     }
 
+    @Test func aRefusalOfYouTubeHoldsEveryVideoAndNothingElse() async throws {
+        let player = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+        world.page(player, #"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you’re not a bot"}}"#)
+        world.answers(Self.good)
+        var session = session()
+        try choose(session)
+        let first = try await collected(session)
+        let item = InboxItem(title: "第二个", address: "https://www.youtube.com/watch?v=bbbbbbbbbbb")
+        try await session.library!.collect(item, files: [])
+        let second = item.id.uuidString.lowercased()
+        session.episodes!.start(first, title: "一")
+        session.episodes!.start(second, title: "二")
+        await session.episodes!.finished()
+        var asked: Int { world.visited.filter { $0 == player }.count }
+        // Three programs asked about one video, and none about the other.
+        #expect(asked == 3 && session.episodes!.isHeldByYouTube)
+        #expect(session.episodes!.jobs.allSatisfy { $0.awaitsYouTube && $0.words.contains("再试") })
+        // The network changes, the page of tasks opens, Spark starts again.
+        session.episodes!.resume()
+        await session.episodes!.finished()
+        session = self.session()
+        session.episodes!.resume()
+        await session.episodes!.finished()
+        #expect(asked == 3)
+        let until = try #require(session.episodes!.youtube?.until)
+        #expect((100...120).contains(until.timeIntervalSinceNow))
+        // One try for another network, and no more within the same pause.
+        for _ in 0..<2 {
+            session.episodes!.networkChanged()
+            await session.episodes!.finished()
+        }
+        #expect(asked == 6 && session.episodes!.youtube?.until == until)
+        session.episodes!.retryYouTube()
+        await session.episodes!.finished()
+        #expect(asked == 9 && (280...300).contains(session.episodes!.youtube!.until.timeIntervalSinceNow))
+        session.episodes!.stopYouTube()
+        session.episodes!.resume()
+        await session.episodes!.finished()
+        #expect(asked == 9 && session.episodes!.youtube?.isStopped == true)
+        offerCaptions()
+        session.episodes!.retryYouTube()
+        await session.episodes!.finished()
+        #expect(session.episodes!.youtube == nil && session.episodes!.jobs.map(\.state) == [.done, .done], "\(session.episodes!.jobs.map(\.words))")
+    }
+
+    @Test func aQuestionAboutTheAgeIsAboutTheVideoAlone() {
+        #expect(!Captions.asksForSignIn("LOGIN_REQUIRED", "Sign in to confirm your age"))
+    }
+
     @Test func impossibleTimesAndHostileTextDoNoHarm() throws {
         let text = String(repeating: "word ", count: 60)
         let json = #"[{"startTime":1e20,"body":"\#(text)"},{"startTime":-5,"body":"\#(text)"}]"#
