@@ -313,3 +313,39 @@ extension PersonalBatchWorkTests {
         func add() { value += 1 }
     }
 }
+
+// A request that may have been billed is not repeated by itself; one that never left, or was only told to wait, is.
+@MainActor @Test func aModelRequestThatMayBeBilledIsNotRepeatedByItself() {
+    func again(_ error: any Error) -> Bool {
+        if case .again = PersonalBatchWork.paidOutcome(of: error, "一期") { return true }
+        return false
+    }
+    #expect(!again(URLError(.timedOut)) && !again(URLError(.networkConnectionLost)) && !again(ModelConnection.failure(503)))
+    #expect(again(URLError(.notConnectedToInternet)) && again(ModelConnection.failure(429)))
+}
+
+@Test func noMoreRequestsGoOutThanWereSaid() throws {
+    let budget = CallBudget(2)
+    try budget.take()
+    try budget.take()
+    #expect(throws: LibraryWriter.Failure.self) { try budget.take() }
+    let notice = CallBudget.notice(episodes: 3, target: ModelConnection(provider: .compatible, model: "no/price", base: "https://fixture.invalid/v1"))
+    #expect(notice.contains("约 90 次") && notice.contains("最多 720 次"))
+}
+
+@Test func theCountStopsRequestsWhereTheyGoOut() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = ModelUsage.Store(directory: root)
+    let target = ModelConnection(provider: .compatible, model: "test", base: "https://fixture.invalid/v1")
+    let request = try ModelService.compatible.request(model: "test", prompt: "x", token: "synthetic", maxTokens: 10, base: target.base)
+    let refused = await CallBudget.$current.withValue(CallBudget(2)) {
+        var refused = 0
+        for _ in 0..<5 {
+            do { _ = try await store.perform(target, request: request) { _ in (Data("{}".utf8), 200) } }
+            catch { refused += 1 }
+        }
+        return refused
+    }
+    #expect(refused == 3)
+}

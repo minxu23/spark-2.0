@@ -89,6 +89,8 @@ enum ModelUsage {
                 try local(target.model, date: date)
                 return try await send(request)
             }
+            // Counted before anything goes out, against what was said for the episode in hand.
+            try CallBudget.current?.take()
             let name = key(target), period = month(date)
             let payload = request.httpBody ?? Data()
             let params = object(payload)
@@ -188,6 +190,9 @@ enum ModelUsage {
         let result = NSDecimalNumber(decimal: n).intValue
         return Decimal(result) == n ? result : nil
     }
+
+    /// The person's own price for a model, or the one that is known for it.
+    static func rate(_ target: ModelConnection) -> Rate? { (try? store.read())?.rates[key(target)] ?? reference(target) }
 
     static let store = Store(directory: URL.applicationSupportDirectory
         .appendingPathComponent("SparkMac/ModelUsage", isDirectory: true))

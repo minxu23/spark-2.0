@@ -551,6 +551,10 @@ enum LocalTasks {
         var attempted:Date?
     }
     var results=[UUID:[FeedResult]]()
+    /// Chosen in a confirmed plan and not done yet. It stays after a stop or a quit, to be chosen again. Nothing is sent by itself.
+    var leftChosen:Set<String> = [] {
+        didSet {defaults?.set(leftChosen.sorted(),forKey:key+".leftChosen")}
+    }
     var checksPaused=false
     var checkingBatch=false
     var resultScope="全部"
@@ -789,6 +793,7 @@ enum LocalTasks {
         }
         key = "spark2.subscriptions." + id
         self.defaults = defaults
+        leftChosen = Set(defaults?.stringArray(forKey:key+".leftChosen") ?? [])
         daily=defaults?.bool(forKey:key+".daily") ?? false
         weekly=defaults?.bool(forKey:key+".weekly") ?? false
         let savedProvider = defaults?.string(forKey: key + ".provider") ?? ""

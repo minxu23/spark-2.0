@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from packages.episodes import captions, edition, models, notes, speech
 from packages.episodes.captions import Failure
-from packages.foundation import member_models, tasks
+from packages.foundation import budget, member_models, tasks
 from packages.foundation.workspace import Problem, Workspace, fingerprint
 from servers.service import ProcessWorker
 
@@ -257,6 +257,69 @@ class Tasks(Server):
         self.assertEqual(worker.seen[-1]["steps"], {"a" * 64: "paid"})
         with self.space.transaction() as c:
             self.assertEqual(c.execute("SELECT count(*) FROM job_steps").fetchone()[0], 0)
+
+    def test_what_may_be_sent_is_kept_with_the_task_and_only_a_retry_starts_anew(self):
+        self.choose(self.alice)
+        key = self.submit(self.alice)
+        with self.space.transaction() as c:
+            budget.keep(c, key, 5)
+
+        def stopped(task, note):
+            note({"sent": 1})
+            note({"sent": 1})
+            raise tasks.Stopped
+
+        def broke(task, note):
+            note({"sent": 1})
+            return dict(error="call_limit")
+        worker = Worker(collect=collected(), summarize=stopped)
+        self.space.step(worker, "collect")
+        self.space.step(worker, "summarize")
+        # What went out before a restart stays counted.
+        self.space.recover()
+        worker.stages["summarize"] = broke
+        self.space.step(worker, "summarize")
+        self.assertEqual([task["calls"] for task in worker.seen[1:]], [5, 3])
+        item = self.call(self.alice, "status", id=key)
+        self.assertEqual((item["state"], item["execution"]["waitReason"]), ("done", "call_limit"))
+        most = budget.counted(WORDS)[1]
+        listed = self.call(self.alice, "jobs")["items"][0]
+        self.assertEqual((item["mostCalls"], listed["mostCalls"]), (most, most))
+        # A failed summary can be asked for again together with other tasks, and starts with what was shown.
+        self.call(self.alice, "job_batch", action="retry", items=[{"id": key, "revision": listed["revision"]}], model="some/model")
+        worker.stages["summarize"] = self.translated
+        self.space.step(worker, "summarize")
+        self.assertEqual(worker.seen[-1]["calls"], most)
+
+    def test_no_request_goes_out_beyond_what_is_left(self):
+        from packages.episodes import __main__ as process
+        said, out = [], []
+
+        def post(url, headers, body, wait=0):
+            out.append(1)
+            raise models.Unanswered("timeout")
+        choice = dict(CHOICE)
+        with patch.object(process, "say", lambda **line: said.append(line)), patch.object(models, "_post", post), \
+                patch.object(models, "address", lambda choice: "https://fixture.invalid"):
+            ask = process.counting(dict(model=choice, calls=2))
+            for reason in ("model_slow", "model_slow", "call_limit"):
+                with self.assertRaises(Failure) as caught:
+                    ask("x", 10)
+                self.assertEqual(caught.exception.reason, reason)
+        # A request that was not answered is not sent again, and each one was told before it went.
+        self.assertEqual((len(out), said), (2, [{"sent": 1}, {"sent": 1}]))
+
+    def test_a_refused_batch_is_not_sent_again(self):
+        blocks, asked, kept = ["One two three.", "Four five six."], [], {}
+
+        def ask(prompt, limit):
+            asked.append(prompt)
+            raise Failure("model_answer")
+        for _ in range(2):
+            with self.assertRaises(Failure):
+                edition._translate(edition.Answers(ask, "m", dict(kept), kept.__setitem__), blocks, "")
+        # The pair once, then only its first half, three times in each run.
+        self.assertEqual(len(asked), 1 + 3 + 3)
 
     def test_a_retry_that_names_no_model_pays_for_none(self):
         self.choose(self.alice)

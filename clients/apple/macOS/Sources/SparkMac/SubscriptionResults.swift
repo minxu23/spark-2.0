@@ -44,6 +44,9 @@ struct SubscriptionResults:View {
     @State private var retryTarget:ModelConnection?
     @State private var confirmCloudRetry=false
     @State private var confirmRetry=false
+    @State private var confirmSummaries=false
+    @State private var summaryRows:[FeedResult]=[]
+    @State private var summaryTarget:ModelConnection?
     @State private var remoteRow:FeedResult?
     @State private var translateRow:FeedResult?
     @State private var missing=false
@@ -114,6 +117,7 @@ struct SubscriptionResults:View {
         let linked=list.filter(\.isLinkOnly).count
         let recorded=list.filter(\.isRecorded).count
         let failed=sources.filter{$0.failed==true && ($0.result=="检查失败，已保留上次结果" || jobs.results[$0.id]?.contains(where:{$0.error != nil}) != true)}
+        let stopped=visible.flatMap{feed,rows in feed.usesEpisodeModel ? rows.filter{$0.needsSummary==true && !$0.isAwaiting}.map{(feed:feed,row:$0)} : []}
         let failedRows=visible.flatMap{feed,rows in rows.filter{$0.error != nil && $0.canCollect(mode) && $0.ignored != true && !changes.contains($0.choice(feed))}.map{$0.choice(feed)}}
         VStack(alignment:.leading,spacing:0) {
             HStack(spacing:14) {
@@ -135,6 +139,19 @@ struct SubscriptionResults:View {
                 }
                 if !jobs.busy && !failedRows.isEmpty {
                     Button("选择失败节目"){selected.formUnion(failedRows)}
+                }
+                // What a stop or a quit left over is ticked again, and goes through the plan like any other choice.
+                if !jobs.busy && !jobs.leftChosen.isDisjoint(with:available) {
+                    Button("选择上次没做完的 \(jobs.leftChosen.intersection(available).count) 期"){selected.formUnion(jobs.leftChosen.intersection(available))}
+                }
+                // Those whose words are saved and whose summary stopped cannot be ticked again.
+                if !jobs.busy && stopped.count>1 {
+                    Button("继续整理 \(stopped.count) 期"){
+                        summaryRows=stopped.map(\.row)
+                        let target=jobs.target(.episode)
+                        summaryTarget=target.provider != .local ? target : nil
+                        confirmSummaries=true
+                    }
                 }
             }.padding(.top,20)
             if jobs.busy {
@@ -234,6 +251,10 @@ struct SubscriptionResults:View {
         .sheet(isPresented:Binding(get:{plan != nil},set:{if !$0 {plan=nil}})) {
             if let plan {output(plan)}
         }
+        .confirmationDialog("继续整理 \(summaryRows.count) 期？",isPresented:$confirmSummaries,titleVisibility:.visible) {
+            Button("发送并整理") { jobs.retrySummaries(summaryRows,workspace:workspace,approval:summaryTarget) }
+            Button("取消",role:.cancel) {}
+        } message: { Text(summaryTarget.map { "发送至 " + $0.description + "。" + CallBudget.notice(episodes: summaryRows.count, target: $0) + "。已译的段落和已整理的分段不重发。" } ?? "用本机模型整理，不花钱。") }
         .confirmationDialog("继续整理这份文稿？",isPresented:$confirmCloudRetry,titleVisibility:.visible) {
             Button("发送并整理") {
                 guard let retryRow, let retryTarget, let retryGeneration,
@@ -244,7 +265,7 @@ struct SubscriptionResults:View {
                 jobs.retrySummary(retryRow,workspace:workspace,approval:retryTarget)
             }
             Button("取消",role:.cancel) {}
-        } message: { Text(retryTarget.map { "将完整字幕或转写正文（播客另含节目标题、节目名和稿件开头的简介）分批发送至 " + $0.description + " 生成摘要或节目整理稿。此 1 份文稿可能发起多次请求，可能产生费用，总价未知。" } ?? "") }
+        } message: { Text(retryTarget.map { "将完整字幕或转写正文（播客另含节目标题、节目名和稿件开头的简介）分批发送至 " + $0.description + " 生成摘要或节目整理稿。此 1 份文稿会发起多次请求，最多 \(CallBudget.perEpisode) 次，到了就停；可能产生费用。" } ?? "") }
         .confirmationDialog("重新检查 \(failed.count) 个失败来源？仅检查，不消耗模型额度。",isPresented:$confirmRetry) {
             Button("确认刷新"){jobs.checkSubscriptions(failed,workspace:workspace,retry:true)}
         }
@@ -262,7 +283,7 @@ struct SubscriptionResults:View {
             if restore || !snapshot.scope.isEmpty {Text("请先保存更改，再确认任务。")}
             if let consent {
                 Text(consent.disclosure)
-                Text("本批已选 \(snapshot.selected.count) 项。每期云端整理可能发起多次请求，总价未知。")
+                Text("本批已选 \(snapshot.selected.count) 项。每期云端整理会发起多次请求，次数和费用见上。")
                     .fixedSize(horizontal:false, vertical:true)
             }
             if snapshot.includesYouTube && snapshot.mode == .fallback {Text("无字幕时下载音轨并在本机转写，每期最多 120 MiB。")}

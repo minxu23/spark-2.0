@@ -66,8 +66,9 @@ extension EpisodeWriter {
                 return try edition.document(original:original,overview:overview,sections:sections,translations:translations)
             }
             let updated:String
+            let budget = CallBudget.current ?? CallBudget()
             if podcastPrompt != nil || approvedCloud != nil {
-                updated = try await assemble { instruction,part in
+                updated = try await CallBudget.$current.withValue(budget) { try await assemble { instruction,part in
                     try Task.checkCancellation()
                     try await checkPodcastWrite()
                     guard try LibraryWriter.latest(library.location,path:path).utf8.elementsEqual(original.utf8)
@@ -75,7 +76,7 @@ extension EpisodeWriter {
                     if let podcastPrompt { return try await podcastPrompt(instruction,part) }
                     guard let approvedCloud else { throw LibraryIssue.changed }
                     return try await approvedCloud.generateJSON(instruction,part)
-                }
+                } }
             } else {
                 updated = try await notes.processLocal(model:model,limit:3000,json:true) { generate in
                     try await assemble { instruction, material in
@@ -94,7 +95,7 @@ extension EpisodeWriter {
                 guard try LibraryWriter.latest(library.location,path:path).utf8.elementsEqual(original.utf8)
                 else { throw LibraryWriter.Conflict() }
                 await progress("正在区分发言人")
-                do { named = try await SpeakerMarks.added(to:updated,ask:ask) }
+                do { named = try await CallBudget.$current.withValue(budget) { try await SpeakerMarks.added(to:updated,ask:ask) } }
                 catch { try Task.checkCancellation() }
             }
             try await MainActor.run {
@@ -108,12 +109,14 @@ extension EpisodeWriter {
         let result: String?
         if let approvedCloud {
             try draft.requireUnchangedTranscript()
-            result = try await ContentProcessing.summarize(notes,target:approvedCloud,approval:approvedCloud,
-                progress:progress,check:{
-                    try checkPodcastWrite()
-                    guard try LibraryWriter.latest(library.location,path:path).utf8.elementsEqual(original.utf8)
-                    else { throw LibraryWriter.Conflict() }
-                })
+            result = try await CallBudget.$current.withValue(CallBudget.current ?? CallBudget()) {
+                try await ContentProcessing.summarize(notes,target:approvedCloud,approval:approvedCloud,
+                    progress:progress,check:{
+                        try checkPodcastWrite()
+                        guard try LibraryWriter.latest(library.location,path:path).utf8.elementsEqual(original.utf8)
+                        else { throw LibraryWriter.Conflict() }
+                    })
+            }
         } else {
             result = try await generate(notes,model,progress)
         }
@@ -152,6 +155,26 @@ extension LibraryJobs {
         if !chosen.isEmpty { return chosen }
         let local = savedLocalModel.trimmingCharacters(in:.whitespacesAndNewlines)
         return local.isEmpty ? "qwen3.8:27b-mlx" : local
+    }
+
+    /// Several manuscripts whose summary stopped, one after another, each with its own count.
+    func retrySummaries(_ rows:[FeedResult],workspace:Workspace,approval:ModelConnection?=nil,
+                        podcastPrompt:(@Sendable (String,String) async throws -> String)?=nil) {
+        guard !busy else {return}
+        Task {
+            var done=0
+            for row in rows {
+                // Another model than the one that was agreed to ends the whole of it.
+                if let approval, target(.episode) != approval {break}
+                retrySummary(row,workspace:workspace,approval:approval,podcastPrompt:podcastPrompt)
+                // One that is done or has changed does not start, and the others still do.
+                guard let running=task else {continue}
+                await running.value
+                if running.isCancelled {break}
+                if !results.values.contains(where:{ $0.contains { $0.id==row.id && $0.needsSummary==true } }) {done+=1}
+            }
+            importSummary="继续整理 \(rows.count) 期 · 补齐 \(done) · 未完成 \(rows.count-done)"
+        }
     }
 
     func retrySummary(_ row:FeedResult,workspace:Workspace,approval:ModelConnection?=nil,

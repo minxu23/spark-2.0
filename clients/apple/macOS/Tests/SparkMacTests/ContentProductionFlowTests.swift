@@ -159,8 +159,12 @@ import Testing
         try Data(original.utf8).write(to:file,options:.atomic)
         workspace.reload(try await LocalLibrary.load(LocalLibrary.scan(location)))
         let model = PodcastModel(3)
-        jobs.retrySummary(row,workspace:workspace,podcastPrompt:{try await model.respond($0,$1)})
-        await jobs.task?.value
+        // Several are gone on with together: one that cannot start does not keep the others from it.
+        var gone = row
+        gone.episodeSparkID = UUID().uuidString.lowercased()
+        jobs.retrySummaries([gone,row],workspace:workspace,podcastPrompt:{try await model.respond($0,$1)})
+        while !jobs.importSummary.hasPrefix("继续整理") { try await Task.sleep(for:.milliseconds(20)) }
+        #expect(jobs.importSummary == "继续整理 2 期 · 补齐 1 · 未完成 1")
         #expect(jobs.results[feed.id]?.first?.needsSummary == false)
         #expect(try LibraryWriter.latest(location,path:path).contains("spark_summary: complete"))
     }

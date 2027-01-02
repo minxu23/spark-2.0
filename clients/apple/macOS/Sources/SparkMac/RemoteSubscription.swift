@@ -104,6 +104,15 @@ struct RemoteSubscription: Decodable, Sendable {
     let result: String?
     var payer: String? = nil
     var provider: String? = nil
+    var calls: Int? = nil, mostCalls: Int? = nil
+    var usd: Double? = nil, mostUsd: Double? = nil
+
+    /// What a service says its summaries may send, and about what that costs.
+    var callNote: String? {
+      guard ownModel != nil, let calls, let mostCalls else { return nil }
+      let money = usd.map { "约 $\($0)" + (mostUsd.map { "，最多约 $\($0)" } ?? "") } ?? "这个模型没有价格资料"
+      return "节目小结的模型请求约 \(calls) 次，最多 \(mostCalls) 次；\(money)。文章整理另计。"
+    }
 
     /// The model that the member chose and pays for directly.
     var ownModel: String? { paidModel == true && payer == "member" && !model.isEmpty ? model : nil }
