@@ -529,6 +529,8 @@ extension LibraryJobs {
                 var index=EpisodeIndex(fresh)
                 var done=0,skipped=0,failed=0
                 var visited=Set<String>()
+                // Every chosen one counts for 「N / total」, also one that the library has already.
+                var handled=Set<String>()
                 var batches=[UUID:[FeedParser.Entry]]()
                 if let plan {
                     guard current(plan),plan.mode==mode,plan.selected==selection else {throw LibraryIssue.changed}
@@ -608,6 +610,7 @@ extension LibraryJobs {
                                 }
                                 self.updateSummary(feed)
                             })
+                        handled.formUnion((plan?.rows[feed.id] ?? []).filter{chosen($0,feed)}.map(\.id))
                         done+=saved.count
                         skipped+=max(0,subset.count-saved.count)
                         continue
@@ -620,6 +623,7 @@ extension LibraryJobs {
                         if Task.isCancelled || !service.permits(fresh.location) {break outer}
                         if paused {deferred+=1;continue}
                         let choice=rows[i].choice(feed)
+                        handled.insert(rows[i].id)
                         var diskPath:String?
                         if rows[i].status == .pending,rows[i].url != nil,let id=rows[i].video {
                             let placement=feed.archivePlacement(fresh,title:rows[i].title,published:rows[i].published,
@@ -633,7 +637,7 @@ extension LibraryJobs {
                         let entry=FeedParser.Entry(link:row.url?.absoluteString ?? "",key:"yt:video:"+id)
                         if (feed.skipShorts==true && row.short==true) ||
                             ignoredVideos.contains(id) || !ignored.isDisjoint(with:entry.ids(for:feed)) {continue}
-                        importProgress="正在收录\(visited.count+1) / \(selection.count)　"+row.title
+                        importProgress="正在收录\(handled.count) / \(selection.count)　"+row.title
                         rows[i].error=nil
                         if let path=index.videos[id] ?? index.savedPath(entry,feed:feed,library:fresh) ?? diskPath,
                            row.status != .link || path != row.path {
@@ -642,7 +646,7 @@ extension LibraryJobs {
                             skipped+=1
                         } else if visited.insert(id).inserted {
                             do {
-                                let suffix=" \(visited.count) / \(selection.count)　"+row.title
+                                let suffix=" \(handled.count) / \(selection.count)　"+row.title
                                 var reason:String?
                                 let selected = feed.usesEpisodeModel ? episode : daily
                                 let localModel = selected.provider == .local ? selected.model : (feed.usesEpisodeModel ? episodeModel : "")

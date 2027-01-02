@@ -116,6 +116,10 @@ class MacSync internal constructor(internal val session: MobileSession, internal
     @Serializable
     internal data class Request(val id: String, val digest: String)
 
+    /** The Mac knows the phone id as an alias until its marks have arrived. */
+    @Serializable
+    internal data class Handoff(val same: String)
+
     @Serializable
     internal class Contents(
         var version: Int = 1,
@@ -128,6 +132,9 @@ class MacSync internal constructor(internal val session: MobileSession, internal
         var pairs: MutableMap<String, Shared> = mutableMapOf(),
         /** New articles that the Mac does not take, with their revision then. */
         var refused: MutableMap<String, Int> = mutableMapOf(),
+        var handing: MutableMap<String, Handoff> = mutableMapOf(),
+        /** Revisions that stay beside the Mac episode. */
+        var merged: MutableMap<String, Int> = mutableMapOf(),
         /** Requests for articles that the Mac does not have yet. */
         var requests: MutableMap<String, Request> = mutableMapOf(),
         /**
@@ -422,6 +429,8 @@ class MacSync internal constructor(internal val session: MobileSession, internal
             contents.library = list.library
             contents.pairs = mutableMapOf()
             contents.refused = mutableMapOf()
+            contents.handing.clear()
+            contents.merged.clear()
             contents.requests = mutableMapOf()
             contents.stamp = null
             contents.beganEmpty = beganEmpty
@@ -766,12 +775,19 @@ class MacSync internal constructor(internal val session: MobileSession, internal
             if (entry.id in deferred || library.isHeldBack(entry.id)) continue
             fun miss() { away += Kept(entry.id, entry.title, emptyList()) }
             try {
+                val pending = contents.handing[entry.id]
+                if (pending != null) {
+                    hand(entry, pending, store, client)
+                    sent = true
+                    continue
+                }
+                if (!entry.archived && contents.merged[entry.id] == entry.rev) miss()
                 // A report that a model here made of the Mac's articles is the Mac's too, and has yet to get there.
                 if (entry.origin == null || entry.origin == LocalLibrary.MAC && entry.sources != null && entry.id !in contents.pairs) {
                     if (!isWanted(entry, states[entry.id]) || atServices?.held?.contains(entry.id) == true || session.librarySync.value?.holds(entry.id) == true) continue
                     // It may have reached a service or not, or nobody can say. It waits, and the person sees that it does.
                     if (atServices == null || entry.id in atServices.sending) { miss(); continue }
-                    if (create(entry, client)) sent = true else if (contents.refused[entry.id] == entry.rev) miss()
+                    if (create(entry, store, client)) sent = true else if (contents.refused[entry.id] == entry.rev) miss()
                     continue
                 }
                 var pair = contents.pairs[entry.id]
@@ -822,22 +838,74 @@ class MacSync internal constructor(internal val session: MobileSession, internal
         return isTouched(entry, state)
     }
 
-    private suspend fun create(entry: LocalLibrary.Entry, client: MacClient): Boolean {
+    private suspend fun create(entry: LocalLibrary.Entry, store: ReadingStore, client: MacClient): Boolean {
         val whole = library.leaving(entry.id) ?: return false
         val digest = whole.digest + whole.fileDigest
         val request = contents.requests[entry.id]?.takeIf { it.digest == digest } ?: Request(UUID.randomUUID().toString(), digest)
         contents.requests[entry.id] = request
-        val outcome = send(entry, whole, "", request.id, client)
+        val done = send(entry, whole, "", request.id, client)
         contents.requests -= entry.id
-        if (outcome == "passed") {
+        if (done.outcome == "passed") {
             contents.refused[entry.id] = entry.rev
-            return false
+            if (done.same == null || !LocalLibrary.isName(done.same)) return false
+            // Clip puts remarks and shared text before the link. A feed can put its own excerpt there.
+            val annotated = entry.feed == null && entry.link != null &&
+                whole.body.substringBefore("原网页：${entry.link}", "").isNotBlank()
+            if (done.covers == true && !entry.isEdited && !annotated && (entry.rev == 1 || entry.rev == 2 && entry.writer != null)) {
+                val pending = Handoff(done.same)
+                contents.handing[entry.id] = pending
+                save()
+                hand(entry, pending, store, client)
+            } else {
+                contents.merged[entry.id] = entry.rev
+                save()
+            }
+            return true
         }
         if (!library.claim(entry.id)) return false
         // Its marks and notes follow once the Mac has given it back.
         contents.pairs[entry.id] = Shared(rev = entry.rev, base = MacShare.State())
         save()
         return true
+    }
+
+    private suspend fun hand(entry: LocalLibrary.Entry, pending: Handoff, store: ReadingStore, client: MacClient) {
+        val id = entry.id
+        val key = ShelfItem.Key(ResourceKind.DOC, id)
+        val same = pending.same
+        fun finish(keep: Boolean) {
+            contents.pairs.remove(id)
+            contents.handing.remove(id)
+            if (keep) contents.merged[id] = contents.refused.getValue(id)
+            save()
+        }
+        if (entry.archived || entry.rev != contents.refused[id] || entry.hasWords || session.episodes?.state?.value?.job(id)?.isOpen == true ||
+            library.deleted(same) != null || library.entry(same)?.archived == true) return finish(!entry.archived)
+
+        // Keep the request and any accepted marks across a restart. Only the phone id is an alias on the Mac.
+        val previous = contents.pairs.getOrPut(id) { Shared(text = id, rev = entry.rev, base = MacShare.State()) }
+        if (previous.state == "?" || previous.missed != null) return finish(true)
+        val was = store.record(key)
+        try {
+            note(entry, store, client)
+        } catch (problem: ReadingProblem) {
+            if (problem.isRefusal(404)) return finish(true)
+            throw problem
+        }
+        val pair = contents.pairs[id]
+        if (pair == null || pair.missed != null || pair.marks.size != was.highlights.size ||
+            library.entry(id)?.rev != entry.rev) return finish(true)
+        if (store.record(key) != was) return
+
+        library.setArchived(id, true)
+        store.change(ShelfItem.Key(ResourceKind.DOC, same), tells = false) { old ->
+            val merged = old.copy(read = was.read ?: old.read)
+            if (was.moved != null && (old.moved == null || was.moved > old.moved)) {
+                merged.copy(moved = was.moved, stayed = was.stayed)
+            } else merged
+        }
+        finish(false)
+        refresh()
     }
 
     private suspend fun change(entry: LocalLibrary.Entry, client: MacClient): Boolean {
@@ -856,7 +924,7 @@ class MacSync internal constructor(internal val session: MobileSession, internal
         val whole = library.leaving(entry.id) ?: return false
         val request = pair.request?.takeIf { it.digest == digest } ?: Request(UUID.randomUUID().toString(), digest)
         contents.pairs[entry.id] = pair.copy(request = request)
-        val outcome = send(entry, whole, if (pair.isHeld) "" else pair.text, request.id, client)
+        val outcome = send(entry, whole, if (pair.isHeld) "" else pair.text, request.id, client).outcome
         pair = (contents.pairs[entry.id] ?: pair).copy(request = null)
         // The Mac has these words now, in the article or beside it. Its article takes the place of this one.
         contents.pairs[entry.id] = if (outcome == "passed") pair.copy(refused = digest) else pair.copy(text = "", rev = entry.rev, isHeld = false, refused = null, content = null)
@@ -879,15 +947,15 @@ class MacSync internal constructor(internal val session: MobileSession, internal
 
     internal inline fun <reified T> payload(value: T) = MacShare.format.encodeToJsonElement(value) as JsonObject
 
-    private suspend fun send(entry: LocalLibrary.Entry, whole: LocalLibrary.Leaving, base: String, request: String, client: MacClient): String {
+    private suspend fun send(entry: LocalLibrary.Entry, whole: LocalLibrary.Leaving, base: String, request: String, client: MacClient): MacShare.Done {
         val files = whole.files.map { MacShare.File(it.name, it.digest, it.file.length()) to it.file }
         val change = payload(MacShare.Change(entry.id, request, base, false, whole.title, whole.body, entry.category, entry.source, entry.link, entry.author,
-                                             entry.published, entry.created, entry.seconds, entry.summary, files.map { it.first }.filter { it.size > 0 }))
+                                             entry.published, entry.created, entry.seconds, entry.summary, files.map { it.first }.filter { it.size > 0 }, entry.video, entry.audio))
         fits(change)
         // Written down first, so that the same request goes out again after a sudden end.
         save()
         for ((one, file) in files) if (one.size > 0) put(one, file, client)
-        return client.call<MacShare.Done>("change", change).outcome
+        return client.call("change", change)
     }
 
     /** The Mac closes the connection on a larger request, which would look like a Mac that went away. */
