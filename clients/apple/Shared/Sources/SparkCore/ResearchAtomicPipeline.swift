@@ -1201,6 +1201,10 @@ extension ResearchPipeline {
                 }
             } catch let failure as ResearchFailure where failure.invalidResponse {
                 journal.log.append("导读或终审结果缺项。")
+            } catch where !complete && !(error is CancellationError) && !(error is EndOfPreview) {
+                // Before partial signing this run made no such calls. Running
+                // out of budget or network here still delivers the interim report.
+                journal.log.append("部分签发的导读未完成：" + error.localizedDescription)
             }
             if !leadSigned { contestedNotes.append("标题或导读未通过交叉审阅，保留正文。") }
         }
@@ -1220,7 +1224,7 @@ extension ResearchPipeline {
             })
             for s in finalParts.indices {
                 for i in finalParts[s].items.indices where pending.contains(finalParts[s].items[i].id)
-                    && finalParts[s].items[i].confidence == .verified {
+                    && finalParts[s].items[i].confidence != .contested {
                     finalParts[s].items[i].confidence = nil
                 }
             }

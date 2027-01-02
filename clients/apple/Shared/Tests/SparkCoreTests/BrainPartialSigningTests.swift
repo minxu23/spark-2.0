@@ -6,7 +6,7 @@ import Testing
 /// assumptions. Below two thirds, or with an empty chapter, nothing is signed.
 @MainActor struct BrainPartialSigningTests {
     typealias P = ResearchPipeline
-    final class Fake { var refusals = 0; var leadPrompts = [String]() }
+    final class Fake { var refusals = 0; var offline = false; var leadPrompts = [String]() }
 
     /// A digit-free mark that tells one claim's analysis from another's.
     private static func mark(_ chapter:Int, _ paragraph:Int) -> String {
@@ -42,6 +42,7 @@ import Testing
                 }
                 return "{\"edits\":["+edits.joined(separator:",")+"]}"
             case .summary:
+                if fake.offline { throw ResearchFailure("预算用尽") }
                 fake.leadPrompts.append(req.context)
                 let claim = ids.first { req.context.contains($0) } ?? "C1.1"
                 let titles = (1...2).filter { n in ids.contains { $0.hasPrefix("C\(n).") && req.context.contains($0) } }.map { "\"第\($0 == 1 ? "一" : "二")组记录\"" }
@@ -97,6 +98,20 @@ import Testing
         let report = try await run(fake,sizes:[2,1],failing:["C1.2"])
         #expect(report.versions?.current?.tally == nil)
         #expect(report.claims.allSatisfy { $0.needsReview })
+    }
+
+    @Test func aFailedLeadCallStillDeliversTheInterimReport() async throws {
+        let fake = Fake()
+        fake.offline = true
+        let report = try await run(fake,sizes:[2,1],failing:["C1.2"])
+        #expect(report.versions?.current?.tally == nil && report.versions?.current?.status == .partial)
+    }
+
+    @Test func theBodyPageKeepsTheAssumptions() async throws {
+        let report = try await run(Fake(),sizes:[2,1],failing:["C1.2"])
+        let body = ResearchDialogue.Page.body.text(in:report.markdown)
+        #expect(body.hasPrefix("部分签发") && body.contains("## 待核（假设）") && body.contains("C1.2："))
+        #expect(!ResearchDialogue.Page.summary.text(in:report.markdown).contains("推论乙子"))
     }
 
     @Test func allPassedIsStillAFullReport() async throws {

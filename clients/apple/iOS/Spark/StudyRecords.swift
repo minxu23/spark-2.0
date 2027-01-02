@@ -67,7 +67,9 @@ struct StudyOverview: View {
             if let claim = archive.leadClaim(after: desk.decisions) {
                 let revisions = desk.revisions(for: claim.id)
                 let number = revisions.count + 1
-                StudyQuote(label: t("当前判断 · 第 \(number) 版", "Current judgment · Version \(number)"),
+                // Nothing unverified is headlined as a judgement.
+                StudyQuote(label: claim.needsReview && revisions.isEmpty ? t("待核假设", "Unverified assumption")
+                               : t("当前判断 · 第 \(number) 版", "Current judgment · Version \(number)"),
                            text: revisions.last?.text ?? archive.studyText(claim))
                 StudyActions {
                     Button(t("复核新证据", "Review evidence")) { desk.openReview(claim: claim.id) }.buttonStyle(RoomyButton())
