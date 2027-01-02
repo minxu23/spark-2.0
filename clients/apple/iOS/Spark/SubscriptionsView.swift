@@ -789,6 +789,8 @@ struct SubscriptionAddFeedView: View {
             .onDisappear { search?.cancel() }
             .navigationDestination(item: $choosingFrom) { id in
                 SubscriptionCatalogueView(subscriptions: subscriptions, id: id)
+                    // The subscription is added by now, so there is nothing to go back to.
+                    .navigationBarBackButtonHidden()
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("完成", "Done")) { dismiss() } } }
             }
         }
@@ -838,7 +840,8 @@ struct SubscriptionAddFeedView: View {
                 .buttonStyle(SubscriptionAction())
             Button(t("列出全部，只挑几项收", "List everything and pick")) { add(picking: true) }
                 .buttonStyle(RoomyButton())
-                .accessibilityHint(t("添加后不自动更新，可以在订阅详情里恢复", "Added without automatic updates. Resume them on its page."))
+            Text(t("这样添加后不自动更新，可以在订阅详情里恢复。", "Added this way, it isn't updated. Resume it on its page."))
+                .font(.footnote).foregroundStyle(.secondary)
             Button(t("返回订阅地址", "Back to subscription URL")) { offer = nil }
                 .buttonStyle(RoomyButton())
         }

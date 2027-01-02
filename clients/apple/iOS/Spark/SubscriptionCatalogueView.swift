@@ -147,8 +147,13 @@ struct SubscriptionCatalogueView: View {
             if done.left > 0 { parts.append(t("\(done.left) 项在废纸篓里，没有收", "\(done.left) in the trash were left out")) }
             if let problem = subscriptions.problem { parts.append(problem) }
             message = parts.joined(separator: t("；", "; "))
+            guard thenProcess, !done.articles.isEmpty, session.current === connection else { return }
+            let said = message
+            message = t("正在读取正文…", "Reading the articles…")
+            await subscriptions.readPages(of: done.articles)
+            message = said
             // The question says how many go to which model before anything is sent.
-            if thenProcess, !done.articles.isEmpty, session.current === connection { wanted = done.articles }
+            if session.current === connection { wanted = done.articles }
         }
     }
 }

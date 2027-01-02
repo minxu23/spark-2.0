@@ -63,6 +63,8 @@ struct FeedSource: Sendable {
         var isNewestFirst = false
         /// What a playlist holds beyond its feed, which names no more than fifteen videos. These have no dates.
         var more = [FeedItem]()
+        /// The whole playlist is here, in `items` and `more` together.
+        var isAll = false
         var kind: String { items.contains(where: \.isEpisode) ? "播客" : "信息" }
     }
 
@@ -255,9 +257,14 @@ struct FeedSource: Sendable {
                 guard let read = FeedReader.read(answer.data, from: url) else { throw Failure("YouTube 没有给出这个频道的内容。") }
                 var found = Found(title: read.title, lasting: url, items: read.items)
                 // A playlist may grow at its end, which its feed never shows. The uploads of a channel come newest first.
-                if whole, let list, !list.hasPrefix("UU"), read.items.count >= Self.feedHolds {
+                // A short feed is no sign of a short list, because it leaves out what is private or gone.
+                if whole, let list, !list.hasPrefix("UU") {
                     let named = Set(read.items.map(\.video))
-                    do { found.more = try await playlist(list, whole: true).items.filter { !named.contains($0.video) } }
+                    do {
+                        let all = try await playlist(list, whole: true)
+                        found.more = all.items.filter { !named.contains($0.video) }
+                        found.isAll = !all.stalled
+                    }
                     // The feed alone still counts. The next check asks for the rest again.
                     catch is CancellationError { throw CancellationError() }
                     catch {}
@@ -307,9 +314,10 @@ struct FeedSource: Sendable {
     }
 
     /// A playlist as its page shows it: the beginning, or the whole of it, page after page.
-    private func playlist(_ id: String, whole: Bool = false) async throws -> (title: String, items: [FeedItem]) {
-        var items = [FeedItem](), videos = Set<String>(), next: String?, name = ""
+    private func playlist(_ id: String, whole: Bool = false) async throws -> (title: String, items: [FeedItem], stalled: Bool, isCut: Bool) {
+        var items = [FeedItem](), videos = Set<String>(), rows = 0, next: String?, name = ""
         func add(_ id: String, _ title: String) {
+            rows += 1
             guard !["", "[Private video]", "[Deleted video]"].contains(title), videos.insert(id).inserted else { return }
             items.append(FeedItem(title: title, link: "https://www.youtube.com/watch?v=\(id)", video: id))
         }
@@ -346,23 +354,26 @@ struct FeedSource: Sendable {
                 rows.forEach(walk)
             }
         }
-        var body: [String: Any] = ["browseId": "VL" + id], pages = 0
+        // A later page without a single row of a video means that the list broke off.
+        var body: [String: Any] = ["browseId": "VL" + id], pages = 0, stalled = false
         repeat {
             try Task.checkCancellation()
-            let answer = try await ask("browse", body), known = items.count
+            let answer = try await ask("browse", body), known = items.count, before = rows
             if pages == 0 {
                 name = ((answer["metadata"] as? [String: Any])?["playlistMetadataRenderer"] as? [String: Any])?["title"] as? String ?? ""
             }
             next = nil
             walk(answer)
             pages += 1
+            stalled = pages > 1 && rows == before
             guard whole, let more = next, items.count > known, items.count < Self.mostListed else { break }
             body = ["continuation": more]
         } while pages < Self.mostPages
         guard !items.isEmpty else { throw Failure("这个播放列表打不开，或者是空的。") }
         let uploads = "Uploads from "
         // Only the names that were given when the subscription was added count, and that list has a name of its own.
-        return (name.hasPrefix(uploads) ? String(name.dropFirst(uploads.count)) : name, Array(items.prefix(whole ? Self.mostListed : Self.feedHolds)))
+        let isCut = stalled || whole && (next != nil || items.count > Self.mostListed)
+        return (name.hasPrefix(uploads) ? String(name.dropFirst(uploads.count)) : name, Array(items.prefix(whole ? Self.mostListed : Self.feedHolds)), stalled, isCut)
     }
 
     // MARK: Everything that a source has
@@ -387,14 +398,14 @@ struct FeedSource: Sendable {
         guard let list else { return Whole(items: try await read(feed, whole: false).items) }
         // The feed tells the dates and the words of the latest ones, the page of the list names all.
         var named = [FeedItem]()
-        do { named = try await read(feed, whole: false).items }
+        do { named = try await read(feed, whole: false).items.filter { !(feed.skipsShorts && $0.isShort) } }
         catch is CancellationError { throw CancellationError() }
         catch {}
         do {
-            let all = try await playlist(list, whole: true).items
+            let listed = try await playlist(list, whole: true), all = listed.items
             let dated = Dictionary(named.map { ($0.video, $0) }, uniquingKeysWith: { first, _ in first })
             let there = Set(all.map(\.video))
-            return Whole(items: named.filter { !there.contains($0.video) } + all.map { dated[$0.video] ?? $0 }, isPartial: all.count >= Self.mostListed)
+            return Whole(items: named.filter { !there.contains($0.video) } + all.map { dated[$0.video] ?? $0 }, isPartial: listed.isCut)
         } catch is CancellationError {
             throw CancellationError()
         } catch {

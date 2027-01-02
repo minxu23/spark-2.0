@@ -455,6 +455,11 @@ extension Connection {
         return result
     }
 
+    /// Reads the pages of collected articles whose feed gave only the beginning, so that they can be processed.
+    public func readPages(of ids: [String]) async {
+        await session?.local?.clipper?.readFirst(ids)
+    }
+
     // MARK: Checking
 
     /// Asks the sources that were not asked for an hour, when the person wants that.
@@ -697,10 +702,11 @@ extension Connection {
         feed.latest = (items.compactMap(\.published).filter { $0 <= .now } + [feed.latest].compactMap { $0 }).max()
         // What the source still shows, and as much again of what it showed before.
         let shown = Set(stamps.joined()).union(found.more.flatMap(\.stamps)), all = marks + feed.seen
-        // A long playlist that was not read this time still holds its older videos, so their marks stay.
-        feed.seen = found.more.isEmpty && feed.wholeAt != nil ? Array(all.prefix(3 * FeedSource.mostListed))
+        // A playlist may not be read to its end every time, and still holds its older videos, so their marks stay.
+        feed.seen = feed.wholeAt != nil || found.isAll || !found.more.isEmpty ? Array(all.prefix(3 * FeedSource.mostListed))
             : all.filter(shown.contains) + all.filter { !shown.contains($0) }.prefix(400)
-        if !found.more.isEmpty { feed.wholeAt = .now }
+        // What was left for the next check is found only by reading the whole list again.
+        if found.isAll, isFirst || feed.wholeAt == nil || rest.isEmpty { feed.wholeAt = .now }
         (feed.checked, feed.attempted, feed.failure, feed.feed) = (.now, .now, nil, found.lasting.absoluteString)
         if count > 0 { feed.arrived = .now }
         save(feed)
