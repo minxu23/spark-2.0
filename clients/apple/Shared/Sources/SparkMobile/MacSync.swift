@@ -77,6 +77,8 @@ import SparkCore
         var feeds: [String: Set<String>]?
         /// Those that the person left here since, by the same addresses.
         var feedsLeft: [Set<String>]?
+        /// What both sides last said about skipping short videos.
+        var shorts: [String: Bool]?
     }
 
     /// What the page says about the subscriptions.
