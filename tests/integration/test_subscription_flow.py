@@ -414,6 +414,13 @@ class SubscriptionFlowCases:
         self.assertEqual((plan["unknownLengths"], plan["mostCalls"]), (0, most))
         self.assertLess(most, budget.expected(0)[1])
         self.assertGreater(plan["mostUsd"], plan["usd"])
+        # What is enforced is the number that was shown.
+        self.space.enabled = True
+        self.confirm(plan)
+        self.start(plan)
+        with self.space.transaction() as c:
+            kept = [row[0] for row in c.execute("SELECT most FROM job_budget")]
+        self.assertEqual(kept, [plan["mostCalls"]])
 
     def test_confirmation_gates_queue_and_repeat_start_returns_same_receipt(self):
         source = self.source("video", "podcast")
