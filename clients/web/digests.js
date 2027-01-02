@@ -5,7 +5,7 @@ globalThis.createDigests = host => {
   const kinds = { meeting: "大会总结", show: "节目总结", topic: "专题汇总" };
   const states = { queued: "排队中", running: "正在写", failed: "没有写成", done: "已写好" };
   const problems = {
-    summary_kept: "现有的节目总结里有您划线、批注或改过的内容，没有再写一份。请先把它另存或删掉，再重新生成。",
+    summary_kept: "现有的节目总结您划过线、批注、改过，或加了星标、标签、稍后读、读后感，没有再写一份。请先把它另存或删掉，再重新生成。",
     nothing_new: "上次总结之后没有新的单集。需要时可以「全部重写」。", nothing_to_summarize: "这个来源还没有带小结的内容，请先整理单集。",
     material_changed: "选中的内容有变化，请重新勾选。至少选两期。", model_unavailable: "还没有可用的模型，请到「我的 → 整理节目的模型」里选择。",
     terms_changed: "内容或模型在确认期间变了，请核对后再确认一次。", too_many_articles: "已经有几份总结在排队，请等它们写完。",
