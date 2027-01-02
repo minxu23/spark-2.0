@@ -191,3 +191,47 @@ extension PersonalBatchWorkTests {
         #expect(library.articles.count == 2)
     }
 }
+
+extension PersonalBatchWorkTests {
+    /// A video: the words are fetched once and the model is asked once, also when the batch arrives again or was cut short.
+    @Test func aVideoIsFetchedAndSummedUpOnce() async throws {
+        let root = try WorkflowTests().root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite("batch-video-" + UUID().uuidString))), location = try LibraryLocation(root)
+        let fetched = Count(), asked = Count()
+        var tools = PersonalBatchWork.Tools(), fails = false
+        tools.subtitles = { _ in
+            await fetched.add()
+            let lines = (0..<40).map { "This is synthetic line number \($0) about power grids and storage." }
+            let file = "WEBVTT\n\n" + lines.enumerated().map { "00:\(String(format: "%02d", $0.offset)):00.000 --> 00:\(String(format: "%02d", $0.offset)):30.000\n\($0.element)" }.joined(separator: "\n\n") + "\n"
+            return CaptionTimeline(lines: lines, seconds: (0..<40).map { $0 * 60 }, original: .init(data: Data(file.utf8), ext: "vtt", episodeTranscript: true))
+        }
+        tools.finish = { library, path, original, _, _ in
+            await asked.add()
+            if fails { throw LibraryWriter.Failure("模型没有答复。") }
+            let done = original.replacingOccurrences(of: "spark_summary: pending", with: "spark_summary: complete")
+            try LibraryWriter.write(library.location, path: path, text: done, expected: original)
+        }
+        let work = PersonalBatchWork(defaults: defaults, tools: tools)
+        func item(_ video: String) -> BatchTask.Item {
+            .init(link: "https://www.youtube.com/watch?v=" + video, title: "合成视频 " + video, kind: "播客", source: "合成频道", video: video)
+        }
+        #expect(await work.perform(item("aaaaaaaaaaa"), .process, location) == .done)
+        #expect(await work.perform(item("aaaaaaaaaaa"), .process, location) == .done)
+        #expect(await fetched.value == 1)
+        #expect(await asked.value == 1)
+        // The model failed: the words are kept, and the next time only the summary is written.
+        fails = true
+        let second = PersonalBatchWork(defaults: defaults, tools: tools)
+        guard case .failed = await second.perform(item("bbbbbbbbbbb"), .process, location) else { Issue.record("应当记为未完成"); return }
+        fails = false
+        #expect(await PersonalBatchWork(defaults: defaults, tools: tools).perform(item("bbbbbbbbbbb"), .process, location) == .done)
+        #expect(await fetched.value == 2)
+        #expect(await asked.value == 3)
+    }
+
+    actor Count {
+        var value = 0
+        func add() { value += 1 }
+    }
+}

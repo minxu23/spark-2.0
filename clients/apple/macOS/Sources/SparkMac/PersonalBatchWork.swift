@@ -7,6 +7,12 @@ import SparkMobile
     struct Tools {
         var read: @MainActor (URL) async throws -> WebCapture.ArchivePage = { try await WebCapture().readForArchive($0) }
         var pictureFetch: OfflineCapture.PictureFetch = OfflineCapture.download
+        var subtitles: @Sendable (URL) async throws -> CaptionTimeline = OfflineCapture.timedSubtitles
+        /// Writes what a saved transcript still lacks: translation and summary.
+        var finish: @MainActor (LocalLibrary, String, String, ModelConnection, URL?) async throws -> Void = { library, path, original, target, root in
+            try await EpisodeWriter.completeSummary(library: library, path: path, original: original, model: target.model,
+                                                    translationRoot: root, approvedCloud: target.provider == .local ? nil : target)
+        }
         var entries: @MainActor (Subscription, LocalLibrary) async throws -> [FeedParser.Entry] = { try await FeedSource.entries($0, library: $1) }
         var summarize: @MainActor (ArticleSummaryInput, ContentProcessing.Document, LocalLibrary, ModelConnection,
                                    @escaping @MainActor @Sendable () throws -> Void) async throws -> String = { input, document, library, selected, check in
@@ -77,22 +83,24 @@ import SparkMobile
         let topic = MeetingTopic(id: video, title: item.title)
         guard let row = try MeetingCollection.rows([topic], feed: feed, library: library)[video] else { return .failed(item.title + "：以前记为没有内容。") }
         let target = jobs.target(.episode), summarizes = action == .process
-        let cloud = summarizes && target.provider != .local ? target : nil
-        let local = summarizes && target.provider == .local ? target.model : ""
+        var current = library
         if row.selectable {
-            let isWhole = try await EpisodeWriter.save(row, feed: feed, library: library, mode: .subtitles, localModel: local,
-                                                       translationRoot: jobs.translationRoot, approvedCloud: cloud)
-            return isWhole || !summarizes ? .done : .failed(item.title + "：视频已保存，没有取到字幕。")
+            // The words are kept first and the model comes after, as when it is done in two goes on the Mac.
+            let isWhole = try await EpisodeWriter.save(row, feed: feed, library: library, mode: .subtitles, timedSubtitles: tools.subtitles)
+            if !summarizes { return .done }
+            guard isWhole else { return .failed(item.title + "：视频已保存，没有取到字幕。") }
+            current = try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: library)
         }
-        // It is on the shelf already. Only a summary that is still missing is written.
+        // Of one that was there already, only a summary that is still missing is written.
         guard summarizes else { return .done }
-        let original = try LibraryWriter.latest(library.location, path: row.path)
+        let original = try LibraryWriter.latest(current.location, path: row.path)
         guard EpisodeWriter.pendingSummary(original) else {
+            // A short one is read as fast as its summary, so it is not given one.
+            if original.contains("\nshort: true\n") { return .done }
             // Only one that has its summary counts as done. Anything else is said, not passed over.
             return Self.hasSummary(original) ? .done : .failed(item.title + "：已在书架，但没有可续做的字幕稿，请在 Mac 上打开整理。")
         }
-        try await EpisodeWriter.completeSummary(library: library, path: row.path, original: original, model: target.model,
-                                                translationRoot: jobs.translationRoot, approvedCloud: cloud)
+        try await tools.finish(current, row.path, original, target, jobs.translationRoot)
         return .done
     }
 

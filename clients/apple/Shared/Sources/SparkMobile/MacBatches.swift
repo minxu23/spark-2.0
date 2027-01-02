@@ -89,6 +89,7 @@ extension MacSync {
     func supersede() async throws {
         guard let replaced = batches.replaced, !replaced.isEmpty, let states = session?.local?.store.states else { return }
         let all = try await library.all()
+        let atServices = await library.heldByServices()
         var next = batches
         for id in replaced {
             // One with marks or a summary goes to the Mac like any other.
@@ -96,11 +97,13 @@ extension MacSync {
                 next.replaced?.remove(id)
                 continue
             }
+            // One that a service has, or may have, is left: the trash would follow it there.
+            guard session?.librarySync?.holds(id) != true, let atServices, !atServices.held.contains(id), !atServices.sending.contains(id) else { continue }
             let video = old.video ?? old.link.flatMap(InboxItem.video)
             guard all.contains(where: { other in
                 other.id != id && !other.archived && other.origin == PhoneCopy.origin
                     && (old.link != nil && other.link == old.link && old.audio == nil || video != nil && (other.video ?? other.link.flatMap(InboxItem.video)) == video
-                        || old.audio != nil && other.title == old.title)
+                        || old.audio != nil && other.title == old.title && other.source == old.source)
             }) else { continue }
             try await library.setArchived(id, true)
             next.replaced?.remove(id)
