@@ -49,13 +49,11 @@ public struct ResearchDialogue: Codable, Equatable, Sendable {
         public func text(in markdown:String) -> String {
             let lines = markdown.components(separatedBy:"\n")
             guard let start = lines.firstIndex(of:"## "+rawValue) else { return self == .body ? markdown : "" }
-            // The assumptions are read with the body, and a partly signed
-            // report says so on every page.
-            let rows = lines.dropFirst(start+1).prefix { !$0.hasPrefix("## ") || self == .body && $0 == "## 待核（假设）" }
+            // Assumptions and limits are read with the body, and a partly
+            // signed report says so on every page.
+            let attached = ["## 待核（假设）", "## 局限"]
+            let rows = lines.dropFirst(start+1).prefix { !$0.hasPrefix("## ") || self == .body && attached.contains($0) }
             var text = rows.joined(separator:"\n")
-            if self == .body, !rows.contains("## 待核（假设）"), let held = lines.firstIndex(of:"## 待核（假设）") {
-                text += "\n\n" + lines[held...].prefix { $0 == "## 待核（假设）" || !$0.hasPrefix("## ") }.joined(separator:"\n")
-            }
             if let note = lines.first(where:{ $0.hasPrefix("> 部分签发") }) { text = note.dropFirst(2) + "\n\n" + text }
             return text.trimmingCharacters(in:.whitespacesAndNewlines)
         }

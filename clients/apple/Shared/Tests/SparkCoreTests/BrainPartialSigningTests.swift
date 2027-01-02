@@ -114,6 +114,12 @@ import Testing
         #expect(!ResearchDialogue.Page.summary.text(in:report.markdown).contains("推论乙子"))
     }
 
+    @Test func theBodyPageKeepsTheLimits() {
+        let text = "## 全文\n\n正文。\n\n## 待核（假设）\n\n【假设】甲。\n\n## 局限\n\n- 适用条件。\n\n## 引用索引\n\n资料1"
+        let body = ResearchDialogue.Page.body.text(in:text)
+        #expect(body.contains("【假设】甲。") && body.contains("适用条件") && !body.contains("资料1"))
+    }
+
     @Test func allPassedIsStillAFullReport() async throws {
         let report = try await run(Fake(),sizes:[2,1],failing:[])
         #expect(report.versions?.current?.status == .published && report.versions?.signingComplete == true)
