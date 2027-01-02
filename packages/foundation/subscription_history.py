@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS feed_plans(
 LATE = 7 * 86400
 # Sources whose discovery outlived the request that started it. Process memory only.
 CHECKING = set()
+# Channels whose list could not be read to its end the last time it was asked for. Process memory only.
+PARTIAL = set()
 # A feed that invents new entries at every check must not fill the disk. The oldest records go first.
 ITEMS_KEPT = 20_000
 
@@ -257,6 +259,7 @@ def inbox(c, owner, space):
     result["version"] = fingerprint(json.dumps([checks, result], sort_keys=True))
     # Progress is not part of the version: a plan stays valid until results are recorded.
     result["checking"] = [source["id"] for source in sources if source["id"] in CHECKING]
+    result["partial"] = [source["id"] for source in sources if source["id"] in PARTIAL]
     return result
 
 

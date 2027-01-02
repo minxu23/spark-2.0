@@ -8,7 +8,7 @@ const { parseHTML } = require("linkedom");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
-const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "lookback.js", "editor.js", "answers.js", "comfort.js", "pdf-text.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
+const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "lookback.js", "editor.js", "answers.js", "digests.js", "comfort.js", "pdf-text.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
 
 const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
 const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
@@ -7689,4 +7689,92 @@ test("划线排版：文章开头的来源和时间并进标题下面的一行",
   assert.equal(view.sourceLines("- 来源：样例\n- 作者：某人", 2026), null);
   assert.deepEqual([view.sourceLines("- 来源：https://example.com/a", 2026).source, view.sourceLines("- 来源：某站 [原文](https://example.com/a)", 2026)], ["example.com", null]);
   assert.equal(view.sourceLines("正文。", 2026), null);
+});
+
+const listedDigests = {
+  pages: [{ id: "p1", kind: "show", title: "节目甲", updated: 1760000000 }], tasks: [], listed: 3,
+  topics: [{ name: "开发工具", items: ["doc:a", "doc:b"] }],
+  items: [{ ref: "doc:a", title: "第一期", day: "2026-12-01" }, { ref: "doc:b", title: "第二期", day: "" }]
+};
+const offered = { model: "claude-sonnet-5-5", provider: "anthropic", calls: 1, mostCalls: 2, inputTokens: 1200, outputTokens: 7000,
+  sent: 2, listed: 3, update: true, replaces: true, usd: 0.0724, mostUsd: 0.32, plan: "mark" };
+
+test("节目页写总结：先给出模型、次数和费用，确认后才开始；专题要勾至少两期", async () => {
+  const { app } = comfortable(op => op === "capabilities" ? { ...shelfCaps, digests: true, library: { ...shelfCaps.library, series: true } }
+    : op === "digests" ? listedDigests : op === "digest_plan" ? offered : op === "digest_start" ? { id: "t1", state: "queued" } : undefined);
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  await app.click("shelf-category", "播客");
+  await app.click("shelf-series", "节目甲");
+  await app.click("digests");
+  assert.deepEqual(callsFor(app, "digests").at(-1), { category: "播客", source: "节目甲" });
+  await app.click("digest-plan", JSON.stringify(["topic", false]));
+  assert.equal(callsFor(app, "digest_plan").length, 0);
+  await app.click("digest-plan", JSON.stringify(["show", false]));
+  assert.match(app.$("dialog").textContent, /claude-sonnet-5-5.*调用 1 次.*\$0\.0724.*旧稿进废纸篓/s);
+  assert.equal(callsFor(app, "digest_start").length, 0);
+  await app.click("digest-start");
+  assert.deepEqual(callsFor(app, "digest_start"), [{ category: "播客", source: "节目甲", kind: "show", plan: "mark" }]);
+  await app.click("digest-topic", "0");
+  // The parsed page keeps the attribute only; a browser checks the boxes from it.
+  for (const box of app.document.querySelectorAll("[data-digest-item]")) box.checked = box.hasAttribute("checked");
+  await app.click("digest-plan", JSON.stringify(["topic", false]));
+  assert.deepEqual(callsFor(app, "digest_plan").at(-1), { category: "播客", source: "节目甲", kind: "topic", topic: "开发工具", items: ["doc:a", "doc:b"] });
+});
+
+test("写作进行时刷新列表，不盖掉确认框，也不丢掉已勾选的内容", async () => {
+  let progress = "第 1 步";
+  const running = () => ({ ...listedDigests, tasks: [{ id: "t1", kind: "show", topic: "", state: "running", error: "", doc: "", progress }] });
+  const { app } = comfortable(op => op === "capabilities" ? { ...shelfCaps, digests: true, library: { ...shelfCaps.library, series: true } }
+    : op === "digests" ? running() : op === "digest_plan" ? offered : undefined);
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  await app.click("shelf-category", "播客");
+  await app.click("shelf-series", "节目甲");
+  await app.click("digests");
+  for (const box of app.document.querySelectorAll("[data-digest-item]")) box.checked = true;
+  app.$("digest-topic").setAttribute("value", "自己起的名");
+  app.$("digest-topic").value = "自己起的名";
+  progress = "第 2 步";
+  await app.flushTimers();
+  assert.match(app.$("dialog").textContent, /第 2 步/);
+  assert.equal(app.document.querySelectorAll("[data-digest-item][checked]").length, 2);
+  assert.equal(app.$("digest-topic").getAttribute("value"), "自己起的名");
+  for (const box of app.document.querySelectorAll("[data-digest-item]")) box.checked = true;
+  await app.click("digest-plan", JSON.stringify(["topic", false]));
+  progress = "第 3 步";
+  await app.flushTimers();
+  assert.ok(app.document.querySelector('[data-action="digest-start"]'));
+});
+
+test("服务没有总结能力时节目页不出现入口；拒绝原因用中文说明", async () => {
+  const open = async digests => {
+    const { app } = comfortable(op => op === "capabilities" ? { ...shelfCaps, digests, library: { ...shelfCaps.library, series: true } }
+      : op === "digests" ? listedDigests : op === "digest_plan" ? { status: 409, body: { error: "summary_kept" } } : undefined);
+    await app.connect({ stay: true });
+    await app.click("view", "shelf");
+    await app.click("shelf-category", "播客");
+    await app.click("shelf-series", "节目甲");
+    return app;
+  };
+  assert.equal((await open(false)).document.querySelector('[data-action="digests"]'), null);
+  const app = await open(true);
+  await app.click("digests");
+  await app.click("digest-plan", JSON.stringify(["show", false]));
+  assert.match(app.document.body.textContent, /划线、批注或改过的内容/);
+  assert.equal(callsFor(app, "digest_start").length, 0);
+});
+
+test("YouTube 频道可以列出全部往期，没读完时说明", async () => {
+  const snapshot = fixture();
+  snapshot.sources[0] = { ...snapshot.sources[0], kind: "podcast", url: "https://www.youtube.com/channel/UC0000000000000000000000" };
+  const app = page(snapshot, (op) => op === "subscription_check" ? { ...snapshot, partial: ["s0"] } : undefined);
+  await app.connect();
+  await app.click("view", "sources");
+  await app.click("source-more", "s0");
+  await app.click("check-all", "s0");
+  assert.deepEqual(callsFor(app, "subscription_check"), [{ ids: ["s0"], everything: true }]);
+  assert.match(app.document.body.textContent, /往期列表没有读完/);
+  await app.click("source-more", "s1");
+  assert.equal(app.document.querySelector('[data-action="check-all"]'), null);
 });

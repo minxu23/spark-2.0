@@ -516,6 +516,27 @@ def meeting(url):
                  track=talk["track"], number=number) for number, talk in enumerate(talks[:_ENTRIES], 1)]
 
 
+def everything(url):
+    """The feed of a source and, for a YouTube channel, all that it has uploaded, and whether that is all of it.
+
+    The two are read together: a list alone gives no dates, so what the feed names keeps its own.
+    """
+    rows = discover(url)
+    asked = _target(_feed_url(url))
+    query = parse_qs(asked[0].query)
+    key = query.get("playlist_id", [""])[0] or "UU" + query.get("channel_id", [""])[0][2:]
+    # Any other playlist is read to its end by every check, and other sources list what they have.
+    if asked[1] not in ("youtube.com", "www.youtube.com", "m.youtube.com") or not re.fullmatch(r"UU[A-Za-z0-9_-]{22}", key):
+        return rows, True
+    videos, complete = playlist(key)
+    if not videos:
+        raise ValueError("The list of the channel could not be read")
+    named = {parse_qs(urlsplit(row["url"]).query).get("v", [""])[0] for row in rows}
+    # None of these says "whole": a video that turns up only later is an old one of the channel, not a new one.
+    return rows + [dict(title=title, url="https://www.youtube.com/watch?v=" + video, published="", guid="", summary="",
+                        listed=True) for video, title in videos if video not in named], complete
+
+
 def discover(url):
     feed = _feed_url(url)
     base, _, body = _fetch(feed, feed=True)

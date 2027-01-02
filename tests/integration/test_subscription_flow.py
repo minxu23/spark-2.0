@@ -100,6 +100,29 @@ class SubscriptionFlowCases:
         # What leaves the feed and shows on the list only keeps what was known of it.
         self.assertEqual(states(rows("v4", "v1"))["v4"], "new")
 
+    def test_a_channel_lists_its_earlier_videos_only_when_asked(self):
+        source = self.source("channel", "podcast")
+        def row(key, published="", **more):
+            return dict(title=key, url="https://www.youtube.com/watch?v=" + key, published=published, guid="", summary="", **more)
+        self.feeds[source["url"]] = [row("v9", "2023-11-14T00:00:00+00:00")]
+        self.check(source)
+        complete = [False]
+        asked = self.enterContext(patch.object(subscription_flow.fetch, "everything",
+            side_effect=lambda url: (self.feeds[url] + [row("old1", listed=True), row("old2", listed=True)], complete[0])))
+        found = self.check(source)
+        self.assertEqual(asked.call_count, 0)
+        found = self.member("subscription_check", ids=[source["id"]], everything=True)
+        self.assertEqual({item["title"]: item["state"] for item in found["items"]},
+                         {"v9": found["items"][0]["state"], "old1": "backlog", "old2": "backlog"})
+        self.assertEqual(found["partial"], [source["id"]])
+        # A video that the list names only later is an old one, and a complete list takes the note away.
+        complete[0] = True
+        self.feeds[source["url"]] = [row("v9", "2023-11-14T00:00:00+00:00"), row("old3", listed=True)]
+        found = self.member("subscription_check", ids=[source["id"]], everything=True)
+        self.assertEqual({item["title"]: item["state"] for item in found["items"]}["old3"], "backlog")
+        self.assertEqual(found["partial"], [])
+        self.assert_problem(400, "invalid_request", self.member, "subscription_check", ids=[source["id"]], everything="yes")
+
     def test_video_belongs_to_podcast_before_news(self):
         news = self.source("aaa")
         show = self.source("zzz", "podcast")

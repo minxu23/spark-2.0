@@ -86,7 +86,7 @@ def _discover_all(targets, discover):
 def _record_later(space, token, owner, target, started, future):
     """Apply the same identity and version checks as a result that arrives in time."""
     try:
-        rows = future.result()
+        rows = _rows(target, future.result())
 
         def record(op, rows, *failure):
             with authorized(space, token, op) as (c, current, _):
@@ -107,7 +107,20 @@ def _record_later(space, token, owner, target, started, future):
         history.CHECKING.discard(target["id"])
 
 
+def _rows(target, result):
+    """The rows of a finished request, and a note whether the list of a channel ended early."""
+    if type(result) is tuple:
+        rows, complete = result
+        (history.PARTIAL.discard if complete else history.PARTIAL.add)(target["id"])
+        return rows
+    return result
+
+
 def check(space, token, data):
+    # `everything` asks for all earlier videos of a channel as well. It takes long, so no schedule does it.
+    everything = data.get("everything", False)
+    require(type(everything) is bool)
+    data = {key: value for key, value in data.items() if key != "everything"}
     with authorized(space, token) as (c, owner, started):
         before = history.inbox(c, owner, space)
         # A repeated click must not queue a source that is still being checked.
@@ -120,11 +133,11 @@ def check(space, token, data):
             require(db.execute("SELECT 1 FROM subscription_sources WHERE owner=? AND id=? AND active AND revision=?",
                                (owner, target["id"], target["revision"])).fetchone(), 409, "sources_changed")
         with lanes(owner)[0]:
-            return _fetch((fetch.meeting if target["meeting"] else fetch.discover, target["url"]))
+            return _fetch((fetch.meeting if target["meeting"] else fetch.everything if everything else fetch.discover, target["url"]))
 
     futures = _discover_all(targets, discover)
     finished = wait(futures, CHECK_WAIT).done
-    ready = [(target, future.result()) for target, future in zip(targets, futures) if future in finished]
+    ready = [(target, _rows(target, future.result())) for target, future in zip(targets, futures) if future in finished]
     for target, future in zip(targets, futures):
         if future not in finished:
             history.CHECKING.add(target["id"])
