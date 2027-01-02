@@ -68,10 +68,11 @@ internal object MacShare {
     class Change(val id: String, val request: String, /** The token of the text that was changed. Empty for an article that the Mac does not have. */ val base: String,
                  val isTrash: Boolean = false, val title: String = "", val body: String = "", val category: String = "", val source: String = "",
                  val link: String? = null, val author: String? = null, val published: Long? = null, val created: Long? = null, val seconds: Int? = null,
-                 val summary: String? = null, val files: List<File> = emptyList())
+                 val summary: String? = null, val files: List<File> = emptyList(),
+                 val video: String? = null, val audio: String? = null)
 
     /** [outcome] is `written`, `copied` (the Mac kept its text and ours beside it), `asked` (too much thrown away at once) or `passed`. */
-    @Serializable class Done(val outcome: String)
+    @Serializable class Done(val outcome: String, val same: String? = null, val covers: Boolean? = null)
 
     @Serializable class NewMark(val id: String, val quote: String, val before: String, val after: String, val note: String) {
         /** What the Mac calls it from then on. */
