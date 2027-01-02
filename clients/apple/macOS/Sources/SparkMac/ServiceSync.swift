@@ -388,28 +388,33 @@ import SparkCore
             .filter { $0.1 != saved.path && ($0.1 as NSString).deletingLastPathComponent == folder }
         for (page, path) in older.sorted(by: { $0.1 < $1.1 }) {
             let name = (path as NSString).lastPathComponent, fileKey = digest([account,"download",path])
-            guard let receipt = book[fileKey], receipt.remote != plan.id else { continue }
+            guard let receipt = book[fileKey] else { kept.append(name + "（不是从这个服务下载的）"); continue }
+            guard receipt.remote != plan.id else { continue }
             // The service keeps one that the person has put something into there. Without an answer it stays too.
             // `read` of the client refuses what is in the trash, which is what is asked about here.
             let answer: ServiceConnection.Document? = try? await link.api.call("read", ["id": receipt.remote])
             guard let there = answer, there.id == receipt.remote else { kept.append(name + "（没能向服务确认）"); continue }
             guard there.archived, there.owner == link.info.member else { kept.append(name + "（服务上仍保留着它）"); continue }
+            // Programmes whose names cannot be folders share one, so the folder alone does not say whose it is.
+            guard there.digest == plan.digest else { continue }
             try Task.checkCancellation()
             guard let text = try? LibraryWriter.latest(root, path: path) else { continue }
             var reasons = holds(page, path, text, fresh).map { [$0] } ?? []
             if receipt.content != LibraryWriter.hash(text) { reasons.append("你改过正文") }
             guard reasons.isEmpty else { kept.append(name + "（" + reasons.joined(separator: "、") + "）"); continue }
-            guard (try? discard(root.folder.appendingPathComponent(path))) != nil else {
+            // Opened first, so that nothing can fail between the move and its records.
+            guard let (directory, _) = try? LibraryWriter.directory(root, path, create: false),
+                  (try? discard(root.folder.appendingPathComponent(path))) != nil else {
                 kept.append(name + "（没能移到废纸篓）"); continue
             }
-            // Its records go with it, so that another download may have its name.
-            let (directory, _) = try LibraryWriter.directory(root, path, create: false)
             defer { try? directory.close() }
+            // Its records go with it, so that another download may have its name.
             unlinkat(directory.fileDescriptor, ".spark2-sync-" + digest([account,"download",receipt.remote]), 0)
             book[fileKey] = nil
             book[digest([sender,"local:" + path])] = nil
         }
-        return (try takePlainName(saved.path, of: plan), kept)
+        // A name that cannot be changed stays as it is; what was kept is still to be told.
+        return ((try? takePlainName(saved.path, of: plan)) ?? saved.path, kept)
     }
 
     /// The new copy takes the name without anything that told it apart, once no other file has that name.
@@ -426,7 +431,12 @@ import SparkCore
         guard try LibraryWriter.read(parent, reservation, limit: Self.recordBytes) == Data(old.utf8),
               renameatx_np(parent, old, parent, plain, UInt32(RENAME_EXCL)) == 0 else { return path }
         let target = (path as NSString).deletingLastPathComponent + "/" + plain
-        try reserveCopy(plain, as: reservation, beside: target, in: parent, replacing: Data(old.utf8))
+        do { try reserveCopy(plain, as: reservation, beside: target, in: parent, replacing: Data(old.utf8)) }
+        catch {
+            // The record and the file go on naming the same.
+            _ = renameatx_np(parent, plain, parent, old, UInt32(RENAME_EXCL))
+            throw error
+        }
         for (scope, prefix) in [(account, ["download"]), (sender, [])] {
             let from = digest([scope] + (prefix.isEmpty ? ["local:" + path] : prefix + [path]))
             let to = digest([scope] + (prefix.isEmpty ? ["local:" + target] : prefix + [target]))

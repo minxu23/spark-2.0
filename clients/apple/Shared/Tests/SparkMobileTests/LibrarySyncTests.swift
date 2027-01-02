@@ -325,6 +325,26 @@ actor ArticleService {
         #expect(await service.articles["a"]?.archived == true)
     }
 
+    // A summary that the service wrote anew: the one before it stays on the phone until the new one is there.
+    @Test func aReplacedSummaryStaysUntilTheNewOneHasArrived() async throws {
+        await service.set { $0.articles["old"] = .init(title: "示例节目", body: "旧总结", source: "示例节目", overview: true) }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        await service.set {
+            $0.articles["old"]?.archived = true
+            $0.articles["old"]?.rev = 2
+            $0.articles["new"] = .init(title: "示例节目", body: "新总结", source: "示例节目", overview: true)
+            $0.corrupt = ["new"]
+        }
+        await sync.run(whole: true)
+        #expect(try await library.entry("old")?.archived == false)
+        await service.set { $0.corrupt = [] }
+        await sync.run(whole: true)
+        await sync.run(whole: true)
+        #expect(try await library.entry("old")?.archived == true)
+        #expect(try await library.entry("new")?.archived == false)
+    }
+
     @Test func aLostReplyDoesNotStoreTwice() async throws {
         let (session, sync) = try await connected()
         let id = try await collect(session, "手机上的", "想法")
