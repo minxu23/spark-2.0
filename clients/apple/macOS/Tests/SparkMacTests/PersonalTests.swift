@@ -413,20 +413,25 @@ struct PersonalServerTests {
         sync.setSyncsFeeds(true)
         await next()
         #expect(own.feeds.map(\.title) == ["合成来源"] && sync.feedState.shared == 1 && sync.feedState.problem == nil)
-        // Skipping short videos goes both ways.
+        // Programmes skip short videos by themselves, and what a person said goes both ways. The default goes nowhere.
+        jobs.subscriptions[0].kind = "播客"
+        let shared = try #require(own.feeds.first)
+        await own.change(shared.id, title: shared.title, kind: "播客", group: shared.group, skipsShorts: shared.leavesShorts)
+        await next()
+        #expect(own.feeds.first?.leavesShorts == true && jobs.subscriptions.first?.skipShorts == nil)
+        await own.change(shared.id, title: shared.title, kind: "播客", group: shared.group, skipsShorts: false)
+        await next()
+        #expect(jobs.subscriptions.first?.skipShorts == false && own.feeds.first?.leavesShorts == false)
         jobs.subscriptions[0].skipShorts = true
         await next()
-        #expect(own.feeds.first?.skipsShorts == true)
-        jobs.subscriptions[0].skipShorts = nil
+        #expect(own.feeds.first?.leavesShorts == true)
+        jobs.subscriptions[0].skipShorts = false
         await next()
-        #expect(own.feeds.first?.skipsShorts == false)
-        let shared = try #require(own.feeds.first)
-        await own.change(shared.id, title: shared.title, kind: shared.kind, group: shared.group, skipsShorts: true)
         await next()
-        #expect(jobs.subscriptions.first?.skipShorts == true && own.feeds.first?.skipsShorts == true)
-        await own.change(shared.id, title: shared.title, kind: shared.kind, group: shared.group, skipsShorts: false)
+        #expect(own.feeds.first?.leavesShorts == false && jobs.subscriptions.first?.skipShorts == false)
+        await own.change(shared.id, title: shared.title, kind: "播客", group: shared.group, skipsShorts: true)
         await next()
-        #expect(jobs.subscriptions.first?.skipShorts == false && own.feeds.first?.skipsShorts == false)
+        #expect(jobs.subscriptions.first?.skipShorts == true && own.feeds.first?.leavesShorts == true)
 
         own.remove(try #require(own.feeds.first).id)
         await next()

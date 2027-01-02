@@ -632,7 +632,7 @@ private struct FeedView: View {
         }
         .onAppear {
             if let feed, kind.isEmpty {
-                (title, kind, group, skipsShorts) = (feed.title, feed.kind, feed.group, feed.skipsShorts)
+                (title, kind, group, skipsShorts) = (feed.title, feed.kind, feed.group, feed.leavesShorts)
             }
         }
         .navigationDestination(isPresented: $listing) {
@@ -703,7 +703,7 @@ private struct FeedView: View {
 
     private var isSame: Bool {
         guard let feed else { return true }
-        return title == feed.title && kind == feed.kind && group == feed.group && skipsShorts == feed.skipsShorts
+        return title == feed.title && kind == feed.kind && group == feed.group && skipsShorts == feed.leavesShorts
     }
 }
 
