@@ -67,7 +67,13 @@ internal suspend fun MacSync.feeds(client: MacClient) {
         var answer = ask(MacShare.FeedChange())
         if (!contents.syncsFeeds) return
         // Compared once, because this goes on every minute and there may be hundreds.
-        val there = answer.feeds.flatMapTo(HashSet()) { keys(it) }
+        val there = HashSet<String>()
+        val said = HashSet<String>()
+        for (row in answer.feeds) {
+            val addresses = keys(row)
+            there.addAll(addresses)
+            if (row.shorts != null) said.addAll(addresses)
+        }
         fun isThere(keys: Set<String>) = keys.meets(there)
 
         // What a person left on the Mac or on another device.
@@ -89,12 +95,18 @@ internal suspend fun MacSync.feeds(client: MacClient) {
         val new = own.state.value.feeds.filter { !it.paused && it.id !in contents.feeds && (it.feed != null || it.failure != null) && !isSecret(it) && !isThere(known(it)) }
         val offered = new.map { it.id }.toSet()
         val choices = own.state.value.feeds.filter { feed ->
-            feed.shortsChoice != null && feed.shortsChoice != contents.shorts[feed.id] &&
-                !isSecret(feed) && isThere(known(feed))
+            val mine = feed.shortsChoice ?: return@filter false
+            val agreed = contents.shorts[feed.id]
+            val addresses = known(feed)
+            mine != agreed && !isSecret(feed) && isThere(addresses) &&
+                (agreed != null || mine || !addresses.meets(said))
         }
         if (remove.isNotEmpty() || new.isNotEmpty() || choices.isNotEmpty()) {
             answer = ask(MacShare.FeedChange(
-                add = new.map { MacShare.Feed(listOfNotNull(it.feed, it.address), it.title, it.kind, it.group, it.skipsShorts) },
+                add = new.map {
+                    MacShare.Feed(listOfNotNull(it.feed, it.address), it.title, it.kind, it.group, it.skipsShorts,
+                        shortsChosen = it.shortsChoice != null || it.macShorts != null)
+                },
                 remove = remove,
                 shorts = choices.map { MacShare.FeedChange.Shorts(known(it).sorted(), it.skipsShorts) }.ifEmpty { null }
             ))
@@ -123,10 +135,11 @@ internal suspend fun MacSync.feeds(client: MacClient) {
                     // Two rows of the Mac may be one source here. Only the first is followed, or they would take turns.
                     if (row.manual != null && followed.add(same.id)) own.follow(same.id, row.manual, same.id in offered)
                     if (chosen.add(same.id)) {
-                        val last = contents.shorts[same.id] ?: same.macShorts
-                        val firstOff = last == null && same.shortsChoice == false
-                        if (firstOff || row.skipsShorts == (last ?: false) || own.followShorts(same.id, row.skipsShorts)) {
-                            contents.shorts[same.id] = row.skipsShorts
+                        val last = contents.shorts[same.id]
+                        val turned = row.shortsChosen == null && !row.skipsShorts && last == true
+                        val shorts = if (turned) false else row.shorts
+                        if (shorts != null && (shorts == last || own.followShorts(same.id, shorts))) {
+                            contents.shorts[same.id] = shorts
                         }
                     }
                     agree(own, same, keys)
@@ -134,7 +147,7 @@ internal suspend fun MacSync.feeds(client: MacClient) {
                     // Turned off while it was written.
                     if (!contents.syncsFeeds) return@withContext
                     chosen.add(it.id)
-                    contents.shorts[it.id] = row.skipsShorts
+                    it.macShorts?.let { shorts -> contents.shorts[it.id] = shorts }
                     agree(own, it, keys)
                     for (key in keys) places[key] = it
                     isNew = true

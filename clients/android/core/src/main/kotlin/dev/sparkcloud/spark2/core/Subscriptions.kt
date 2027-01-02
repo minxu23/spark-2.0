@@ -397,7 +397,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     suspend fun change(id: String, title: String, kind: String, group: String, skipsShorts: Boolean? = null, paused: Boolean? = null, manual: Boolean? = null) = withContext(NonCancellable) {
         val old = feed(id) ?: return@withContext
         val name = title.trim().firstPoints(TITLE).ifEmpty { old.title }
-        if (!save(old.copy(title = name, kind = if (kind in Feed.KINDS) kind else old.kind, group = group.trim(), shortsChoice = skipsShorts ?: old.shortsChoice, paused = paused ?: old.paused, manual = manual ?: old.manual))) return@withContext
+        if (!save(old.copy(title = name, kind = if (kind in Feed.KINDS) kind else old.kind, group = group.trim(), shortsChoice = skipsShorts?.takeIf { it != old.skipsShorts } ?: old.shortsChoice, paused = paused ?: old.paused, manual = manual ?: old.manual))) return@withContext
         try { follow() } catch (problem: LocalLibrary.Problem) { _state.update { it.copy(problem = problem.words) } }
         val folded = session.openLibrary()?.folded
         if (folded != null && old.title in folded.names.value) {
@@ -412,7 +412,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     internal suspend fun bring(row: MacShare.Feed): Feed? {
         val address = row.addresses.firstOrNull()?.let(FeedSource::address) ?: return null
         val feed = new(row.title, if (row.kind in Feed.KINDS) row.kind else Feed.KINDS.first(), row.group, address, 0)
-            .copy(macShorts = row.skipsShorts, manual = row.manual == true, macManual = row.manual)
+            .copy(macShorts = row.shorts, manual = row.manual == true, macManual = row.manual)
         return if (save(feed)) feed else null
     }
 
@@ -427,7 +427,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
 
     internal suspend fun followShorts(id: String, skips: Boolean): Boolean {
         val old = feed(id) ?: return false
-        return save(old.copy(macShorts = skips, shortsChoice = null))
+        return save(old.copy(macShorts = skips, shortsChoice = old.shortsChoice?.takeIf { it == skips }))
     }
 
     /** The articles stay in the library. [tells] is false for what the Mac said itself. */

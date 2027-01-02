@@ -7,6 +7,8 @@ struct FeedCheck: Equatable, Sendable {
     var title = "", latest = "", published = ""
     var count = 0
     var hasAudio = false
+    /// The feed that was read, where the address that was typed names the channel in another way.
+    var resolved: URL?
 
     /// Two short facts under the name.
     var facts: String {
@@ -33,7 +35,9 @@ struct FeedCheck: Equatable, Sendable {
                 if let direct = try? FeedSource.youtubeFeed(url) { feed = direct }
                 else { feed = try FeedSource.youtubeFeed(url, html: String(decoding: try await fetch(url), as: UTF8.self)) }
             }
-            return try found(try await fetch(feed), from: feed, as: url, format: "youtube")
+            var result = try found(try await fetch(feed), from: feed, as: url, format: "youtube")
+            result.resolved = feed
+            return result
         }
         let data = try await fetch(url)
         if let feed = try? found(data, from: url, as: url, format: "rss") { return feed }
@@ -178,9 +182,8 @@ struct FeedForm: View {
                         Text("Substack").tag("substack")
                     }.secondaryPicker().labelsHidden().fixedSize()
                 }
-                if kind == "信息" {
-                    InvestmentLabelled("信息分组") { TextField("信息分组", text: $group, prompt: Text("选填")).textFieldStyle(.roundedBorder).labelsHidden() }
-                } else if format == "rss" {
+                InvestmentLabelled("分组") { TextField("分组", text: $group, prompt: Text("选填")).textFieldStyle(.roundedBorder).labelsHidden() }
+                if kind != "信息", format == "rss" {
                     InvestmentLabelled("音频托管域名") {
                         TextField("音频托管域名", text: $host, prompt: Text("选填，多个用逗号隔开")).textFieldStyle(.roundedBorder).labelsHidden()
                     }
@@ -216,7 +219,7 @@ struct FeedForm: View {
         guard !SourceReach.isUnreadable(url) else { message = SourceReach.refusal; return }
         guard let domain = kind == "信息" || format != "rss" ? "" : SubscriptionDesk.mediaHost(host) else { message = "请检查托管域名。"; return }
         var feed = Subscription(title: title, kind: kind, url: url, mediaHost: domain, format: format,
-                                legacyGroup: kind == "信息" ? SubscriptionDesk.normalizedGroup(group) : nil)
+                                legacyGroup: SubscriptionDesk.normalizedGroup(group).isEmpty ? nil : SubscriptionDesk.normalizedGroup(group))
         feed.automatic = minutes > 0
         feed.interval = minutes
         if captions, feed.automatic, feed.supportsCaptions { feed.captionsSince = Date() }

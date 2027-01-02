@@ -18,19 +18,18 @@ struct SubscriptionDesk:View {
     let onClose:()->Void
     @Environment(ReaderPreferences.self) private var prefs
     @State private var query=""
-    @State private var collapsed=Set<String>()
-    @State private var editing:Subscription?
-    @State private var groupDraft=""
+    @State private var selection=Set<UUID>()
+    @State private var state=SourceState.all
+    @State private var group:String?
     @State private var kind="全部"
     @State private var panel:Panel?
-    @State private var removing:Subscription?
     @State private var batch=[Subscription]()
     @State private var confirm=false
     @State private var pendingImport=[Subscription]()
     @State private var showImport=false
     @State private var error=""
     enum Panel:String, Identifiable {
-        case add="添加订阅", settings="更新设置", tasks="任务记录"
+        case add="添加订阅", bulk="批量添加", settings="更新设置", tasks="任务记录"
         var id:Self { self }
     }
     static func normalizedGroup(_ input:String)->String {
@@ -44,7 +43,10 @@ struct SubscriptionDesk:View {
             return match && (term.isEmpty || [row.title,row.url.host ?? "",row.legacyGroup ?? ""].contains{$0.localizedCaseInsensitiveContains(term)})
         }
     }
-    private var visible:[Subscription] { Self.filter(jobs.subscriptions,kind:kind,query:query) }
+    private var visible:[SourceRow] {
+        Self.filter(jobs.subscriptions,kind:kind,query:query).filter{group==nil || ($0.legacyGroup ?? "")==group}
+            .map{SourceRow($0,results:jobs.results[$0.id] ?? [])}.filter(state.holds)
+    }
     private func show(_ feeds:[Subscription],scope:String="全部") {
         jobs.resultScope=scope
         jobs.importSummary=""
@@ -56,7 +58,7 @@ struct SubscriptionDesk:View {
         else { jobs.checkSubscriptions(rows,workspace:workspace) }
     }
     var body:some View {
-        let rows=visible
+        let shown=visible, rows=shown.map(\.feed)
         if !jobs.presentedFeeds.isEmpty {
             SubscriptionResults(workspace:workspace,jobs:jobs,onClose:onClose).id(ObjectIdentifier(jobs))
         } else {
@@ -66,11 +68,12 @@ struct SubscriptionDesk:View {
                 Text(verbatim: "\(jobs.subscriptions.count)个来源").foregroundStyle(Theme.muted).tightDigits()
                 Spacer()
                 Button {panel = .add} label:{Label("添加订阅",systemImage:"plus")}
+                Button {panel = .bulk} label:{Label("批量添加",systemImage:"text.badge.plus")}
                 if jobs.busy {
                     BatchControls(jobs:jobs).foregroundStyle(prefs.accent)
                 } else {
                     Button {refresh(rows)} label:{
-                        Label(kind=="全部" && query.isEmpty ? "检查更新":"刷新所列",systemImage:"arrow.clockwise")
+                        Label(rows.count==jobs.subscriptions.count ? "检查更新":"刷新所列",systemImage:"arrow.clockwise")
                             .padding(.horizontal,13).frame(height:32).foregroundStyle(Theme.onControl)
                             .background(prefs.control,in:.rect(cornerRadius:8))
                     }.disabled(rows.isEmpty).keyboardShortcut("r",modifiers:.command)
@@ -81,6 +84,16 @@ struct SubscriptionDesk:View {
             overview
             HStack(spacing:12) {
                 SectionTabs(categories:["全部","信息","播客","会议","失败"],choice:$kind,inset:7)
+                let groups=Set(jobs.subscriptions.compactMap(\.legacyGroup).filter{!$0.isEmpty}).sorted()
+                if !groups.isEmpty {
+                    Menu(group.map{$0.isEmpty ? "未分组":$0} ?? "全部分组") {
+                        Button("全部分组"){group=nil}
+                        ForEach(groups,id:\.self){name in Button(name){group=name}}
+                        Button("未分组"){group=""}
+                    }.fixedSize()
+                }
+                Picker("状态",selection:$state){ForEach(SourceState.allCases){Text($0.rawValue).tag($0)}}.labelsHidden().fixedSize()
+                Spacer(minLength:0)
                 HStack {
                     Image(systemName:"magnifyingglass")
                     TextField("搜索名称、分组或域名",text:$query).accessibilityIdentifier("subscriptions.search").accessibilityLabel("搜索订阅").textFieldStyle(.plain)
@@ -95,45 +108,17 @@ struct SubscriptionDesk:View {
                     Text(jobs.subscriptions.isEmpty ? "本资料库还没有订阅" : (kind=="失败" && query.isEmpty ? "没有刷新失败的来源":"没有匹配的订阅")).font(.title3.bold())
                     if jobs.subscriptions.isEmpty {
                         Button("导入 Spark 1.0订阅清单…"){importList()}.buttonStyle(.link)
-                    } else { Button("查看全部"){query="";kind="全部"}.buttonStyle(.link) }
+                    } else { Button("查看全部"){query="";kind="全部";state = .all;group=nil}.buttonStyle(.link) }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             } else {
-                ScrollView {
-                    let sections=Dictionary(grouping:rows) { $0.kind + ($0.kind=="信息" ? "  ·  "+$0.groupName : "") }
-                    LazyVStack(spacing:0,pinnedViews:[.sectionHeaders]) {
-                        ForEach(sections.keys.sorted(),id:\.self) { name in
-                            let members=sections[name] ?? []
-                            let expanded = !collapsed.contains(name) || !query.isEmpty
-                            Section {
-                                if expanded {
-                                    ForEach(members) { feed in
-                                        SubscriptionLine(feed:feed,jobs:jobs,show:{show([feed])},refresh:{refresh([feed])},remove:{removing=feed},editGroup:{
-                                            groupDraft=feed.legacyGroup ?? ""
-                                            editing=feed
-                                        })
-                                        Divider()
-                                    }
-                                }
-                            } header: {
-                                HStack(spacing:10) {
-                                    Button {
-                                        if !collapsed.insert(name).inserted {collapsed.remove(name)}
-                                    } label: {
-                                        Image(systemName:expanded ? "chevron.down":"chevron.right").frame(width:12)
-                                        Text(name).fontWeight(.semibold)
-                                        Text("\(members.count)").foregroundStyle(Theme.muted)
-                                    }.disabled(!query.isEmpty)
-                                    Spacer()
-                                    Button("刷新本组"){refresh(members)}.foregroundStyle(prefs.accent).disabled(jobs.busy)
-                                }.buttonStyle(.plain).font(.system(size:13)).frame(height:40).background(Theme.paper)
-                            }
-                        }
-                    }.padding(.horizontal,26)
-                }.id(kind+query).frame(maxWidth:.infinity,maxHeight:.infinity)
+                SourceTable(workspace:workspace,jobs:jobs,rows:shown,selection:$selection,show:{show([$0])},check:{refresh($0)})
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
             }
+            TaskBar(board:jobs.board,jobs:jobs,workspace:workspace)
             Divider()
             HStack(spacing:14) {
-                if jobs.busy {
+                // The bar above says what a task is doing.
+                if jobs.busy, jobs.currentFeed != nil || jobs.board.shown?.state != .running {
                     ProgressView().controlSize(.small).accessibilityLabel("更新进度").accessibilityValue("\(jobs.completed) / \(jobs.total)")
                     Text(jobs.currentFeed==nil ? "正在处理任务…" : "刷新中  \(min(jobs.total,jobs.completed+1)) / \(jobs.total)")
                     if let active=jobs.subscriptions.first(where:{$0.id==jobs.currentFeed}) {Text(active.title).lineLimit(1)}
@@ -163,6 +148,8 @@ struct SubscriptionDesk:View {
         .sheet(item:$panel) { choice in
             if choice == .add {
                 FeedSheet(jobs:jobs){query="";kind="全部"}
+            } else if choice == .bulk {
+                BulkAddSheet(jobs:jobs){query="";kind="全部";state = .all;group=nil}
             } else {
                 SubscriptionActions(workspace:workspace,library:library,jobs:jobs,history:choice == .tasks){
                     panel=nil
@@ -173,21 +160,9 @@ struct SubscriptionDesk:View {
         .confirmationDialog("刷新\(batch.count)个订阅？新内容直接进书架，不调用模型，不下载音视频。",isPresented:$confirm) {
             Button("开始刷新"){jobs.checkSubscriptions(batch,workspace:workspace)}
         }
-        .confirmationDialog("从本机订阅中移除该来源？打开了「同步订阅」的手机和平板也会退订。已收录文章和旧版设置都会保留。",isPresented:Binding(get:{removing != nil},set:{if !$0 {removing=nil}}),presenting:removing){ row in
-            Button("退订「"+row.title+"」",role:.destructive){jobs.subscriptions.removeAll{$0.id==row.id}}
-        }
         .confirmationDialog("将\(pendingImport.count)个 Spark 1.0订阅加入本资料库？导入后默认手动刷新。",isPresented:$showImport) {
             Button("导入"){jobs.mergeFeeds(pendingImport);jobs.acknowledgeLegacy();jobs.subscriptionWarning="";query="";kind="全部"}
         } message:{Text(SourceReach.importNote)}
-        .alert("信息分组",isPresented:Binding(get:{editing != nil},set:{if !$0 {editing=nil}}),presenting:editing) { feed in
-            TextField("填写分组名称，留空为未分组",text:$groupDraft)
-            Button("取消",role:.cancel){}
-            Button("保存"){
-                if let i=jobs.subscriptions.firstIndex(where:{$0.id==feed.id}) {
-                    jobs.subscriptions[i].legacyGroup=Self.normalizedGroup(groupDraft)
-                }
-            }
-        } message:{feed in Text(feed.title)}
         .alert("导入订阅",isPresented:Binding(get:{!error.isEmpty},set:{if !$0 {error=""}})){}message:{Text(error)}
     }
     }
@@ -205,7 +180,7 @@ struct SubscriptionDesk:View {
         HStack(spacing:compact ? 10:18) {
                 if !compact { Text("工作概览").foregroundStyle(Theme.muted) }
                 Button("需处理\(pending.count)"){show(pending,scope:"待选")}.disabled(pending.isEmpty)
-                Button("失败\(failed.count)"){query="";kind="失败";collapsed=[]}
+                Button("失败\(failed.count)"){query="";kind="失败";state = .all;group=nil}
                 Button("任务"){panel = .tasks}
                 Button("成果\(saved.count)"){show(saved,scope:"已收录")}.disabled(saved.isEmpty)
             }.buttonStyle(.plain).foregroundStyle(prefs.accent).padding(.horizontal,14).padding(.vertical,8)
@@ -224,61 +199,29 @@ struct SubscriptionDesk:View {
     }
 }
 
-private struct SubscriptionLine:View {
+struct SubscriptionMenu:View {
     let feed:Subscription
     let jobs:LibraryJobs
+    let check:()->Void
     let show:()->Void
-    let refresh:()->Void
-    let remove:()->Void
-    let editGroup:()->Void
     @State private var confirmCaptions=false
     @State private var editingHost=false
     @State private var hostDraft=""
+    @State private var editingGroup=false
+    @State private var groupDraft=""
+    @State private var removing=false
     private func schedule(_ minutes:Int,captions:Bool) {
         jobs.schedule(feed,minutes:minutes,captions:captions)
     }
-    @State private var hover=false
-    @Environment(ReaderPreferences.self) private var prefs
-    private var active:Bool {jobs.currentFeed==feed.id}
     private func toggle(_ field:WritableKeyPath<Subscription,Bool?>) {
         guard let i=jobs.subscriptions.firstIndex(where:{$0.id==feed.id}) else{return}
         jobs.subscriptions[i][keyPath:field] = feed[keyPath:field] != true
     }
     var body:some View {
-        HStack(spacing:14) {
-            Image(systemName:feed.kind=="播客" ? "waveform":feed.kind=="会议" ? "person.3":"newspaper")
-                .font(.system(size:16)).foregroundStyle(Theme.muted).frame(width:36,height:36).background(Theme.sidebar,in:.rect(cornerRadius:9))
-            VStack(alignment:.leading,spacing:5) {
-                Text(feed.title).font(.system(size:15,weight:.semibold)).fixedSize(horizontal:false,vertical:true).help(feed.title)
-                HStack {
-                if active {Text("刷新中").foregroundStyle(prefs.accent)}
-                else if let result=feed.result {Text(result).foregroundStyle(feed.failed==true ? Color.red:Theme.muted).help(result)}
-                // Said only where it differs from what the kind does by itself.
-                if feed.isYouTube && feed.leavesShorts != (feed.kind=="播客") {Text(feed.leavesShorts ? "跳过短视频":"保留短视频").foregroundStyle(Theme.muted)}
-                Text(feed.url.host ?? "")
-                    .font(.system(size:12)).foregroundStyle(Theme.muted).lineLimit(1)
-                }.font(.system(size:12)).lineLimit(1)
-                if let note=SourceReach.note(feed.url) {Text(note).font(.system(size:12)).foregroundStyle(Theme.muted)}
-            }.frame(maxWidth:.infinity,alignment:.leading)
-            if let results=jobs.results[feed.id],!results.isEmpty {
-                let n=results.pendingIDs.count
-                let label=feed.isYouTube ? "查看节目":(feed.showsNewResults(results) ? "查看新增":"最近收录")
-                Button(n>0 ? "待选\(n)期":label,action:show)
-                    .buttonStyle(.link).foregroundStyle(prefs.accent)
-            }
-
-            VStack(alignment:.trailing,spacing:3){
-                if feed.automatic {
-                    Text("每\(feed.minutes/60)小时 · "+(feed.captionsSince == nil ? "收链接":"收字幕"))
-                    if let date=feed.nextCheck,date>Date() {
-                        Text("下次约"+date.dayAndClock)
-                    } else {Text("等待下次唤醒")}
-                } else if let date=feed.lastChecked { Text(date.dayAndClock).foregroundStyle(Theme.muted) }
-                else if feed.result==nil && !active { Text("尚未刷新").foregroundStyle(Theme.muted) }
-            }.lineLimit(1).font(.system(size:12)).tightDigits().frame(width:148,alignment:.trailing)
-            Button(action:refresh){Image(systemName:"arrow.clockwise").frame(width:30,height:30).foregroundStyle(prefs.accent)}
-                .buttonStyle(.plain).disabled(jobs.busy).help("刷新 "+feed.title).accessibilityLabel("刷新 "+feed.title)
-            Menu {
+        Menu {
+            Button("现在检查",action:check).disabled(jobs.busy)
+            if jobs.results[feed.id]?.isEmpty == false {Button("查看节目",action:show)}
+            Group {
                 Menu("自动更新") {
                     ForEach([0,60,360,1440],id:\.self) { minutes in
                         Button((feed.minutes==minutes ? "✓ ":"")+(minutes==0 ? "关闭":"每\(minutes/60)小时")) {
@@ -292,7 +235,7 @@ private struct SubscriptionLine:View {
                         } else {Button("改为只收链接"){schedule(feed.minutes,captions:false)}}
                     }
                 }
-                if feed.kind=="信息" {Button("设置分组…",action:editGroup)}
+                Button("设置分组…"){groupDraft=feed.legacyGroup ?? "";editingGroup=true}
                 if feed.isYouTube {
                     Button(feed.leavesShorts ? "✓ 跳过短视频":"跳过短视频") {jobs.skipShorts(feed.id,!feed.leavesShorts)}
                 }
@@ -307,14 +250,22 @@ private struct SubscriptionLine:View {
                     }.help("私人订阅的音频地址和密钥不写进笔记")
                 }
                 Divider()
-                Button("退订…",role:.destructive,action:remove)
-            } label:{Image(systemName:"ellipsis").frame(width:26,height:28)}
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(!jobs.canEditSources)
-            .help(jobs.canEditSources ? "更多操作":"正在收录或整理，结束后可以更改来源").accessibilityLabel(feed.title+" 更多操作")
-        }.padding(.vertical,10).frame(minHeight:67).padding(.horizontal,12).background(hover ? Theme.soft:Color.clear,in:.rect(cornerRadius:6)).padding(.horizontal,-12)
+                Button("退订…",role:.destructive){removing=true}
+            }.disabled(!jobs.canEditSources)
+        } label:{Image(systemName:"ellipsis").frame(width:22,height:18)}
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help(jobs.canEditSources ? "更多操作":"正在收录或整理，结束后可以更改来源").accessibilityLabel(feed.title+" 更多操作")
         .confirmationDialog("允许「"+feed.title+"」自动收录此后发布的新视频字幕？",isPresented:$confirmCaptions,titleVisibility:.visible) {
             Button("允许自动收录字幕"){schedule(feed.minutes,captions:true)}
         } message:{Text("只保存字幕，不下载音轨、不调用模型。发布时间无法确认的节目留待手选。")}
+        .confirmationDialog("从本机订阅中移除该来源？打开了「同步订阅」的手机和平板也会退订。已收录文章和旧版设置都会保留。",isPresented:$removing,titleVisibility:.visible) {
+            Button("退订「"+feed.title+"」",role:.destructive){jobs.unsubscribe([feed.id])}
+        }
+        .alert("分组",isPresented:$editingGroup) {
+            TextField("填写分组名称，留空为未分组",text:$groupDraft)
+            Button("取消",role:.cancel){}
+            Button("保存"){jobs.setGroup([feed.id],groupDraft)}
+        } message:{Text(feed.title)}
         .alert("音频托管域名",isPresented:$editingHost) {
             TextField("例如 media.example.com",text:$hostDraft)
             Button("取消",role:.cancel){}
@@ -323,7 +274,6 @@ private struct SubscriptionLine:View {
                 jobs.subscriptions[i].mediaHost=host
             }.disabled(SubscriptionDesk.mediaHost(hostDraft)==nil)
         } message:{Text("音频和订阅地址不在同一个网站时填写，有多个就用逗号隔开。留空表示只从订阅地址所在的网站下载。")}
-        .onHover{hover=$0}
     }
 }
 

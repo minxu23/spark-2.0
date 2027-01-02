@@ -15,6 +15,8 @@ struct BatchLedger: Codable, Equatable {
         var note: String?
         /// The model or the library is no longer the one that was confirmed. The rest waits for the device.
         var isHeld = false
+        /// Paused on this Mac. Optional, so that an older record is still read.
+        var isPaused: Bool?
         /// Stopped by the person. The record stays, so that the same request does not start it again.
         var isCancelled = false
         /// How often an article met something that passes, and when it is tried again.
@@ -94,7 +96,7 @@ struct BatchLedger: Codable, Equatable {
     }
 
     private func isOpen(_ task: Task, _ library: String, _ now: Date) -> Bool {
-        !task.isHeld && !task.isCancelled && task.submit.conditions.library == library
+        !task.isHeld && !task.isCancelled && task.isPaused != true && task.submit.conditions.library == library
             && (task.submit.action == .collect || now.timeIntervalSince(heard[task.device] ?? now) < Self.unheard)
     }
 
@@ -139,6 +141,12 @@ struct BatchLedger: Codable, Equatable {
         (tasks[index].isHeld, tasks[index].note) = (true, note)
     }
 
+    mutating func pause(_ request: String, _ paused: Bool) {
+        for index in tasks.indices where tasks[index].submit.request == request && !tasks[index].isOver {
+            tasks[index].isPaused = paused ? true : nil
+        }
+    }
+
     /// A device that was removed has nothing done for it any more.
     mutating func keep(devices: Set<String>) { tasks.removeAll { !devices.contains($0.device) } }
 }
@@ -168,6 +176,8 @@ struct BatchLedger: Codable, Equatable {
     @ObservationIgnored private let wrote: @MainActor (LibraryLocation) -> Void
     @ObservationIgnored private let pause: TimeInterval
     private(set) var ledger: BatchLedger
+    /// Where the Mac shows what it does for the devices.
+    @ObservationIgnored var board: @MainActor (LibraryLocation) -> RunBoard? = { _ in nil }
     @ObservationIgnored private var running: Swift.Task<Void, Never>?
     @ObservationIgnored private var location: LibraryLocation?
     @ObservationIgnored private var sleeper: Swift.Task<Void, Never>?
@@ -248,11 +258,37 @@ struct BatchLedger: Codable, Equatable {
         guard running == nil || self.location != location else { return }
         stop()
         self.location = location
+        board(location)?.devices = (
+            pause: { [weak self] in self?.pause(Self.request($0), true) },
+            resume: { [weak self] in self?.pause(Self.request($0), false) },
+            retry: { [weak self] in self?.again(Self.request($0)) })
         change { $0.hold(otherThan: conditions(location).library) }
+        // Also with nothing changed: a run that was cut short takes up what the record says, so 「继续」 is there for a paused one.
+        show()
         running = Swift.Task { [weak self] in
             await self?.run(location)
             if !Swift.Task.isCancelled { self?.running = nil }
         }
+    }
+
+    private static func request(_ run: String) -> String { String(run.dropFirst("phone-".count)) }
+
+    /// The article in hand is finished first.
+    func pause(_ request: String, _ paused: Bool) {
+        change { $0.pause(request, paused) }
+        guard let location else { return }
+        if !paused { wake(location) } else { sleeper?.cancel() }
+    }
+
+    /// Asked again on this Mac, which the person has confirmed here.
+    func again(_ request: String) {
+        // A batch that the phone stopped is not asked again, and keeps what it says about its failures.
+        guard let location, let task = ledger.tasks.first(where: { $0.submit.request == request }), !task.isCancelled else { return }
+        let board = board(location)
+        for (item, state) in task.states where state == .failed { board?.reset(item, of: "phone-" + request) }
+        // Asking again goes on with a paused batch, as the question before it says.
+        if task.isPaused == true { pause(request, false) }
+        retry([request], of: task.device, location)
     }
 
     private func wake(_ location: LibraryLocation) {
@@ -261,6 +297,10 @@ struct BatchLedger: Codable, Equatable {
     }
 
     func stop() {
+        // The one in hand is closed when its request has come back, so that what it paid for is counted.
+        if let location, let board = board(location) {
+            for run in board.runs where run.origin == "手机" && run.state == .running && run.id != inHand { board.finish(run.id, .stopped, note: "这台 Mac 停止了同步。") }
+        }
         running?.cancel()
         running = nil
         sleeper?.cancel()
@@ -272,7 +312,14 @@ struct BatchLedger: Codable, Equatable {
     private func run(_ location: LibraryLocation) async {
         while !Swift.Task.isCancelled {
             let now = Date(), library = conditions(location).library
-            guard let next = ledger.next(library: library, now: now, videos: now >= youtubeRests) else {
+            let found = ledger.next(library: library, now: now, videos: now >= youtubeRests)
+            // A batch that is not the one taken up now only waits, whatever was done in it last.
+            if let board = board(location) {
+                for run in board.runs where run.origin == "手机" && run.state == .running && run.resting != true && run.id != found.map({ "phone-" + $0.submit.request }) {
+                    board.rest(run.id)
+                }
+            }
+            guard let next = found else {
                 // Nothing may be done now. Sleep until something may, or until a device or the person changes something.
                 let rests = now < youtubeRests && ledger.next(library: library, now: now, videos: true) != nil ? youtubeRests : nil
                 guard let until = [ledger.due(library: library, now: now), rests].compactMap({ $0 }).min() else { return }
@@ -284,25 +331,57 @@ struct BatchLedger: Codable, Equatable {
                 continue
             }
             let perform = perform
-            let work = Swift.Task { await perform(next.item, next.submit.action, location) }
+            let board = board(location), run = "phone-" + next.submit.request, meter = CostMeter()
+            board?.begin(run, title: "手机交来的\(next.submit.items.count)篇", origin: "手机", canPause: false,
+                         items: next.submit.items.map { ($0.id, $0.title) })
+            board?.start(next.item.id, of: run, meter: meter)
+            let budget = board?.budget(next.item.id, of: run)
+            let work = Swift.Task {
+                await CallBudget.$current.withValue(budget) { await ModelUsage.$meter.withValue(meter) { await perform(next.item, next.submit.action, location) } }
+            }
             current = (next.submit.request, work)
             let outcome = await work.value
-            current = nil
-            // One that was stopped or cut short is not a result.
-            guard !Swift.Task.isCancelled else { return }
-            if work.isCancelled { continue }
             let (item, request, device) = (next.item.id, next.submit.request, next.device)
+            // Unless another round has taken this Mac over in the meantime.
+            if current?.work == work { current = nil }
+            // One that was stopped or cut short is not a result.
+            guard !Swift.Task.isCancelled, !work.isCancelled else {
+                if let board, current?.request != request { settle(run, of: request, board) }
+                if Swift.Task.isCancelled { return }
+                continue
+            }
+            /// What the page says follows what the ledger has made of it.
+            func note(_ reason: String?) {
+                guard let board else { return }
+                switch ledger.tasks.first(where: { $0.device == device && $0.submit.request == request })?.states[item] {
+                case .done: board.end(item, of: run, .done, reason: reason)
+                case .failed: board.end(item, of: run, .failed, reason: reason)
+                default:
+                    board.end(item, of: run, .waiting, reason: reason)
+                }
+                show()
+                if board.runs.first(where: { $0.id == run })?.left == 0 { board.finish(run, .done) }
+            }
             switch outcome {
-            case .done: change { $0.finish(item, of: request, device: device, .done) }
-            case .kept(let note): change { $0.finish(item, of: request, device: device, .done, note: note) }
-            case .failed(let note): change { $0.finish(item, of: request, device: device, .failed, note: note) }
-            case .again(let note):
-                change { $0.defer_(item, of: request, device: device, note, now: Date(), unit: pause) }
+            case .done:
+                change { $0.finish(item, of: request, device: device, .done) }
+                note(nil)
+            case .kept(let words):
+                change { $0.finish(item, of: request, device: device, .done, note: words) }
+                note(words)
+            case .failed(let words):
+                change { $0.finish(item, of: request, device: device, .failed, note: words) }
+                note(words)
+            case .again(let words):
+                change { $0.defer_(item, of: request, device: device, words, now: Date(), unit: pause) }
+                note(words)
                 continue
             case .busy:
+                note("资料库正在被使用，稍后再做。")
                 await rest(pause)
                 continue
             case .youtube:
+                note("YouTube 要求暂停，稍后再试。")
                 // A try ahead of time that fails leaves the rest as it was.
                 if let before = early {
                     (early, youtubeRests) = (nil, before)
@@ -326,11 +405,38 @@ struct BatchLedger: Codable, Equatable {
         await withTaskCancellationHandler { await sleeper.value } onCancel: { sleeper.cancel() }
     }
 
+    private var inHand: String? { current.map { "phone-" + $0.request } }
+
+    /// A batch whose request came back after it was stopped, held or forgotten.
+    private func settle(_ run: String, of request: String, _ board: RunBoard) {
+        let task = ledger.tasks.first { $0.submit.request == request }
+        if task?.isCancelled == true { board.finish(run, .stopped, note: "手机停止了这一批。") }
+        else if let task, task.isHeld { board.finish(run, .paused, note: task.note) }
+        else if task?.isPaused == true, task?.isOver == false { board.finish(run, .paused, note: "在这台 Mac 上暂停了。") }
+        else { board.finish(run, .stopped, note: task == nil ? "手机那边的记录已经不在。" : "这台 Mac 停止了同步。") }
+    }
+
+    /// The page of tasks follows what became of a batch, also while no article of it is in hand.
+    private func show() {
+        guard let location, let board = board(location) else { return }
+        for run in board.runs where run.origin == "手机" && run.state != .done && run.id != inHand {
+            guard let task = ledger.tasks.first(where: { "phone-" + $0.submit.request == run.id }) else {
+                if run.state == .running { board.finish(run.id, .stopped, note: "手机那边的记录已经不在。") }
+                continue
+            }
+            if task.isCancelled { if run.state != .stopped { board.finish(run.id, .stopped, note: "手机停止了这一批。") } }
+            else if task.isHeld { if run.state != .paused { board.finish(run.id, .paused, note: task.note) } }
+            else if task.isPaused == true && !task.isOver { if run.state != .paused { board.finish(run.id, .paused, note: "在这台 Mac 上暂停了。") } }
+            else if task.isOver { board.finish(run.id, .done) }
+        }
+    }
+
     private func change(_ change: (inout BatchLedger) -> Void) {
         var next = ledger
         change(&next)
         guard next != ledger else { return }
         ledger = next
+        show()
         // After a restart an article that is not noted here is looked for in the library before any model is asked again.
         try? store.write(ledger, Self.file)
     }

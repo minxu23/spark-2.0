@@ -214,6 +214,44 @@ extension SubscriptionPlanTests {
 }
 
 extension SubscriptionPlanTests {
+    /// A pause while the transcripts of a feed are made: what is made already is written, the rest waits.
+    @MainActor @Test func aPauseKeepsWhatIsPreparedFromAFeed() async throws {
+        let location=try LibraryLocation(WorkflowTests().root())
+        let blank=try await LocalLibrary.load(LocalLibrary.scan(location))
+        let feed=Subscription(title:"节目",kind:"播客",url:URL(string:"https://feed.invalid/rss")!)
+        let entries=(1...2).map { n in
+            var entry=FeedParser.Entry(title:"访谈\(n)",link:"https://feed.invalid/show\(n)",body:"简介\(n)",key:"episode\(n)",enclosure:"https://feed.invalid/\(n).mp3")
+            entry.vtt="https://feed.invalid/\(n).vtt"
+            return entry
+        }
+        let bare=entries.map { entry in var old=entry; old.vtt=nil; return old }
+        _=try LocalTasks.storeResults(feed,library:blank,entries:bare,index:EpisodeIndex(blank),linkOnly:true)
+        let library=try await LocalLibrary.load(LocalLibrary.scan(location))
+        let workspace=Workspace(local:library,defaults:UserDefaults(suiteName:testSuite("rss-pause."+UUID().uuidString)))
+        let jobs=try #require(workspace.jobs)
+        jobs.subscriptions=[feed]
+        jobs.checkSubscriptions([feed],workspace:workspace,read:{_,_ in entries})
+        await jobs.task?.value
+        let rows=try #require(jobs.results[feed.id])
+        let selected=Set(rows.map { $0.choice(feed) })
+        let plan=SubscriptionPlan(feeds:jobs.subscriptions,rows:jobs.results,selected:selected,scope:[],mode:.subtitles,target:jobs.episodeTarget)
+        let raw="WEBVTT\n\n00:00.000 --> 00:05.000\n文字稿。\n"
+        let attachment=try EpisodeTranscript(.init(data:Data(raw.utf8),ext:"vtt",episodeTranscript:true))
+        let prepared=RSSPodcast(attachment:attachment,fields:"spark_subtitles: true\nspark_text_source: rss\nspark_transcript: \"\(attachment.link)\"\n",body:"## 整理稿\n文字稿。")
+        let board=jobs.board
+        jobs.collect(selected,mode:.subtitles,workspace:workspace,plan:plan,prepareRSS:{_,_,_ in
+            await MainActor.run { board.pause(board.runs[0].id) }
+            return prepared
+        },read:{_,_ in entries})
+        await jobs.task?.value
+        let run=try #require(board.runs.first)
+        #expect(run.state == .paused && run.done == 1 && run.left == 1)
+        // Two links stand in the library, and only the first has its transcript.
+        let after=try await LocalLibrary.load(LocalLibrary.scan(location))
+        let texts=try after.records.keys.map { try LibraryWriter.latest(location,path:$0) }
+        #expect(texts.count == 2 && texts.filter { $0.contains("文字稿。") }.count == 1)
+    }
+
     @MainActor @Test func rssPublishedTranscriptUpdatesOriginalOnceAndRejectsStalePlan() async throws {
         let location=try LibraryLocation(WorkflowTests().root())
         let blank=try await LocalLibrary.load(LocalLibrary.scan(location))
@@ -254,6 +292,8 @@ extension SubscriptionPlanTests {
             await jobs.task?.value
         }
         #expect(await calls.count == 1)
+        // The link that got its transcript shows as done, not as skipped.
+        #expect(jobs.board.runs.contains { $0.items.map(\.state) == [.done] })
         let reopened=try await LocalLibrary.load(LocalLibrary.scan(location))
         #expect(reopened.articles.count == 1)
         let article=try #require(reopened.records[saved.path]?.article)

@@ -79,7 +79,7 @@ struct SubscriptionResults:View {
     }
 
     private func matches(_ row:FeedResult,_ feed:Subscription)->Bool {
-        if let group,group != (feed.legacyGroup ?? "未分组") {return false}
+        if let group,group != feed.groupName {return false}
         let group = (scope=="已忽略" && row.ignored==true) || (scope=="失败" && row.error != nil) ||
             (scope=="待核对" && row.uncertain==true) || scope=="全部" || (scope=="往期" && row.isBacklog) || (scope=="待选" && row.waiting) ||
             (scope=="待转写" && row.isAwaiting) || (scope=="仅链接" && row.isLinkOnly) || (scope=="已收录" && row.isRecorded)
@@ -105,7 +105,7 @@ struct SubscriptionResults:View {
         let available=Set(sources.flatMap{feed in (unique[feed.id] ?? []).filter{$0.canCollect(mode)}.map{$0.choice(feed)}})
         let selection=selected.intersection(available).subtracting(changes)
         let choices=Set(visible.flatMap{feed,rows in rows.filter{$0.canCollect(mode) && $0.ignored != true && !changes.contains($0.choice(feed))}.map{$0.choice(feed)}})
-        let groups=Set(sources.map{$0.legacyGroup ?? "未分组"}).sorted()
+        let groups=Set(sources.map(\.groupName)).sorted()
         let pending=list.pendingIDs.count
         let awaiting=list.filter(\.isAwaiting).count
         let hasBacklog=list.contains(where:\.isBacklog)
@@ -236,18 +236,15 @@ struct SubscriptionResults:View {
                             scope:changes.intersection(available),mode:outputMode,target:jobs.episodeTarget,
                             dailyTarget:daily ? jobs.target(.summary) : nil)
                     }.buttonStyle(.borderedProminent).tint(prefs.control).disabled(selection.isEmpty && changes.isEmpty)
-                }.disabled(jobs.busy).frame(height:60)
+                }.frame(height:60)
             }
+            TaskBar(board:jobs.board,jobs:jobs,workspace:workspace).padding(.horizontal,-24)
         }.padding(.horizontal,24).background(Theme.paper).foregroundStyle(Theme.ink)
         .onAppear {scope=jobs.resultScope}
         .onChange(of:available){_,ids in selected.formIntersection(ids);changes.formIntersection(ids)}
         .onChange(of:tabs){_,values in if !(values+extra).contains(scope) {scope="全部"}}
         .sheet(isPresented:$tasks) {
-            VStack {Text("本机任务").font(.headline)
-                Text(jobs.importProgress)
-                List(jobs.log.indices,id:\.self){i in Text(jobs.log[i])}
-                Button("关闭"){tasks=false}
-            }.padding().frame(width:480,height:360)
+            TaskPage(board:jobs.board,jobs:jobs,workspace:workspace)
         }
         .sheet(isPresented:Binding(get:{plan != nil},set:{if !$0 {plan=nil}})) {
             if let plan {output(plan)}
@@ -279,6 +276,11 @@ struct SubscriptionResults:View {
         let restore=snapshot.feeds.contains{feed in snapshot.rows[feed.id]?.contains{$0.ignored==true && snapshot.selected.contains($0.choice(feed))}==true}
         return VStack(alignment:.leading,spacing:16) {
             Text("输出计划 · "+snapshot.mode.rawValue).font(.title2)
+            let asked=jobs.asked(snapshot), paying=LibraryJobs.paying(asked)
+            Text("\(asked.count)期 · \(Set(asked.map(\.0.id)).count)个来源 · "
+                 + (jobs.estimate(snapshot.mode,episodes:asked.count).map{"预计约 "+BatchRun.span($0)} ?? "还没有可参考的用时"))
+                .font(.headline).monospacedDigit()
+            if let consent, paying>0 { Text(CallBudget.notice(episodes:paying,target:consent)+"。").fixedSize(horizontal:false,vertical:true) }
             ScrollView {Text(snapshot.preview).frame(maxWidth:.infinity,alignment:.leading)}
             Text("保存只应用明确标记的忽略和恢复，其他条目不变。确认任务只处理已选内容。普通 RSS 播客保存节目简介和链接，不下载音频。")
             if restore || !snapshot.scope.isEmpty {Text("请先保存更改，再确认任务。")}
@@ -295,15 +297,15 @@ struct SubscriptionResults:View {
                 Button("保存计划"){
                     if jobs.savePlan(snapshot,workspace:workspace) { selected.subtract(changes); changes.removeAll() }
                     plan=nil
-                }
-                Button(snapshot.includesYouTube && snapshot.mode == .fallback ? "确认任务及无字幕转写":"确认任务"){
-                    if jobs.current(snapshot) {
-                        jobs.collect(snapshot.selected,mode:snapshot.mode,workspace:workspace,approval:consent,plan:snapshot)
-                    } else {jobs.importSummary="结果已变化，请重新确认。"}
+                }.disabled(jobs.busy)
+                let start=jobs.busy || jobs.chain ? "加入队列":"确认任务"
+                Button(snapshot.includesYouTube && snapshot.mode == .fallback ? start+"及无字幕转写":start){
+                    if consent == jobs.paidModel(snapshot) { if jobs.enqueue(snapshot,workspace:workspace) { selected.subtract(snapshot.selected) } }
+                    else {jobs.importSummary="模型已变化，请重新确认。"}
                     plan=nil
-                }.disabled(snapshot.selected.isEmpty || restore || !snapshot.scope.isEmpty || jobs.busy)
+                }.disabled(snapshot.selected.isEmpty || restore || !snapshot.scope.isEmpty)
             }
-        }.padding(24).frame(width:550,height:420)
+        }.padding(24).frame(width:550,height:480)
     }
 
     private func result(_ row:FeedResult, feed:Subscription)->some View {
@@ -315,7 +317,7 @@ struct SubscriptionResults:View {
                 Toggle(row.title,isOn:Binding(get:{selected.contains(row.choice(feed)) && !changes.contains(row.choice(feed))},set:{isOn in
                     if isOn {selected.insert(row.choice(feed))} else {selected.remove(row.choice(feed))}
                 })).toggleStyle(.checkbox).labelsHidden().accessibilityLabel("选择 "+row.title)
-                    .disabled(jobs.busy || !row.canCollect(mode) || changes.contains(row.choice(feed)) || row.ignored==true)
+                    .disabled(!row.canCollect(mode) || changes.contains(row.choice(feed)) || row.ignored==true)
             } else {Image(systemName:row.isAwaiting ? "clock":"checkmark.circle").foregroundStyle(Theme.muted).accessibilityHidden(true)}
             VStack(alignment:.leading,spacing:5) {
                 Text(row.title).font(.system(size:14,weight:.medium)).fixedSize(horizontal:false,vertical:true)

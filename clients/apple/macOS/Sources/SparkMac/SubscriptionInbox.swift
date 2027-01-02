@@ -498,12 +498,13 @@ extension LibraryJobs {
                  prepareRSS:@escaping @Sendable (FeedParser.Entry,Subscription,String) async throws -> RSSPodcast = RSSPodcast.prepare,
                  timedSubtitles:@escaping @Sendable (URL) async throws -> CaptionTimeline = OfflineCapture.timedSubtitles,
                  video:@escaping @Sendable (URL) async throws -> OfflineCapture.Asset = OfflineCapture.video,
-                 read:@escaping @Sendable (Subscription,LocalLibrary) async throws -> [FeedParser.Entry] = FeedSource.entries) {
+                 read:@escaping @Sendable (Subscription,LocalLibrary) async throws -> [FeedParser.Entry] = FeedSource.entries,
+                 sources given:Set<UUID>?=nil,run queued:String?=nil) {
         guard let library=workspace.local,accepts(library.location),!selection.isEmpty else {return}
         func chosen(_ row:FeedResult,_ feed:Subscription)->Bool {
             selection.contains(plan == nil ? row.id:row.choice(feed)) && row.selectable && row.ignored != true
         }
-        let sources=Set(presentedFeeds)
+        let sources=given ?? Set(presentedFeeds)
         let hasPodcast = subscriptions.contains { feed in
             feed.usesEpisodeModel && sources.contains(feed.id) &&
             results[feed.id]?.contains(where: { feed.isYouTube && chosen($0,feed) }) == true
@@ -517,8 +518,15 @@ extension LibraryJobs {
         importSummary=""
         importProgress="正在核对资料库…"
         if plan != nil {leftChosen.formUnion(selection)}
+        let feeds=subscriptions.filter{feed in sources.contains(feed.id) && (results[feed.id] ?? []).contains{chosen($0,feed)}}
+        let picked=feeds.flatMap{feed in (results[feed.id] ?? []).filter{chosen($0,feed)}}
+        let board=board
+        let paying=Self.paying(feeds.flatMap{feed in (results[feed.id] ?? []).filter{chosen($0,feed)}.map{(feed,$0)}})
+        let run=board.begin(queued ?? UUID().uuidString,title:Self.runTitle(mode,feeds),
+                            ceiling:paying>0 ? cloud.map{CallBudget.notice(episodes:paying,target:$0)} : nil,mode:mode.rawValue,items:picked.map{($0.id,$0.title)})
         task=Task {
-            defer {busy=false;importProgress="";task=nil}
+            var outcome=BatchRun.State.stopped, why:String?
+            defer {busy=false;importProgress="";task=nil;board.finish(run,Task.isCancelled ? .stopped : outcome,note:why)}
             do {
                 let fd=open(library.location.folder.path,O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
                 guard fd>=0 else {throw LibraryIssue.changed}
@@ -544,7 +552,8 @@ extension LibraryJobs {
                         let checked=try FeedResult.discover(entries,feed:feed,library:fresh,previous:prior,index:index)
                         guard selected.allSatisfy({ old in checked.contains{newRow in
                             old.id==newRow.id && old.status==newRow.status && newRow.selectable && newRow.ignored != true &&
-                            old.older==newRow.older && old.uncertain==newRow.uncertain && old.error==newRow.error &&
+                            // An earlier batch of the queue moves what counts as old. A batch that waited does not mind.
+                            (queued != nil || old.older==newRow.older && old.uncertain==newRow.uncertain) && old.error==newRow.error &&
                             (old.status != .link || feed.isYouTube || (old.path==newRow.path && old.episodeSparkID==newRow.episodeSparkID)) &&
                             old.vtt==newRow.vtt && old.title==newRow.title && old.published==newRow.published
                         }}) else {throw LibraryIssue.changed}
@@ -552,7 +561,7 @@ extension LibraryJobs {
                     }
                     guard current(plan),workspace.jobs === self,service.permits(fresh.location),!Task.isCancelled else {throw LibraryIssue.changed}
                 }
-                var paused=false, deferred=0
+                var paused=false, deferred=0, held=false, lost=false
                 outer: for feed in subscriptions where sources.contains(feed.id) {
                     if let entries=batches[feed.id] {
                         var seenEntries=Set<String>()
@@ -569,6 +578,8 @@ extension LibraryJobs {
                             }
                             var upgraded=Set<String>()
                             for entry in subset where entry.vtt != nil {
+                                // What is prepared already is written before the pause takes effect.
+                                if board.asksPause(run) {held=true;break}
                                 guard stillAuthorized(),plan.target.provider == .local else {
                                     throw LibraryWriter.Failure("RSS 字幕整理请确认使用本机模型。")
                                 }
@@ -576,26 +587,30 @@ extension LibraryJobs {
                                 let key=entry.identityHash(feed)
                                 guard let i=expectedRows.firstIndex(where:{$0.subscriptionKey==key}) else {throw LibraryIssue.changed}
                                 let row=expectedRows[i]
+                                let meter=CostMeter()
+                                board.start(row.id,of:run,meter:meter)
+                                board.step("整理字幕",row.id,of:run)
                                 if row.status == .link {
                                     guard mode == .subtitles, row.video == nil, row.vtt == entry.vtt else {throw LibraryIssue.changed}
                                     try checkPodcastWrite(workspace,location:fresh.location,path:row.path)
                                     let original=try RSSPodcast.linkOriginal(row,entry:entry,feed:feed,library:fresh)
-                                    let podcast=try await prepareRSS(entry,feed,plan.target.model)
+                                    let podcast=try await ModelUsage.$meter.withValue(meter) {try await prepareRSS(entry,feed,plan.target.model)}
                                     guard stillAuthorized() else {throw LibraryIssue.changed}
                                     try checkPodcastWrite(workspace,location:fresh.location,path:row.path)
                                     try podcast.supplement(original,path:row.path,library:fresh)
                                     expectedRows[i].status = .stored
                                     results[feed.id]=expectedRows
                                     upgraded.insert(entry.identity)
+                                    board.end(row.id,of:run,.done)
                                     done+=1
                                     saveStatus()
                                 } else {
-                                    prepared[entry.identity]=try await prepareRSS(entry,feed,plan.target.model)
+                                    prepared[entry.identity]=try await ModelUsage.$meter.withValue(meter) {try await prepareRSS(entry,feed,plan.target.model)}
                                     guard stillAuthorized() else {throw LibraryIssue.changed}
                                 }
                             }
-                            subset.removeAll{upgraded.contains($0.identity)}
-                            if subset.isEmpty {updateSummary(feed);continue}
+                            subset.removeAll{upgraded.contains($0.identity) || held && prepared[$0.identity]==nil}
+                            if subset.isEmpty {updateSummary(feed);if held {break outer};continue}
                         }
                         let saved=try LocalTasks.storeResults(feed,library:fresh,entries:subset,index:index,considering:entries,prepared:prepared,linkOnly:mode == .link,
                             checkAuthorization:{
@@ -610,9 +625,16 @@ extension LibraryJobs {
                                 }
                                 self.updateSummary(feed)
                             })
-                        handled.formUnion((plan?.rows[feed.id] ?? []).filter{chosen($0,feed)}.map(\.id))
+                        let asked=(plan?.rows[feed.id] ?? []).filter{chosen($0,feed)}
+                        let unfinished=Set(board.runs.first{$0.id==run}?.items.filter{$0.state == .waiting || $0.state == .running}.map(\.id) ?? [])
+                        for item in asked where unfinished.contains(item.id) {
+                            if saved.contains(where:{$0.subscriptionKey==item.subscriptionKey}) {board.end(item.id,of:run,.done)}
+                            else if !held {board.end(item.id,of:run,.skipped)}
+                        }
+                        handled.formUnion(asked.map(\.id))
                         done+=saved.count
                         skipped+=max(0,subset.count-saved.count)
+                        if held {break outer}
                         continue
                     }
                     guard feed.isYouTube else {continue}
@@ -620,8 +642,11 @@ extension LibraryJobs {
                     let ignored=Set(feed.ignored ?? [])
                     let ignoredVideos=Set(ignored.compactMap(EpisodeIndex.video))
                     for i in rows.indices where chosen(rows[i],feed) {
-                        if Task.isCancelled || !service.permits(fresh.location) {break outer}
+                        if Task.isCancelled {break outer}
+                        if !service.permits(fresh.location) {lost=true;break outer}
                         if paused {deferred+=1;continue}
+                        // A pause takes effect between two episodes, never inside one.
+                        if board.asksPause(run) {held=true;break outer}
                         let choice=rows[i].choice(feed)
                         handled.insert(rows[i].id)
                         var diskPath:String?
@@ -636,7 +661,7 @@ extension LibraryJobs {
                         guard let id=row.video else {continue}
                         let entry=FeedParser.Entry(link:row.url?.absoluteString ?? "",key:"yt:video:"+id)
                         if (feed.leavesShorts && row.short==true) ||
-                            ignoredVideos.contains(id) || !ignored.isDisjoint(with:entry.ids(for:feed)) {continue}
+                            ignoredVideos.contains(id) || !ignored.isDisjoint(with:entry.ids(for:feed)) {board.end(rows[i].id,of:run,.skipped);continue}
                         importProgress="正在收录\(handled.count) / \(selection.count)　"+row.title
                         rows[i].error=nil
                         if let path=index.videos[id] ?? index.savedPath(entry,feed:feed,library:fresh) ?? diskPath,
@@ -644,10 +669,18 @@ extension LibraryJobs {
                             rows[i].status = .known
                             rows[i].path=path
                             skipped+=1
+                            board.end(row.id,of:run,.skipped,reason:"资料库里已有")
                         } else if visited.insert(id).inserted {
+                            let meter=CostMeter()
+                            board.start(row.id,of:run,meter:meter)
+                            // A label does not reach out of the closure.
+                            var cut=false
+                            let budget=board.budget(row.id,of:run)
+                            await CallBudget.$current.withValue(budget) {
+                            await ModelUsage.$meter.withValue(meter) {
                             do {
                                 let suffix=" \(handled.count) / \(selection.count)　"+row.title
-                                var reason:String?
+                                var reason:String?, kind:String?
                                 let selected = feed.usesEpisodeModel ? episode : daily
                                 let localModel = selected.provider == .local ? selected.model : (feed.usesEpisodeModel ? episodeModel : "")
                                 let role: ModelRole = feed.usesEpisodeModel ? .episode : .summary
@@ -655,10 +688,11 @@ extension LibraryJobs {
                                     approvedCloud:feed.usesEpisodeModel ? cloud : nil,checkPodcastWrite:{
                                         guard self.target(role) == selected, self.subscriptions.contains(where:{ $0.sameChoice(as:feed) }) else { throw LibraryIssue.changed }
                                         try self.checkPodcastWrite(workspace,location:fresh.location,path:row.path)
-                                    },progress:{ [self] step in self.importProgress=step+suffix },captionFailure:{ error in
+                                    },progress:{ [self] step in self.importProgress=step+suffix;board.step(step,row.id,of:run) },captionFailure:{ error in
                                         let failure=error as? LibraryWriter.Failure
                                         paused = failure?.pauseYouTube == true
                                         reason = failure?.errorDescription ?? (error as? NoCaptionTracks)?.errorDescription
+                                        kind = BatchRun.kind(of:error)
                                     },timedSubtitles:timedSubtitles,video:video)
                                 rows[i].status=mode == .link || !complete ? .link:.stored
                                 if (mode == .link || !complete || localModel.isEmpty),
@@ -673,6 +707,7 @@ extension LibraryJobs {
                                 }
                                 index.videos[id]=row.path
                                 done+=1
+                                board.end(row.id,of:run,complete ? .done : .failed,reason:complete ? nil : rows[i].error,kind:kind)
                             } catch {
                                 if (error as? LibraryWriter.Failure)?.pauseYouTube == true {paused=true}
                                 if let original=try? LibraryWriter.latest(fresh.location,path:row.path),
@@ -684,18 +719,24 @@ extension LibraryJobs {
                                     index.videos[id]=row.path
                                     rows[i].error=Task.isCancelled ? "原稿已保存 · 可继续整理" : "原稿已保存 · "+EpisodeWriter.summaryFailure(error)
                                 } else {
-                                    if Task.isCancelled {break outer}
+                                    if Task.isCancelled {cut=true;return}
                                     rows[i].error=(error as? LibraryWriter.Failure)?.errorDescription ?? (error as? NoCaptionTracks)?.errorDescription ?? "未能保存："+error.localizedDescription
                                 }
-                                if !Task.isCancelled { failed+=1 }
+                                if !Task.isCancelled { failed+=1; board.end(row.id,of:run,.failed,reason:rows[i].error,kind:BatchRun.kind(of:error)) }
                             }
+                            }
+                            }
+                            if cut {break outer}
                         }
                         if !Task.isCancelled {leftChosen.remove(choice)}
                         results[feed.id]=rows
                         updateSummary(feed)
                     }
                 }
-                importSummary=(Task.isCancelled ? "已停止 · ":"")+"已收录\(done) · 跳过\(skipped) · 失败\(failed)"
+                outcome=lost ? .stopped : held || paused ? .paused : .done
+                if lost {why="Spark 不能再写入这个资料库，剩下的没做。"}
+                if paused {why="YouTube 要求暂停访问，没做的期保留待选。"}
+                importSummary=(Task.isCancelled ? "已停止 · ": held ? "已暂停 · " : "")+"已收录\(done) · 跳过\(skipped) · 失败\(failed)"
                 if paused {importSummary+=" · YouTube 已暂停，保留待选\(deferred)期"}
                 log.insert(importSummary,at:0)
                 saveStatus()
@@ -703,8 +744,18 @@ extension LibraryJobs {
                 if workspace.jobs === self {workspace.reload(latest)}
             } catch {
                 importSummary=(error as? LibraryWriter.Failure)?.errorDescription ?? "来源或历史可能已变化，请重新检查更新并确认。"
+                why=importSummary
             }
         }
+    }
+
+    /// The episodes that a paid model is asked about: not a short video of a show, not a daily source.
+    static func paying(_ chosen:[(Subscription,FeedResult)])->Int {
+        chosen.filter{feed,row in feed.usesEpisodeModel && feed.isYouTube && !(feed.kind=="播客" && row.short==true)}.count
+    }
+
+    static func runTitle(_ mode:EpisodeMode,_ feeds:[Subscription])->String {
+        (mode == .link ? "收录链接" : mode == .subtitles ? "收录字幕" : "整理节目")+" · "+(feeds.count>1 ? "\(feeds.count)个来源" : feeds.first?.title ?? "")
     }
 
     func updateSummary(_ feed:Subscription) {

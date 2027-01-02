@@ -298,7 +298,7 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
                 Field(title, { title = it }, "名称", hint = "名称")
                 FeedPlace(state, kind, { kind = it }, group) { group = it }
                 Meta("改类型只影响以后收到的内容。")
-                if ("youtube.com" in feed.address) Toggle("跳过短视频", "", shortsChoice ?: if (kind == feed.kind) feed.skipsShorts else feed.shortsChoice ?: Feed.skipsShortsByDefault(kind)) { shortsChoice = it }
+                if ("youtube.com" in feed.address) Toggle("跳过短视频", "", shortsChoice ?: feed.skipsShortsAs(kind)) { shortsChoice = it }
                 Toggle("暂停订阅", "暂停期间不再检查，已收录内容保留。", paused) { paused = it }
                 Toggle("只手动更新", "打开 Spark 和检查全部时都跳过它，点「现在检查」才检查。", manual) { manual = it }
                 SelectionContainer { Meta(feed.address) }

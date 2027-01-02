@@ -570,7 +570,11 @@ enum LocalTasks {
             current.format==feed.format && current.minutes==feed.minutes && current.captionsSince==feed.captionsSince
     }
     var presentedFeeds=[UUID]()
-    var importProgress=""
+    var importProgress="" {
+        // The step of the task on its own that is under way.
+        didSet { if let live, !importProgress.isEmpty, importProgress != oldValue { board.step(importProgress, live.item, of: live.run) } }
+    }
+    @ObservationIgnored var live: (run: String, item: String)?
     var importSummary=""
     /// The items of a source that were on the shelf once.
     func shelvedIDs(_ feed:Subscription)->[String] {defaults?.stringArray(forKey:key+".shelved."+feed.id.uuidString) ?? []}
@@ -624,7 +628,26 @@ enum LocalTasks {
             if oldValue && !weekly {defaults?.removeObject(forKey:deferredWeeksKey)}
         }
     }
-    var busy = false
+    var busy = false {
+        // The next one of the queue starts once the task before it has put itself away.
+        didSet {
+            guard oldValue, !busy else { return }
+            // Every task says it is no longer busy before it lets go of itself. After a stop nothing further starts by itself.
+            if task?.isCancelled == true { board.holdAll("刚停止了一项任务，点继续再开始。") }
+            Task { @MainActor [weak self] in self?.pump() }
+        }
+    }
+    /// A run of the queue, or several episodes gone on with, is between two of its tasks.
+    var chain = false
+    @ObservationIgnored weak var queueWorkspace: Workspace?
+    @ObservationIgnored var queueTask: Task<Void,Never>?
+    @ObservationIgnored var io = CollectIO()
+    var board: RunBoard { .of(defaults, key) }
+    static func board(_ location: LibraryLocation, defaults: UserDefaults?) -> RunBoard {
+        .of(defaults, "spark2.subscriptions." + LibraryWriter.hash(location.storageID))
+    }
+    /// The episode that is being summarized again belongs to this run, or makes its own.
+    var retryRun: String?
     /// The running task only looks for new entries. It writes no files and rereads the sources as it goes.
     var checksOnly = false
     var currentFeed: UUID?
@@ -1015,6 +1038,15 @@ enum LocalTasks {
             plan.feeds.contains{$0.id==feed.id && $0.url==feed.url} && feed.automatic &&
                 (feed.nextCheck ?? .distantPast)<=plan.now && stillScheduled(feed)
         } : plan.feeds
+        // A scheduled check leaves a record only when something came of it.
+        var news=[(id:String,title:String,failure:String?)]()
+        defer {
+            if plan.scheduled, !news.isEmpty {
+                let record=board.begin(title:"定时刷新",canPause:false,items:news.map{($0.id,$0.title)})
+                for item in news { board.end(item.id,of:record,item.failure == nil ? .done : .failed,reason:item.failure) }
+                board.finish(record,.done)
+            }
+        }
         var processed=Set<String>()
         var currentLibrary=library
         var index=EpisodeIndex(library)
@@ -1100,6 +1132,10 @@ enum LocalTasks {
                         index=EpisodeIndex(currentLibrary)
                     }
                     message="自动检查 · 新增\(max(added,shelf.stored)) · 收进书架\(shelf.stored) · 待选\(shelf.rows.pendingIDs.count) · 字幕收录\(stored)"
+                    let unread=shelf.rows.compactMap(\.error).count-previous.compactMap(\.error).count
+                    if added>0 || shelf.stored>0 || stored>0 || unread>0 {
+                        news.append((feed.id.uuidString,feed.title+" · 新增\(max(added,shelf.stored))",unread>0 ? "有\(unread)期没能收录，见往期清单。" : nil))
+                    }
                 } else if feed.isYouTube && update==nil {
                     let items: [FeedParser.Entry]
                     if let videoEntries {
@@ -1164,6 +1200,8 @@ enum LocalTasks {
                 if (error as? LibraryWriter.Failure)?.pauseYouTube == true {pausedYouTube = true}
                 let reason=(error as? LibraryWriter.Failure)?.errorDescription ?? ((error as? URLError)?.code == .timedOut ? "连接超时" : "无法读取来源")
                 finish(feed,message:reason,failed:true,at:plan.now)
+                // A source that keeps failing would push everything else out of the list.
+                if feed.failed != true { news.append((feed.id.uuidString,feed.title,reason)) }
             }
         }
         guard authorized() else {return}

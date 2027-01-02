@@ -6,7 +6,7 @@ import Testing
 @MainActor struct ContentProductionFlowTests {
     private enum Interrupted: Error { case model }
 
-    private actor PodcastModel {
+    actor PodcastModel {
         let attempt: Int
         private(set) var requests = [String]()
 
@@ -165,6 +165,7 @@ import Testing
         jobs.retrySummaries([gone,row],workspace:workspace,podcastPrompt:{try await model.respond($0,$1)})
         while !jobs.importSummary.hasPrefix("继续整理") { try await Task.sleep(for:.milliseconds(20)) }
         #expect(jobs.importSummary == "继续整理2期 · 补齐1 · 未完成1")
+        #expect(jobs.board.runs.first?.state == .done && jobs.board.runs.first?.done == 1)
         #expect(jobs.results[feed.id]?.first?.needsSummary == false)
         #expect(try LibraryWriter.latest(location,path:path).contains("spark_summary: complete"))
     }
