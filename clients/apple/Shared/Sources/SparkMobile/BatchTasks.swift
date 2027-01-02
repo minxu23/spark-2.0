@@ -39,7 +39,8 @@ public enum BatchTask {
         public var id, link, title, kind, source: String
         public var published: Int?
         public var video: String?
-        /// For an episode that is sound only: its file and the list it stands in. Its page may be that of the whole show.
+        /// For an episode that is sound only: a mark of its file and the list it stands in. Its page may be that of the whole show.
+        /// The address of the file does not travel. It may carry a key, and the Mac reads the list itself.
         public var audio, feed: String?
         public init(link: String, title: String, kind: String, source: String, published: Int? = nil, video: String? = nil, audio: String? = nil, feed: String? = nil) {
             (id, self.link, self.title, self.kind, self.source) = (Self.id(link: link, video: video, audio: audio), link, title, kind, source)
@@ -48,10 +49,12 @@ public enum BatchTask {
         public static func id(link: String, video: String?, audio: String? = nil) -> String {
             video.map { "v:" + $0 } ?? String(SparkTransport.fingerprint(Data((audio ?? link).utf8)).prefix(32))
         }
+        public static func mark(ofSound address: String) -> String { SparkTransport.fingerprint(Data(address.utf8)) }
 
         /// Only an address of the web, and none that is a key.
         public var isValid: Bool {
-            guard [link, audio, feed].compactMap({ $0 }).allSatisfy(Self.isOpenAddress), (audio == nil) == (feed == nil),
+            guard [link, feed].compactMap({ $0 }).allSatisfy(Self.isOpenAddress), (audio == nil) == (feed == nil),
+                  audio.map({ $0.wholeMatch(of: /[0-9a-f]{64}/) != nil }) ?? true,
                   ["播客", "信息", "会议", "剪藏", "论文"].contains(kind) else { return false }
             return video.map { $0.wholeMatch(of: /[A-Za-z0-9_-]{11}/) != nil } ?? true
         }

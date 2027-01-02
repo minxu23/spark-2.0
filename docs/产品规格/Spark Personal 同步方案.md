@@ -255,3 +255,14 @@
 **已知不足**：同一个 YouTube 频道，一边存 `@名称`、另一边存频道编号，手机又没查过时，会出现两条，文章不会重复。
 
 **实现**：请求叫 `feeds`，格式在 `MacShare.swift`。手机端 `MacFeeds.swift` 和 `MacFeeds.kt`，规则相同，改一个要改另一个。Mac 端 `PersonalFeeds.swift`。Mac 的退订记录在订阅清单旁边（键名加 `.left`），手机的在 `Mac/pairs.json`。
+
+## 15. 手机、iPad 把大批量任务交给 Mac（2027-01-02）
+
+手机和 iPad 不自己做大批量的抓取和总结：手机和 Duo 一次超过 10 条、iPad 超过 30 条算大批量。只读清单不算。
+
+- **请求**（格式在 `BatchTasks.swift`）：`task_conditions`（Mac 的资料库和会用的整理模型）、`task_submit`（请求编号、收录或收录并整理、确认时看到的条件、条目）、`task_status`。一个请求最多 500 条，更多的分成几个请求。
+- **只交网址和名称**，不交正文。纯声音单集交订阅地址和声音文件地址的指纹，声音文件地址本身不传。
+- **只执行一次**：按设备和请求编号记账；同一编号内容不同就拒绝。Mac 先写盘（`batches.json`）再答应，重启后接着做。
+- **换了就不交**：手机端绑定配对证书、资料库和两个模型；任何一样不同就停下，请人重新确认。旧版 Mac 回 404 `unknown_operation`，手机说明原因并保留队列。
+- **没有做的**：纯声音节目只收录不整理（要先有文字稿）；自动检查带来的新内容不交，仍按本机原来的规则。
+- **代码**：手机端 `MacBatches.swift`、`BatchItems.swift`、`iOS/Spark/BatchHandoff.swift`；Mac 端 `PersonalBatches.swift`（账本和排队）、`PersonalBatchWork.swift`（实际收录整理）。

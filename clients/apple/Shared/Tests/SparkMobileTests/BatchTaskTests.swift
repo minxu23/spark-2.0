@@ -32,6 +32,15 @@ struct BatchTaskTests {
         #expect(without.isValid)
     }
 
+    @Test func theAddressOfASoundFileDoesNotTravel() {
+        let mark = BatchTask.Item.mark(ofSound: "https://cdn.example/lex_ai_synthetic_episode_name_2027.mp3?token=abc")
+        let one = BatchTask.Item(link: "https://example.com/feed", title: "a", kind: "播客", source: "b", audio: mark, feed: "https://example.com/feed")
+        #expect(one.isValid)
+        #expect(!BatchTask.Item(link: "https://example.com/feed", title: "a", kind: "播客", source: "b", audio: "https://cdn.example/a.mp3", feed: "https://example.com/feed").isValid)
+        // Episodes of a show that share one page are still different ones.
+        #expect(one.id != BatchTask.Item(link: one.link, title: "a", kind: "播客", source: "b", audio: BatchTask.Item.mark(ofSound: "x"), feed: one.feed).id)
+    }
+
     @Test func aBatchWaitsUntilTheSameMacShowsTheSameModels() {
         var outbox = BatchOutbox()
         let one = submit()

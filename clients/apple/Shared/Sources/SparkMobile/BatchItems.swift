@@ -4,10 +4,12 @@ import Foundation
 extension Subscriptions.Entry {
     func batchItem(of feed: Feed) -> BatchTask.Item {
         let sound = item.video.isEmpty && !item.audio.isEmpty
-        let link = item.link.isEmpty ? item.audio : item.link
+        let list = feed.feed ?? feed.address
+        // Many shows give no page of the episode, or one that cannot go. The list stands for it then.
+        let link = !sound || !item.link.isEmpty && !PrivateAddress.looks(item.link) ? item.link : list
         return .init(link: item.video.isEmpty ? link : "https://www.youtube.com/watch?v=" + item.video, title: String(title.prefix(300)), kind: feed.kind,
                      source: feed.title, published: published.map { Int($0.timeIntervalSince1970) }, video: item.video.isEmpty ? nil : item.video,
-                     audio: sound ? item.audio : nil, feed: sound ? feed.feed ?? feed.address : nil)
+                     audio: sound ? BatchTask.Item.mark(ofSound: item.audio) : nil, feed: sound ? list : nil)
     }
 }
 
@@ -29,11 +31,13 @@ extension MobileSession {
             let video = entry.video ?? entry.link.flatMap(InboxItem.video)
             let feed = subscriptions?.feeds.first { $0.id == entry.feed }
             let sound = video == nil && entry.audio != nil && feed != nil
-            let link = entry.link ?? entry.audio ?? ""
+            let list = feed.flatMap { $0.feed ?? $0.address }
+            let page = entry.link ?? ""
+            let link = sound && (page.isEmpty || PrivateAddress.looks(page)) ? list ?? "" : page
             let item = BatchTask.Item(link: video.map { "https://www.youtube.com/watch?v=" + $0 } ?? link, title: entry.title,
                                       kind: ["播客", "信息", "会议", "剪藏", "论文"].contains(entry.category) ? entry.category : "剪藏",
                                       source: entry.source, published: entry.published, video: video,
-                                      audio: sound ? entry.audio : nil, feed: sound ? feed.flatMap { $0.feed ?? $0.address } : nil)
+                                      audio: sound ? entry.audio.map(BatchTask.Item.mark(ofSound:)) : nil, feed: sound ? list : nil)
             if item.isValid { items.append(item) }
         }
         return (items, ids.count - items.count)

@@ -74,8 +74,12 @@ import SparkMobile
         let feed = jobs.subscriptions.first { $0.url == address }
             ?? Subscription(title: item.source.isEmpty ? item.title : item.source, kind: "播客", url: address)
         let entries = try await FeedSource.entries(feed, library: library)
-        guard entries.contains(where: { $0.enclosure == audio }) else { return .failed(item.title + "：订阅里已经没有这一期。") }
-        _ = try await LocalTasks.update(feed, library: library, prepare: { $0.filter { $0.enclosure == audio } }, read: { _, _ in entries })
+        let isIt: @Sendable (FeedParser.Entry) -> Bool = { entry in
+            let whole = URL(string: entry.enclosure, relativeTo: feed.url)?.absoluteString
+            return !entry.enclosure.isEmpty && [entry.enclosure, whole ?? ""].contains { BatchTask.Item.mark(ofSound: $0) == audio }
+        }
+        guard entries.contains(where: isIt) else { return .failed(item.title + "：订阅里已经没有这一期。") }
+        _ = try await LocalTasks.update(feed, library: library, prepare: { $0.filter(isIt) }, read: { _, _ in entries })
         return action == .collect ? .done : .failed(item.title + "：已收下。纯声音的节目要先有文字稿，请在 Mac 上打开这期整理。")
     }
 
