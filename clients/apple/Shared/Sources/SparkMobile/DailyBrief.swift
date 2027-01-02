@@ -83,12 +83,17 @@ enum PhoneBrief {
 
     private static let summaries: Set<String> = ["摘要", "内容摘要", "单集小结", "本期小结", "演讲小结", "议题小结", "小结", "导读", "核心结论", "本期要点"]
 
-    /// What the Mac summed up stands in the text itself, under a heading of its own. Empty without one, or when hardly anything is there.
+    /// What the Mac summed up stands in the text itself, under a heading of its own. Empty without one, when hardly anything is there, or when it only repeats the opening.
     static func summary(in text: String) -> String {
         let lines = text.components(separatedBy: "\n")
         guard let start = lines.firstIndex(where: { $0.hasPrefix("## ") && summaries.contains($0.dropFirst(3).trimmingCharacters(in: .whitespaces)) }) else { return "" }
-        let found = lines[(start + 1)...].prefix { !$0.hasPrefix("## ") && !$0.hasPrefix("# ") }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        return found.unicodeScalars.count < 60 ? "" : found
+        let section = lines[(start + 1)...].prefix { !$0.hasPrefix("## ") && !$0.hasPrefix("# ") }
+        let found = section.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        func bare(_ text: String) -> String { String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.properties.isAlphabetic || $0.properties.numericType != nil })) }
+        // Many clippings have the first words of the text there, cut off in the middle. Links in it may differ, so both ends are looked for.
+        let own = bare(found), rest = bare(lines[section.endIndex...].joined(separator: "\n"))
+        if found.unicodeScalars.count < 60 || rest.contains(own.prefix(30)) || rest.contains(own.suffix(30)) { return "" }
+        return found
     }
 
     /// What is read to choose from, and what of those that were chosen.

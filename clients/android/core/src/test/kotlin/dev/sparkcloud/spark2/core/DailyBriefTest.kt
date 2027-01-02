@@ -185,6 +185,8 @@ class DailyBriefTest {
         val told = "### 要点\n" + "要".repeat(80)
         for (name in listOf("摘要", "单集小结")) assertEquals(told, PhoneBrief.summaryIn("开头\n\n## $name\n\n$told\n\n## 全文\n\n原文"))
         assertEquals("", PhoneBrief.summaryIn("## 摘要\n\n太短\n\n## 全文\n\n" + "原".repeat(80)))
+        val opening = (1..40).joinToString("，") { "第${it}句" }
+        assertEquals("", PhoneBrief.summaryIn("## 摘要\n\n$opening，与此同时，O\n\n## 原文\n\n**第1句**，${opening.drop(4)}，与此同时，OpenAI 也来了。"))
         assertEquals("", PhoneBrief.summaryIn("## 市场\n\n" + "原".repeat(80)))
     }
 

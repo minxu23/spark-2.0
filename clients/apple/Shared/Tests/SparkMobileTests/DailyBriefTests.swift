@@ -147,6 +147,8 @@ import Testing
         let told = "### 要点\n" + String(repeating: "要", count: 80), long = String(repeating: "原", count: 80)
         for name in ["摘要", "单集小结"] { #expect(PhoneBrief.summary(in: "开头\n\n## \(name)\n\n\(told)\n\n## 全文\n\n原文") == told) }
         #expect(PhoneBrief.summary(in: "## 摘要\n\n太短\n\n## 全文\n\n" + long).isEmpty)
+        let opening = (1...40).map { "第\($0)句" }.joined(separator: "，")
+        #expect(PhoneBrief.summary(in: "## 摘要\n\n\(opening)，与此同时，O\n\n## 原文\n\n**第1句**，\(opening.dropFirst(4))，与此同时，OpenAI 也来了。").isEmpty)
         #expect(PhoneBrief.summary(in: "## 市场\n\n" + long).isEmpty)
     }
 

@@ -94,13 +94,18 @@ internal object PhoneBrief {
 
     private val SUMMARIES = setOf("摘要", "内容摘要", "单集小结", "本期小结", "演讲小结", "议题小结", "小结", "导读", "核心结论", "本期要点")
 
-    /** What the Mac summed up stands in the text itself, under a heading of its own. Empty without one, or when hardly anything is there. */
+    /** What the Mac summed up stands in the text itself, under a heading of its own. Empty without one, when hardly anything is there, or when it only repeats the opening. */
     internal fun summaryIn(text: String): String {
         val lines = text.split("\n")
         val start = lines.indexOfFirst { it.startsWith("## ") && it.drop(3).trim() in SUMMARIES }
         if (start < 0) return ""
-        val found = lines.drop(start + 1).takeWhile { !it.startsWith("## ") && !it.startsWith("# ") }.joinToString("\n").trim()
-        return if (found.codePointCount(0, found.length) < 60) "" else found
+        val section = lines.drop(start + 1).takeWhile { !it.startsWith("## ") && !it.startsWith("# ") }
+        val found = section.joinToString("\n").trim()
+        fun bare(text: String) = text.filter { it.isLetterOrDigit() }
+        // Many clippings have the first words of the text there, cut off in the middle. Links in it may differ, so both ends are looked for.
+        val own = bare(found)
+        val rest = bare(lines.drop(start + 1 + section.size).joinToString("\n"))
+        return if (found.codePointCount(0, found.length) < 60 || own.take(30) in rest || own.takeLast(30) in rest) "" else found
     }
 
     /** What is read to choose from, and what of those that were chosen. */
