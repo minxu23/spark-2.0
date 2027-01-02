@@ -30,9 +30,14 @@ private struct BatchHandoffSheet: View {
     @State private var seen: (conditions: BatchTask.Conditions, isCurrent: Bool)?
     @State private var isAsking = true
     @State private var problem: String?
+    @State private var toService = false
+    @State private var offer: (terms: ServiceOutbox.Terms?, remaining: Int?, isCurrent: Bool, problem: String?)?
 
     private var mac: MacSync? { session.mac.flatMap { $0.isPaired ? $0 : nil } }
+    private var service: Connection? { session.connection.flatMap { $0.canSubmitEpisodes ? $0 : nil } }
     private var processes: Bool { request.action == .process }
+    /// A service takes YouTube videos only.
+    private var videos: [BatchTask.Item] { request.items.filter { $0.video != nil } }
 
     var body: some View {
         NavigationStack {
@@ -41,7 +46,16 @@ private struct BatchHandoffSheet: View {
                     Text(simplified: "已选 \(request.items.count + request.unable) 项。一次超过 \(BatchLimit.own(batchDevice)) 项，这台设备不自己做。")
                     if request.unable > 0 { Text(simplified: "其中 \(request.unable) 项没有可以交出的网址，不包括在内。") }
                 }
-                if let mac {
+                if mac != nil, let service {
+                    Picker("交给", selection: $toService) {
+                        Text("Mac").tag(false)
+                        Text(simplified: service.service.title).tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                if let service, toService || mac == nil {
+                    serviceSections(service)
+                } else if let mac {
                     Section("处理位置") {
                         Text(simplified: "Mac「\(mac.name.isEmpty ? "我的 Mac" : mac.name)」")
                         if processes { models }
@@ -53,7 +67,7 @@ private struct BatchHandoffSheet: View {
                             .disabled(isAsking || request.items.isEmpty || processes && seen?.conditions.canSummarize == false)
                     } footer: { FormWords("完成后结果随资料库同步回来。进度在「我的 → Mac」里看。") }
                 } else {
-                    Section { Text("还没有配对可以交的电脑。请先到「我的 → Mac」扫码配对，再回来选。") }
+                    Section { Text("还没有可以交的地方。请先到「我的」配对 Mac，或连接 Team、Cloud，再回来选。") }
                 }
                 if let problem { Section { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) } }
             }
@@ -65,6 +79,57 @@ private struct BatchHandoffSheet: View {
             seen = await mac?.batchConditions()
             isAsking = false
         }
+        .task {
+            if let service, let first = videos.first?.video { offer = await session.serviceBatches.conditions(service, video: first) }
+        }
+    }
+
+    @ViewBuilder private func serviceSections(_ connection: Connection) -> some View {
+        let left = request.items.count - videos.count
+        Section("处理位置") {
+            Text(simplified: connection.service.title)
+            if left > 0 { Text(simplified: "这台服务只接收 YouTube 视频。\(left) 项文章或纯声音节目不会交出。") }
+            if videos.isEmpty {
+                EmptyView()
+            } else if let offer {
+                if let terms = offer.terms {
+                    if terms.paid, let model = terms.model {
+                        if processes { LabeledContent("整理模型", value: model) }
+                        Text(simplified: processes ? "翻译和小结用上面的模型，费用由模型服务商向你收取。" : "只收录文字稿，不调用你付费的模型。")
+                            .foregroundStyle(Color.tone(.muted))
+                    } else {
+                        Text("由这台服务按它自己的设置处理和整理，不另外产生模型费用。").foregroundStyle(Color.tone(.muted))
+                    }
+                }
+                if let remaining = offer.remaining, remaining < videos.count {
+                    Text(simplified: "现在还能提交 \(remaining) 次，其余在这台设备上排队。").foregroundStyle(Color.tone(.warm))
+                }
+                if let problem = offer.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                else if !offer.isCurrent {
+                    Text(simplified: offer.terms == nil ? "现在连不上服务，也还没看过处理条件。先存下，连上后请再确认一次。" : "现在连不上服务，以上是上次看到的。连上后条件一致才会自动交出。")
+                        .foregroundStyle(Color.tone(.muted))
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        Section {
+            Button(processes ? "交给服务收录并整理" : "交给服务收录") { hand(connection) }
+                .disabled(videos.isEmpty || offer == nil || offer?.isCurrent == true && offer?.terms == nil)
+        } footer: { FormWords("只取字幕，不下载音频转写。进度和结果在「任务中心」里看。") }
+    }
+
+    private func hand(_ connection: Connection) {
+        let queue = session.serviceBatches
+        do {
+            let added = try queue.add(videos, request.action, over: connection, agreed: offer?.terms)
+            handed(added == 0 ? "这些已经交过了，进度在「任务中心」" : "\(added) 项已排队交给\(connection.service.title)，进度在「任务中心」")
+        } catch {
+            problem = "没有存下，请检查储存空间后重试。"
+            return
+        }
+        Task { await queue.run(connection) }
+        dismiss()
     }
 
     private var offline: String {
@@ -152,6 +217,73 @@ struct BatchQueueSection: View {
         Task {
             guard let seen = await mac.batchConditions(), seen.isCurrent else { problem = "现在连不上 Mac，稍后再试。"; return }
             (problem, again, isAsking) = (nil, (id, seen.conditions), true)
+        }
+    }
+}
+
+/// What of the batches for this service has not reached it, on the page of its tasks.
+struct ServiceBatchSection: View {
+    let connection: Connection
+    @Environment(MobileSession.self) private var session
+    @State private var asking: ServiceOutbox.Terms?
+    @State private var isAsking = false
+    @State private var problem: String?
+
+    var body: some View {
+        let queue = session.serviceBatches
+        let items = queue.outbox.items(of: ServiceBatches.owner(of: connection))
+        let waiting = items.filter { $0.state == .queued || $0.state == .asked }
+        let held = items.filter { $0.state == .held }, failed = items.filter { $0.state == .failed }
+        let elsewhere = queue.outbox.items.filter { $0.state != .sent }.count - waiting.count - held.count - failed.count
+        if !waiting.isEmpty || !held.isEmpty || !failed.isEmpty || elsewhere > 0 {
+            VStack(alignment: .leading, spacing: 8) {
+                if !waiting.isEmpty {
+                    Text(simplified: "\(waiting.count) 项在这台设备上等待交出")
+                    HStack(spacing: 24) {
+                        Button("现在交出") { Task { await queue.run(connection) } }
+                        Button("移除排队的", role: .destructive) { try? queue.remove(connection, [.queued]) }
+                    }
+                }
+                if !held.isEmpty {
+                    Text(simplified: "\(held.count) 项暂停。\(held.first?.note ?? "")")
+                    HStack(spacing: 24) {
+                        Button("核对并重新交") { review(held[0].video) }
+                        Button("移除", role: .destructive) { try? queue.remove(connection, [.held]) }
+                    }
+                }
+                if !failed.isEmpty {
+                    Text(simplified: "\(failed.count) 项没有交成：\(failed.prefix(3).map(\.title).joined(separator: "、"))。\(failed.last?.note ?? "")")
+                    Button("知道了") { try? queue.remove(connection, [.failed]) }
+                }
+                if elsewhere > 0 { Text(simplified: "另有 \(elsewhere) 项是交给别的服务或账号的，重新连上那一个后继续。") }
+                if queue.isSending { ProgressView() }
+                if let note = queue.problem ?? problem { Text(simplified: note).foregroundStyle(Color.tone(.warm)) }
+            }
+            .buttonStyle(.borderless)
+            .font(.callout)
+            .disabled(queue.isSending)
+            .confirmationDialog("重新交出？", isPresented: $isAsking, titleVisibility: .visible) {
+                if let asking {
+                    Button("交给\(connection.service.title)") {
+                        try? queue.confirm(connection, agreed: asking)
+                        Task { await queue.run(connection) }
+                    }
+                }
+            } message: {
+                if let model = asking?.model {
+                    Text(simplified: "整理模型：\(model)，整理的费用由模型服务商向你收取。")
+                } else {
+                    Text("由这台服务按它自己的设置处理，不另外产生模型费用。")
+                }
+            }
+        }
+    }
+
+    private func review(_ video: String) {
+        Task {
+            let now = await session.serviceBatches.conditions(connection, video: video)
+            guard now.isCurrent, let terms = now.terms else { problem = now.problem ?? "现在连不上服务，稍后再试。"; return }
+            (problem, asking, isAsking) = (nil, terms, true)
         }
     }
 }

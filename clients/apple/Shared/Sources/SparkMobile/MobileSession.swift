@@ -668,6 +668,8 @@ public extension ShelfItem {
     public let mac: MacSync?
     /// How many articles this device works on by itself.
     public var batchDevice = BatchLimit.Device.phone
+    /// Large batches that wait for, or were handed to, a Team or Cloud service.
+    public let serviceBatches: ServiceBatches
     /// The pairing with that Mac, while it goes on.
     private var macPairing: Task<Void, Never>?
     private var macClient: ReadingClient?
@@ -694,6 +696,7 @@ public extension ShelfItem {
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.store = store
         self.notes = notes
+        serviceBatches = ServiceBatches(folder: notes)
         (self.library, self.readPage, self.loadFeed) = (library, readPage, loadFeed)
         self.send = send
         self.pause = pause
