@@ -236,16 +236,20 @@ import WebKit
     }
 
     /// Reads these first and returns when each has its text or has failed, such as before they are processed.
-    /// It gives up after a minute, and posts that wait to be opened are left.
+    /// It gives up when a minute passes without one more being done, and posts that wait to be opened are left.
     func readFirst(_ ids: [String]) async {
         let asked = Set(ids)
-        let due = ((try? await library.waiting()) ?? []).filter { asked.contains($0.id) && (!$0.isFed || URL(string: $0.address).map(SitePages.isAskedFor) != true) }.map(\.id)
+        let due = ((try? await library.waiting()) ?? []).filter { asked.contains($0.id) && (!$0.isFed || URL(string: $0.address).map(SitePages.isPost) != true) }.map(\.id)
         guard !due.isEmpty else { return }
         due.forEach(want)
         Task { await run() }
-        for _ in 0..<120 {
+        var left = due.count, idle = 0
+        while idle < 120 {
             // Without a network the run ends with pages still waiting.
-            guard (try? await Task.sleep(for: .milliseconds(500))) != nil, running, wanted.contains(where: due.contains) else { return }
+            guard (try? await Task.sleep(for: .milliseconds(500))) != nil, running else { return }
+            let now = due.count(where: wanted.contains)
+            guard now > 0 else { return }
+            (left, idle) = now < left ? (now, 0) : (left, idle + 1)
         }
     }
 

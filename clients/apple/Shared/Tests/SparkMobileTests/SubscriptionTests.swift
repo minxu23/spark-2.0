@@ -550,19 +550,24 @@ import Testing
                 "<entry><id>yt:video:v\($0)</id><yt:videoId>v\($0)</yt:videoId><title>v\($0)</title><link href=\"https://www.youtube.com/watch?v=v\($0)\"/><published>2026-12-01T08:00:00+00:00</published></entry>"
             }.joined() + "</feed>"
         }
+        func page(_ count: Int) -> String {
+            "{\"contents\":[" + (1...count).map {
+                "{\"lockupViewModel\":{\"contentType\":\"LOCKUP_CONTENT_TYPE_VIDEO\",\"contentId\":\"v\($0)\",\"metadata\":{\"lockupMetadataViewModel\":{\"title\":{\"content\":\"v\($0)\"}}}}}"
+            }.joined(separator: ",") + "]}"
+        }
+        // The feed leaves one of fifteen out, and the list has twenty.
         web[address] = .success(feed(14))
+        web[browse] = .success(page(20))
         let offer = try await feeds.look(address)
         #expect(await feeds.add(offer, title: "大会", kind: "会议", group: "", start: 0))
-        // Grown to sixteen, of which the feed names fifteen. The sixteenth is found only on the page of the list.
+        // The feed is full again, and one video was added at the end.
         web[address] = .success(feed(15))
-        web[browse] = .success("{\"contents\":[" + (1...16).map {
-            "{\"lockupViewModel\":{\"contentType\":\"LOCKUP_CONTENT_TYPE_VIDEO\",\"contentId\":\"v\($0)\",\"metadata\":{\"lockupMetadataViewModel\":{\"title\":{\"content\":\"v\($0)\"}}}}}"
-        }.joined(separator: ",") + "]}")
+        web[browse] = .success(page(21))
         var old = try #require(feeds.feeds.first)
         old.wholeAt = .distantPast
         #expect(feeds.save(old))
         await feeds.check()
-        #expect(try await titles(session) == ["v15", "v16"])
+        #expect(try await titles(session) == ["v21"])
     }
 
     @Test func aLongPlaylistIsListedWholeAndGrowsAtItsEnd() async throws {
@@ -605,7 +610,7 @@ import Testing
         await feeds.check()
         #expect(try await titles(session) == ["v31"])
         // A list that breaks off says so, and what it did not reach does not come back as new.
-        web[browse + "#later"] = .success(page(1...1, more: false))
+        web[browse + "#later"] = .success("{}")
         #expect(try await feeds.catalogue(of: feed.id).isPartial)
         try nextDay()
         await feeds.check()
