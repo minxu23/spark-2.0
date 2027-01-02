@@ -411,7 +411,7 @@ public protocol CloudResearchService: Sendable {
     }
 
     /// Rounded up, so that it is never less than what may be spent.
-    public static func dollars(_ amount: Int64) -> String {
+    public nonisolated static func dollars(_ amount: Int64) -> String {
         let cents = (max(0, amount) + 9_999) / 10_000
         return cents % 100 == 0 ? "\(cents / 100)美元" : String(format: "%d.%02d美元", Int(cents / 100), Int(cents % 100))
     }

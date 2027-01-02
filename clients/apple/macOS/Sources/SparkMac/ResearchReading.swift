@@ -96,7 +96,12 @@ struct ResearchReading: View {
 
     @ViewBuilder private func block(_ text:String) -> some View {
         let refs = text.matches(of:/\[E([0-9]+)\]/).compactMap { document.sources[String($0.1)] }
-        if text.hasPrefix("### ") || text.hasPrefix("## ") {
+        if text == "# " + document.title {
+            // It stands above the text already.
+            EmptyView()
+        } else if text == "---" {
+            Divider()
+        } else if text.hasPrefix("### ") || text.hasPrefix("## ") {
             Text(verbatim:String(text.drop(while: { $0 == "#" || $0 == " " }))).font(.title3.bold()).padding(.top,6)
         } else if text.hasPrefix("|") {
             ScrollView(.horizontal) {
