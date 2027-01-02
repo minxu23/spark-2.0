@@ -50,19 +50,37 @@ struct ArticlePictureTrash {
         try LibraryWriter.directory(location, beside, create: create).0.close()
     }
 
-    /// Whether any note names a file of this name. Names alone are compared, so that a doubt keeps the file.
+    /// Whether any note names a file of this name. Case and escapes do not count, so that a doubt keeps the file.
     static func isNamed(_ name: String, under folder: URL) -> Bool {
-        var spellings = [name, name.precomposedStringWithCanonicalMapping, name.decomposedStringWithCanonicalMapping]
-        spellings += spellings.compactMap { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) }
-        let wanted = Set(spellings).map { Data($0.utf8) }
+        func folded(_ text: String) -> String { text.precomposedStringWithCanonicalMapping.lowercased() }
+        let wanted = folded(name)
         var isUnsure = false
         guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey],
                                                         options: [], errorHandler: { _, _ in isUnsure = true; return true }) else { return true }
         for case let file as URL in walk where ["md", "markdown", "canvas", "html", "htm"].contains(file.pathExtension.lowercased()) {
             guard let bytes = try? Data(contentsOf: file, options: .mappedIfSafe) else { return true }
-            if wanted.contains(where: { bytes.range(of: $0) != nil }) { return true }
+            let text = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "&amp;", with: "&")
+            if folded(text).contains(wanted) { return true }
+            if bytes.contains(UInt8(ascii: "%")), folded(unescaped(text)).contains(wanted) { return true }
         }
         return isUnsure
+    }
+
+    /// Every escape that can be read, and the rest as it stands: one stray sign must not hide the others.
+    private static func unescaped(_ text: String) -> String {
+        let bytes = Array(text.utf8)
+        var result = [UInt8](), index = 0
+        while index < bytes.count {
+            if bytes[index] == UInt8(ascii: "%"), index + 2 < bytes.count,
+               let byte = UInt8(String(decoding: bytes[(index + 1)...(index + 2)], as: UTF8.self), radix: 16) {
+                result.append(byte)
+                index += 3
+            } else {
+                result.append(bytes[index])
+                index += 1
+            }
+        }
+        return String(decoding: result, as: UTF8.self)
     }
 
     /// False when the text was changed since, which is then left as it is.

@@ -49,7 +49,10 @@ extension ReaderPage {
         } catch { pictureProblem = "没有撤销成功，请重试。" }
     }
 
-    public func forgetRemovedPicture() { (removedPicture, pictureProblem) = (nil, nil) }
+    public func forgetRemovedPicture() {
+        if let removed = removedPicture, let library = connection?.session?.library { Task { await library.letGo(removed.id) } }
+        (removedPicture, pictureProblem) = (nil, nil)
+    }
 
     nonisolated static func places(_ spots: [UUID: Spot], from old: [ReadingSection: String], removing source: String,
                                    title: String) -> [UUID: (paragraph: Int, leaf: Int)] {

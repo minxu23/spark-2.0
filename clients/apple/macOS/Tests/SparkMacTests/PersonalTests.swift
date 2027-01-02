@@ -498,7 +498,7 @@ struct PersonalServerTests {
         let id = try #require(try await library.all().first { $0.title == "甲" }).id
         let body = try #require(try await library.whole(id)?.body)
         let name = try #require(PictureRemoval.references(in: body).first).target
-        _ = try #require(try await library.removePicture(id, name))
+        _ = try #require(try await library.removePicture(id, name, holding: .zero))
         await next()
         await next()
         let written = try String(contentsOf: folder.appendingPathComponent("剪藏/甲.md"), encoding: .utf8)
@@ -507,6 +507,40 @@ struct PersonalServerTests {
         // No second copy, and the picture does not come back.
         #expect(try await library.all().filter { !$0.archived }.count == 1)
         #expect(try await library.entry(id)?.files.count == 1)
+    }
+
+    private nonisolated static func drawn(_ side: Int) -> Data {
+        let map = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        return map.representation(using: .png, properties: [:])!
+    }
+
+    /// The phone has fewer pictures than the file names, because a mark that counts visitors does not go there.
+    @Test func aWebPictureTakenOutOnThePhoneIsFoundOnTheMac() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("剪藏/甲.md", "---\ntitle: \"甲\"\n---\n\n# 甲\n\n第一段。\n\n![](https://example.com/dot.png)\n\n![](https://example.com/ad.png)\n\n![](https://example.com/chart.png)\n\n第二段。\n")
+        let defaults = try #require(UserDefaults(suiteName: testSuite("personal-web-picture"))), location = try LibraryLocation(folder), clock = clock
+        let sizes = ["/dot.png": 1, "/ad.png": 60, "/chart.png": 90]
+        let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: defaults, port: 0,
+                                  load: { .init(Self.drawn(sizes[$0.url!.path] ?? 1), $0.url!) }, now: { clock.now })
+        defer { share.turnOff() }
+        share.turnOn(location)
+        let session = MobileSession(store: Keeper(), library: SparkMobile.LocalLibrary(phone), mac: Keeper(), send: SparkTransport.send, pause: { _ in try await Task.sleep(for: .milliseconds(50)) })
+        session.openLibrary()
+        try await pair(share, session)
+        let sync = try #require(session.mac), library = try #require(session.library)
+        await settle(sync)
+        func next() async { clock.pass(60); await settle(sync) }
+        let id = try #require(try await library.all().first { $0.title == "甲" }).id
+        let body = try #require(try await library.whole(id)?.body)
+        let shown = PictureRemoval.references(in: body)
+        #expect(shown.count == 2)
+        _ = try #require(try await library.removePicture(id, try #require(shown.first).target, holding: .zero))
+        await next()
+        await next()
+        let written = try String(contentsOf: folder.appendingPathComponent("剪藏/甲.md"), encoding: .utf8)
+        #expect(!written.contains("ad.png") && written.contains("chart.png") && written.contains("dot.png"))
+        #expect(try await library.all().filter { !$0.archived }.count == 1)
     }
 
     @Test func twoCopiesOfSparkDoNotShareAPort() async throws {

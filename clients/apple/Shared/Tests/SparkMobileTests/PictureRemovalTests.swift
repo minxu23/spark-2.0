@@ -27,6 +27,25 @@ struct PictureRemovalTests {
         #expect(PictureRemoval.removing("a.png", from: "![](a.png)\n\n正文") == "正文")
     }
 
+    @Test func linesThatEndAsOnWindowsStayLines() {
+        #expect(PictureRemoval.removing("a.png", from: "前面\r\n\r\n![](a.png)\r\n\r\n后面") == "前面\r\n\r\n后面")
+        #expect(PictureRemoval.references(in: "```\r\n![](a.png)\r\n```\r\n![](b.png)").map(\.target) == ["b.png"])
+    }
+
+    @Test func aFileThatALinkOpensStaysAndTheMacWaitsWhileItCanComeBack() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "spark-picture-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LocalLibrary(root), data = Data("图".utf8)
+        let entry = LocalLibrary.Entry(id: "picture", title: "题", rev: 1, created: 100, updated: 200, category: "剪藏",
+                                       files: [.init(name: "a.png", digest: SparkTransport.fingerprint(data), size: data.count)])
+        try await library.create(entry, body: "![](attachments/a.png)\n\n[原图](attachments/a.png)", files: [data])
+        let removed = try #require(try await library.removePicture("picture", "attachments/a.png"))
+        #expect(try await library.entry("picture")?.files.count == 1)
+        #expect(await library.isHeldBack("picture"))
+        _ = try await library.restorePicture(removed)
+        #expect(await library.isHeldBack("picture") == false)
+    }
+
     @Test func theLibraryOfThePhoneTakesItAndGivesItBack() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "spark-picture-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

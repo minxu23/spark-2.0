@@ -29,6 +29,13 @@ struct AdPictureTests {
 
     private let page = URL(string: "https://news.example.com/a")!
 
+    @MainActor @Test func anArticleOfTheLibraryGoesToThePhoneAsItStands() async {
+        let banner = blank(300, 250)
+        let article = PhoneCopy.Article(key: "k", title: "题", body: "正文。\n\n![](https://tpc.googlesyndication.com/x.png)", link: "https://news.example.com/a")
+        let done = await article.illustrated(load: { .init(banner, $0.url!) })
+        #expect(done.stored == 1)
+    }
+
     @Test func aBannerGoesOnlyWithAPaidOfferBesideIt() {
         let banner = blank(300, 250)
         let offered = "正文。\n\n![](a.png)\n\n活动名称\n\n[报名](https://event.other.example.org/?utm_campaign=x)\n"

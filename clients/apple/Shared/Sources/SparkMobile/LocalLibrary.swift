@@ -7,6 +7,8 @@ import SparkCore
 /// Each document has a folder of its own. A change writes the new text beside the old one and then replaces
 /// the entry, so a document is there in its old or in its new form and never in between.
 public actor LocalLibrary {
+    /// Until when an article is not sent to the Mac, because what was just done to it can still be taken back.
+    var heldBack = [String: ContinuousClock.Instant]()
     public enum Problem: LocalizedError, Equatable {
         /// The files are protected while the phone is locked.
         case closed

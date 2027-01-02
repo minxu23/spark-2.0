@@ -25,7 +25,7 @@ public enum PictureRemoval {
     /// The pictures of the text in their order. Code only speaks of them.
     public static func references(in text: String) -> [Reference] {
         var found = [Reference](), fence: Substring?
-        for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        for (number, line) in lines(of: text).enumerated() {
             let start = line.drop { $0 == " " || $0 == "\t" || $0 == ">" }
             if let open = fence {
                 if start.hasPrefix(open) { fence = nil }
@@ -54,6 +54,11 @@ public enum PictureRemoval {
         return found
     }
 
+    /// As Unicode counts them: to Swift a line end of Windows is one character, which `split` would not see.
+    private static func lines(of text: String) -> [Substring] {
+        text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { Substring($0) }
+    }
+
     /// A page escapes what the text may write plainly.
     public static func plain(_ target: String) -> String {
         let text = target.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "&amp;", with: "&")
@@ -70,10 +75,10 @@ public enum PictureRemoval {
     /// The text without the pictures of these numbers, counted as `references` does.
     public static func removing(at places: Set<Int>, from text: String) -> String {
         let all = references(in: text)
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let originals = Self.lines(of: text)
+        var lines = originals.map(String.init)
         var byLine = [Int: [Reference]]()
         for (number, reference) in all.enumerated() where places.contains(number) { byLine[reference.line, default: []].append(reference) }
-        let originals = text.split(separator: "\n", omittingEmptySubsequences: false)
         func isBlank(_ line: String) -> Bool { line.allSatisfy(\.isWhitespace) }
         // From the end, so that the numbers of the lines above stay good.
         for number in byLine.keys.sorted(by: >) {
