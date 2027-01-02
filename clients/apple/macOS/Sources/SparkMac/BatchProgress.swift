@@ -40,6 +40,8 @@ struct BatchRun: Codable, Identifiable, Equatable, Sendable {
     var mode: String?
     /// Why it did not go to its end.
     var note: String?
+    /// Waits for a while before it goes on.
+    var resting: Bool?
     /// The process that does the work. A run whose process is gone was cut short.
     var process: Int32
 
@@ -122,8 +124,14 @@ final class CostMeter: @unchecked Sendable {
         if list != runs { runs = list }
     }
 
+    /// Read one by one: a record that cannot be read does not take the others with it.
+    private struct Kept: Decodable {
+        let run: BatchRun?
+        init(from decoder: Decoder) { run = try? BatchRun(from: decoder) }
+    }
+
     private func stored() -> [BatchRun] {
-        defaults?.data(forKey: key).flatMap { try? JSONDecoder().decode([BatchRun].self, from: $0) } ?? []
+        defaults?.data(forKey: key).flatMap { try? JSONDecoder().decode([Kept].self, from: $0) }?.compactMap(\.run) ?? []
     }
 
     /// The runs of another process stay as that process wrote them.
@@ -159,7 +167,7 @@ final class CostMeter: @unchecked Sendable {
         refresh()
         if runs.contains(where: { $0.id == id }) {
             change(id) { run in
-                (run.state, run.ended, run.process, run.pauseAsked, run.note) = (.running, nil, process, nil, nil)
+                (run.state, run.ended, run.process, run.pauseAsked, run.note, run.resting) = (.running, nil, process, nil, nil, nil)
                 for item in items where !run.items.contains(where: { $0.id == item.id }) { run.items.append(.init(id: item.id, title: item.title)) }
             }
         } else {
@@ -173,7 +181,10 @@ final class CostMeter: @unchecked Sendable {
     }
 
     func start(_ item: String, of run: String, meter: CostMeter? = nil) {
+        change(run) { $0.resting = nil }
         change(run, item) { row in
+            // An attempt that is still on its way is counted as far as it got.
+            count(&row, of: run)
             if let meter { meters[run + "/" + item] = (meter, row.requests, row.cost) }
             (row.state, row.began, row.ended, row.reason, row.steps) = (.running, Date(), nil, nil, [])
         }
@@ -206,6 +217,8 @@ final class CostMeter: @unchecked Sendable {
         meters[run + "/" + item] = nil
     }
 
+    func rest(_ run: String) { change(run) { $0.resting = true } }
+
     func pause(_ run: String) {
         var list = stored()
         if let i = list.firstIndex(where: { $0.id == run }) {
@@ -222,7 +235,9 @@ final class CostMeter: @unchecked Sendable {
     /// What was never started stays waiting unless the whole run went to its end.
     func finish(_ run: String, _ state: BatchRun.State, note: String? = nil) {
         change(run) {
-            ($0.state, $0.ended, $0.pauseAsked, $0.note) = (state, Date(), nil, note)
+            ($0.state, $0.ended, $0.pauseAsked, $0.note, $0.resting) = (state, Date(), nil, note, nil)
+            // What a process that is gone left behind is this one's to write.
+            if $0.process != process && kill($0.process, 0) != 0 && errno == ESRCH { $0.process = process }
             for i in $0.items.indices {
                 // Money that was spent on an episode that was cut short stays counted.
                 count(&$0.items[i], of: run)
@@ -240,6 +255,9 @@ final class CostMeter: @unchecked Sendable {
 
     /// What the bar at the foot of the window tells about.
     var shown: BatchRun? {
-        runs.first { $0.state == .running } ?? runs.first.flatMap { seen.contains($0.id) ? nil : $0 }
+        // One that only waits does not hide what is being done, or what has just ended.
+        runs.first { $0.state == .running && $0.resting != true }
+            ?? runs.first { $0.resting != true }.flatMap { seen.contains($0.id) ? nil : $0 }
+            ?? runs.first { $0.state == .running }
     }
 }

@@ -520,8 +520,12 @@ extension LibraryJobs {
         let feeds=subscriptions.filter{feed in sources.contains(feed.id) && (results[feed.id] ?? []).contains{chosen($0,feed)}}
         let picked=feeds.flatMap{feed in (results[feed.id] ?? []).filter{chosen($0,feed)}}
         let board=board
+        // Only what the question before sending counted: not a link, not a short video of a show, not a daily source.
+        let paying=feeds.filter{$0.usesEpisodeModel && $0.isYouTube}.reduce(0) { count,feed in
+            count+(results[feed.id] ?? []).filter{chosen($0,feed) && !(feed.kind=="播客" && $0.short==true)}.count
+        }
         let run=board.begin(title:(mode == .link ? "收录链接" : mode == .subtitles ? "收录字幕" : "整理节目")+" · "+(feeds.count>1 ? "\(feeds.count) 个来源" : feeds.first?.title ?? ""),
-                            ceiling:cloud.map{CallBudget.notice(episodes:picked.count,target:$0)},mode:mode.rawValue,items:picked.map{($0.id,$0.title)})
+                            ceiling:paying>0 ? cloud.map{CallBudget.notice(episodes:paying,target:$0)} : nil,mode:mode.rawValue,items:picked.map{($0.id,$0.title)})
         task=Task {
             var outcome=BatchRun.State.stopped, why:String?
             defer {busy=false;importProgress="";task=nil;board.finish(run,Task.isCancelled ? .stopped : outcome,note:why)}
@@ -558,7 +562,7 @@ extension LibraryJobs {
                     }
                     guard current(plan),workspace.jobs === self,service.permits(fresh.location),!Task.isCancelled else {throw LibraryIssue.changed}
                 }
-                var paused=false, deferred=0, held=false
+                var paused=false, deferred=0, held=false, lost=false
                 outer: for feed in subscriptions where sources.contains(feed.id) {
                     if let entries=batches[feed.id] {
                         var seenEntries=Set<String>()
@@ -639,7 +643,8 @@ extension LibraryJobs {
                     let ignored=Set(feed.ignored ?? [])
                     let ignoredVideos=Set(ignored.compactMap(EpisodeIndex.video))
                     for i in rows.indices where chosen(rows[i],feed) {
-                        if Task.isCancelled || !service.permits(fresh.location) {break outer}
+                        if Task.isCancelled {break outer}
+                        if !service.permits(fresh.location) {lost=true;break outer}
                         if paused {deferred+=1;continue}
                         // A pause takes effect between two episodes, never inside one.
                         if board.asksPause(run) {held=true;break outer}
@@ -725,7 +730,8 @@ extension LibraryJobs {
                         updateSummary(feed)
                     }
                 }
-                outcome=held || paused ? .paused : .done
+                outcome=lost ? .stopped : held || paused ? .paused : .done
+                if lost {why="Spark 不能再写入这个资料库，剩下的没做。"}
                 if paused {why="YouTube 要求暂停访问，没做的期保留待选。"}
                 importSummary=(Task.isCancelled ? "已停止 · ": held ? "已暂停 · " : "")+"已收录\(done) · 跳过\(skipped) · 失败\(failed)"
                 if paused {importSummary+=" · YouTube 已暂停，保留待选\(deferred)期"}
