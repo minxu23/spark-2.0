@@ -300,6 +300,7 @@ struct CollectLinks: View {
                 .disabled(!links.isReady || jobs.hasServiceWork).accessibilityIdentifier("collect.links.start")
             }
         }
+        .onAppear { if let kind = workspace.collectKind { filing.kind = kind } }
         .sheet(item: $proving) { item in
             ProofPageSheet(url: item.url) { page in keep(page, from: item.url) }
         }
