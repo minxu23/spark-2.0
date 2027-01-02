@@ -495,6 +495,12 @@ class Research(Shelf):
         self.looks()
         self.assertEqual((self.found(task), self.asked), (({}, 0, 0), []))
 
+    def test_names_are_not_lost_when_the_model_is_taken_away(self):
+        task = self.tracked(lambda text: True)
+        self.space.tracker = None
+        self.run_all(clock=lambda: self.later + 86_500)
+        self.assertEqual(self.found(task), (dict(n=("星图", None), p=("云帆", None)), 0, 2))
+
     def test_more_than_a_day_can_hold_is_told(self):
         with patch.object(research_tasks, "LOOKS", 1):
             task = self.tracked(lambda text: True)

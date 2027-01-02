@@ -472,6 +472,14 @@ def _track(space, db, row, task, now):
     materials.update(db, me, now, found)
     scope = {one["material"] for one in task["scope"]["materials"]}
     words = [word for word in dict.fromkeys(part.strip() for part in re.split(r"[\n，,、；;]", task["question"])) if 2 <= len(word) <= 60][:20]
+    if not space.tracker:
+        # The administrator took the model away. Names that were found go to the member as they are.
+        for one in db.execute("SELECT * FROM research_looks WHERE task=? ORDER BY place", (row["num"],)).fetchall():
+            if one["word"]:
+                _found(db, row["num"], one["material"], "added", one["word"], one["at"])
+            else:
+                _missed(db, row["num"])
+        db.execute("DELETE FROM research_looks WHERE task=?", (row["num"],))
     # What a slow model has not read yet takes room from today, so the queue never grows without end.
     looks = db.execute("SELECT count(*) FROM research_looks WHERE task=?", (row["num"],)).fetchone()[0]
     for _ in range(materials.KEPT // materials.PAGE + 1):
@@ -485,7 +493,7 @@ def _track(space, db, row, task, now):
                 if space.tracker and looks < LOOKS:
                     looks += 1
                     db.execute("INSERT OR REPLACE INTO research_looks(task,material,revision,word,at,place,due) VALUES(?,?,?,?,?,?,?)",
-                               (row["num"], material, found[material][0], word, change["at"], looks, now))
+                               (row["num"], material, found[material][0], word, change["at"], 0 if word else looks, now))
                     continue
                 if space.tracker and not word:
                     _missed(db, row["num"])
