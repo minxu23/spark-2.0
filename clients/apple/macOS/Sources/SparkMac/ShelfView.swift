@@ -172,9 +172,8 @@ struct ShelfView: View {
         GeometryReader { size in
             let media = Article.sidebarShelves.contains(scope)
             let inset = Self.categoryInset(size.size.width)
-            // The shelf's categories stand where its list stands, so that a change of tab does not move the page.
-            // 会议 and 播客 have no tabs and keep their own page.
-            let lead = media ? inset : PageShape(width: size.size.width, open: prefs.layout.column != false).lead
+            // Every page starts where the centered list starts, so that a change of page does not move its left edge.
+            let lead = PageShape(width: size.size.width, open: prefs.layout.column != false).lead
             VStack(alignment: .leading, spacing: 0) {
                 if media {
                     let podcasts = scope == "播客"
@@ -186,7 +185,7 @@ struct ShelfView: View {
                             .foregroundStyle(Theme.muted).lineLimit(1)
                         Spacer(minLength: 4)
                         tools
-                    }.font(.system(size: 14)).frame(minHeight: 40).padding(.bottom, 16)
+                    }.font(.system(size: 14)).frame(minHeight: 44).padding(.bottom, 16)
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
                         PageTitle(title)
@@ -195,7 +194,7 @@ struct ShelfView: View {
                     }
                     .frame(maxWidth: PageShape.text, alignment: .leading)
                 }
-                ShelfPage(ws: workspace, width: size.size.width).id(scope)
+                ShelfPage(ws: workspace, width: size.size.width, insets: lead + inset).id(scope)
             }
             .padding(.leading, lead).padding(.trailing, inset).padding(.top, 20)
         }

@@ -4,6 +4,8 @@ struct ShelfPage:View {
     @Environment(ReaderPreferences.self) var prefs
     let ws:Workspace
     let width:CGFloat
+    /// What the page around this one takes off the width, left and right together.
+    let insets:CGFloat
     var catalog:ShelfCatalog { ws.catalog }
     var view:ShelfCatalog.Browse { catalog.view }
     var kind:String { ws.libraryScope }

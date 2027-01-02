@@ -92,8 +92,7 @@ extension ShelfPage {
     }
 
     private var podcastFeedWidth: CGFloat {
-        let inset = ShelfView.categoryInset(width)
-        return width - 2 * inset - (width >= 770 ? gap + railWidth : 0)
+        return width - insets - (width >= 770 ? gap + railWidth : 0)
     }
 
     private func podcastHeader(_ item: Article, episodes: [Article]) -> some View {
