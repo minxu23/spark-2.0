@@ -75,7 +75,7 @@ extension LibraryJobs {
             return (rows, written.count)
         }
         var chosen = rows.indices.filter { i in
-            new.contains(rows[i].id) && !(feed.kind == "播客" && feed.skipShorts == true && rows[i].short == true)
+            new.contains(rows[i].id) && !(feed.skipShorts == true && rows[i].short == true)
         }
         if capped { chosen = Array(chosen.prefix(FeedBoundary.limit)) }
         var reserved = Set<String>()

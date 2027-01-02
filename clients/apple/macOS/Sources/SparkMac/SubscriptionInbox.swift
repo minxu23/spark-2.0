@@ -210,7 +210,7 @@ struct VideoRefresh {
         }
         func eligible(_ entry:FeedParser.Entry)->Bool {
             guard let id=entry.videoID,seen.insert(id).inserted else {return false}
-            return feed.kind != "播客" || feed.skipShorts != true || !entry.isShortVideo
+            return feed.skipShorts != true || !entry.isShortVideo
         }
         // The page of a list tells less than was known of an item before.
         let incoming=entries.map { entry -> FeedParser.Entry in
@@ -631,7 +631,7 @@ extension LibraryJobs {
                         let row=rows[i]
                         guard let id=row.video else {continue}
                         let entry=FeedParser.Entry(link:row.url?.absoluteString ?? "",key:"yt:video:"+id)
-                        if (feed.kind=="播客" && feed.skipShorts==true && row.short==true) ||
+                        if (feed.skipShorts==true && row.short==true) ||
                             ignoredVideos.contains(id) || !ignored.isDisjoint(with:entry.ids(for:feed)) {continue}
                         importProgress="正在收录 \(visited.count+1) / \(selection.count)　"+row.title
                         rows[i].error=nil

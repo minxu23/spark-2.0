@@ -42,10 +42,17 @@ public enum MacShare {
 
     /// What a device did with its subscriptions. With nothing in it, it only asks for the list.
     public struct FeedChange: Codable, Sendable, Equatable {
+        /// Whether short videos of a source that both have are skipped, where a device changed that.
+        public struct Shorts: Codable, Sendable, Equatable {
+            public var addresses: [String]
+            public var skips: Bool
+            public init(addresses: [String], skips: Bool) { (self.addresses, self.skips) = (addresses, skips) }
+        }
+        public var shorts: [Shorts]?
         public var add: [Feed]
         /// The addresses of each one that a person left there.
         public var remove: [[String]]
-        public init(add: [Feed] = [], remove: [[String]] = []) { (self.add, self.remove) = (add, remove) }
+        public init(add: [Feed] = [], remove: [[String]] = [], shorts: [Shorts]? = nil) { (self.add, self.remove, self.shorts) = (add, remove, shorts) }
     }
 
     /// The subscriptions of the Mac after that. One that is missing was only left there when `gone` names it.

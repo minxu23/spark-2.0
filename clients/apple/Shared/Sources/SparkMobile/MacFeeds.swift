@@ -33,7 +33,7 @@ extension MacSync {
     }
 
     func forgetFeeds() {
-        (contents.syncsFeeds, contents.feeds, contents.feedsLeft) = (nil, nil, nil)
+        (contents.syncsFeeds, contents.feeds, contents.feedsLeft, contents.shorts) = (nil, nil, nil, nil)
         feedState = FeedState()
     }
 
@@ -92,10 +92,12 @@ extension MacSync {
                 !feed.paused && contents.feeds?[feed.id.uuidString] == nil && (feed.feed != nil || feed.failure != nil) && !Self.isSecret(feed) && !isThere(known(feed))
             }
             let offered = Set(new.map(\.id))
-            if !remove.isEmpty || !new.isEmpty {
+            // Whether short videos are skipped goes both ways. Until both have said it, the choice to skip counts.
+            let choices = own.feeds.filter { isShared($0.id) && !Self.isSecret($0) && isThere(known($0)) && $0.skipsShorts != (contents.shorts?[$0.id.uuidString] ?? false) }
+            if !remove.isEmpty || !new.isEmpty || !choices.isEmpty {
                 answer = try await ask(.init(add: new.map { feed in
                     .init(addresses: [feed.feed, feed.address].compactMap { $0 }, title: feed.title, kind: feed.kind, group: feed.group, skipsShorts: feed.skipsShorts)
-                }, remove: remove.map { $0.sorted() }))
+                }, remove: remove.map { $0.sorted() }, shorts: choices.isEmpty ? nil : choices.map { .init(addresses: known($0).sorted(), skips: $0.skipsShorts) }))
                 // Turned off meanwhile.
                 guard contents.syncsFeeds == true else { return }
                 // The Mac may keep one to itself or not take it. It is not offered again and again.
@@ -108,7 +110,7 @@ extension MacSync {
             // What was left while the Mac answered waits for the next round.
             contents.feedsLeft = Array((contents.feedsLeft ?? []).dropFirst(left.count))
 
-            var isNew = false, places = [String: Feed](), followed = Set<UUID>()
+            var isNew = false, places = [String: Feed](), followed = Set<UUID>(), chosen = Set<UUID>()
             for feed in own.feeds { for key in known(feed) where places[key] == nil { places[key] = feed } }
             for row in answer.feeds where !row.addresses.contains(where: PrivateAddress.looks) {
                 let keys = Set(row.addresses.map(FeedKey.of))
@@ -116,6 +118,11 @@ extension MacSync {
                     // Two rows of the Mac may be one source here. Only the first is followed, or they would take turns.
                     if row.manual != nil, followed.insert(feed.id).inserted {
                         own.follow(feed.id, macManual: row.manual, offered: offered.contains(feed.id))
+                    }
+                    // Changed on the Mac, or by this device through the request just made.
+                    if chosen.insert(feed.id).inserted {
+                        if row.skipsShorts != (contents.shorts?[feed.id.uuidString] ?? false) { own.follow(feed.id, skipsShorts: row.skipsShorts) }
+                        contents.shorts = (contents.shorts ?? [:]).merging([feed.id.uuidString: row.skipsShorts]) { $1 }
                     }
                     agree(feed, keys)
                 } else if contents.feedsLeft?.contains(where: { !$0.isDisjoint(with: keys) }) != true, let feed = own.bring(row) {
