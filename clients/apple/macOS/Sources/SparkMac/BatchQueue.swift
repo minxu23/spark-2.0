@@ -32,11 +32,12 @@ extension LibraryJobs {
     }
 
     /// Confirmed by the person. It starts now, or when what runs before it is done.
-    func enqueue(_ plan: SubscriptionPlan, workspace: Workspace) {
-        guard let location = workspace.local?.location, accepts(location), workspace.jobs === self else { return }
+    @discardableResult func enqueue(_ plan: SubscriptionPlan, workspace: Workspace) -> Bool {
+        // Not `accepts`: confirming while another task runs is how a batch gets into the queue.
+        guard let location = workspace.local?.location, service.permits(location), workspace.jobs === self else { return false }
         // Another run may have moved other rows on meanwhile. What counts is that the choice is still what was shown.
         guard plan.target == episodeTarget, plan.feeds.allSatisfy({ feed in subscriptions.contains { $0.sameChoice(as: feed) } }) else {
-            importSummary = "结果已变化，请重新确认。"; return
+            importSummary = "结果已变化，请重新确认。"; return false
         }
         let board = board
         // An episode that already waits in another batch is not asked for twice.
@@ -46,7 +47,7 @@ extension LibraryJobs {
         let chosen = asked(plan).filter { feed, row in
             !waiting.contains(row.id) && results[feed.id]?.contains { $0.id == row.id && $0.selectable } == true
         }
-        guard !chosen.isEmpty else { importSummary = "选中的节目已经在队列里。"; return }
+        guard !chosen.isEmpty else { importSummary = "选中的节目已经在队列里。"; return false }
         let feeds = plan.feeds.filter { feed in chosen.contains { $0.0.id == feed.id } }
         let cloud = paidModel(plan), paying = Self.paying(chosen)
         let entry = QueuedBatch(id: UUID().uuidString, mode: plan.mode.rawValue, sources: feeds.map(\.id),
@@ -59,6 +60,14 @@ extension LibraryJobs {
         queueWorkspace = workspace
         if busy || chain { importSummary = "已加入队列。" }
         pump()
+        return true
+    }
+
+    /// The paid model or its address is no longer what was confirmed for a batch.
+    private func moved(from entry: QueuedBatch) -> Bool {
+        let target = episodeTarget
+        guard let model = entry.model else { return false }
+        return target.model != model || target.provider.rawValue != entry.provider || entry.base.map({ $0 != target.base }) == true
     }
 
     /// The person asks a paused, stopped or interrupted run to go on.
@@ -77,7 +86,15 @@ extension LibraryJobs {
     }
 
     func pump() {
-        guard !busy, !chain, queueWorkspace != nil, let next = board.nextQueued else { return }
+        guard !busy, !chain, task == nil, queueWorkspace != nil, let next = board.nextQueued else { return }
+        // A translation holds the library too, and says nothing when it ends.
+        if translation.running {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                self?.pump()
+            }
+            return
+        }
         startQueued(next)
     }
 
@@ -90,7 +107,7 @@ extension LibraryJobs {
             return
         }
         let target = episodeTarget
-        if let model = entry.model, target.model != model || target.provider.rawValue != entry.provider || entry.base.map({ $0 != target.base }) == true {
+        if moved(from: entry) {
             board.hold(id, note: "节目整理的模型或接口地址变了，请移除后重新勾选。")
             board.holdAll("前面一批没能开始，点继续再试。")
             return
@@ -146,7 +163,9 @@ extension LibraryJobs {
                 if working.isCancelled { stopped = true; break }
             }
             let paused = board.asksPause(id)
-            if !stopped, !paused, !choices.isEmpty {
+            // Changed while the saved ones were gone on with: nothing further is asked of another model.
+            if !stopped, !paused, !choices.isEmpty, moved(from: entry) { unable = "节目整理的模型或接口地址变了，请移除后重新勾选。" }
+            else if !stopped, !paused, !choices.isEmpty {
                 // Made now: what was just gone on with has changed rows and subscriptions.
                 let now = subscriptions.filter { sources.contains($0.id) }
                 let plan = SubscriptionPlan(feeds: now, rows: results.filter { sources.contains($0.key) }, selected: choices, scope: [], mode: mode,

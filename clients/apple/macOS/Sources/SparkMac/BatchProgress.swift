@@ -137,7 +137,7 @@ final class CostMeter: @unchecked Sendable {
     init(_ defaults: UserDefaults?, _ key: String) {
         (self.defaults, self.key) = (defaults, key + ".runs")
         seen = Set(defaults?.stringArray(forKey: self.key + ".seen") ?? [])
-        queue = defaults?.data(forKey: self.key + ".queue").flatMap { try? JSONDecoder().decode([QueuedBatch].self, from: $0) } ?? []
+        queue = defaults?.data(forKey: self.key + ".queue").flatMap { try? JSONDecoder().decode([Kept<QueuedBatch>].self, from: $0) }?.compactMap(\.value) ?? []
         refresh()
     }
 
@@ -163,13 +163,13 @@ final class CostMeter: @unchecked Sendable {
     }
 
     /// Read one by one: a record that cannot be read does not take the others with it.
-    private struct Kept: Decodable {
-        let run: BatchRun?
-        init(from decoder: Decoder) { run = try? BatchRun(from: decoder) }
+    private struct Kept<Value: Decodable>: Decodable {
+        let value: Value?
+        init(from decoder: Decoder) { value = try? Value(from: decoder) }
     }
 
     private func stored() -> [BatchRun] {
-        defaults?.data(forKey: key).flatMap { try? JSONDecoder().decode([Kept].self, from: $0) }?.compactMap(\.run) ?? []
+        defaults?.data(forKey: key).flatMap { try? JSONDecoder().decode([Kept<BatchRun>].self, from: $0) }?.compactMap(\.value) ?? []
     }
 
     /// The runs of another process stay as that process wrote them.

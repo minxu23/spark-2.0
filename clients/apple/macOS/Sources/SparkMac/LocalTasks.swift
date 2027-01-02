@@ -630,7 +630,12 @@ enum LocalTasks {
     }
     var busy = false {
         // The next one of the queue starts once the task before it has put itself away.
-        didSet { if oldValue && !busy { Task { @MainActor [weak self] in self?.pump() } } }
+        didSet {
+            guard oldValue, !busy else { return }
+            // Every task says it is no longer busy before it lets go of itself. After a stop nothing further starts by itself.
+            if task?.isCancelled == true { board.holdAll("刚停止了一项任务，点继续再开始。") }
+            Task { @MainActor [weak self] in self?.pump() }
+        }
     }
     /// A run of the queue, or several episodes gone on with, is between two of its tasks.
     var chain = false

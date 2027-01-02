@@ -155,7 +155,8 @@ struct TaskPage: View {
             guard let devices = board.devices else { return nil }
             var retry = Retry(id: run.id, paid: nil) { devices.retry(run.id) }
             retry.title = "重试手机交来的 \(run.failed) 期？"
-            retry.words = "用手机确认过的模型整理。付费模型会产生费用，每期最多 \(CallBudget.perEpisode) 次请求。"
+            retry.words = (run.state == .paused && run.left > 0 ? "这一批会同时继续，没做完的 \(run.left) 期也接着做。" : "")
+                + "用手机确认过的模型整理。付费模型会产生费用，每期最多 \(CallBudget.perEpisode) 次请求。"
             return retry
         }
         guard let jobs, let workspace else { return nil }
@@ -202,11 +203,12 @@ struct TaskPage: View {
                     if run.origin == "手机", let retry = again(run.items.filter { $0.state == .failed }, run) { Button("重试失败的 \(run.failed) 期") { act(retry) } }
                 }
                 if run.origin == "本机", !run.items.contains(where: { $0.state == .failed && again([$0], run) != nil }) {
-                    Text("重试：到订阅的往期清单里重新勾选。").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    // Only what was chosen from a list of episodes is chosen there again.
+                    Text(run.mode == nil ? "要再做一次，回到发起它的地方。" : "重试：到订阅的往期清单里重新勾选。").font(.system(size: 12)).foregroundStyle(Theme.muted)
                 }
             }
             if let ceiling = run.ceiling { Text("确认时：" + ceiling).font(.system(size: 12)).foregroundStyle(Theme.muted) }
-            if run.state != .running, run.state != .queued, run.left > 0, run.origin == "本机", !board.queue.contains(where: { $0.id == run.id }) {
+            if run.state != .running, run.state != .queued, run.left > 0, run.origin == "本机", run.mode != nil, !board.queue.contains(where: { $0.id == run.id }) {
                 Text("还有 \(run.left) 期没做，在订阅的往期清单里仍可勾选。").font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
             ForEach(run.items) { item in

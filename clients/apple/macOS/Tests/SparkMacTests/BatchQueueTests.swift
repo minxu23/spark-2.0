@@ -296,4 +296,108 @@ import SparkMobile
         #expect(sent == CallBudget.perEpisode)
         batches.stop()
     }
+
+    private func phone(_ count: Int = 2, _ perform: @escaping PersonalBatches.Perform) throws -> (PersonalStore, () throws -> PersonalBatches, RunBoard, LibraryLocation, BatchTask.Submit) {
+        let location = try LibraryLocation(WorkflowTests().root())
+        let defaults = try #require(UserDefaults(suiteName: testSuite("phone." + UUID().uuidString)))
+        let store = PersonalStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let conditions = BatchTask.Conditions(library: "L1", episodeModel: "router · a", articleModel: "router · b")
+        let board = LibraryJobs.board(location, defaults: defaults)
+        let submit = BatchTask.Submit(request: UUID().uuidString, action: .process, conditions: conditions,
+                                      items: (1...count).map { .init(link: "https://example.com/\($0)", title: "合成", kind: "信息", source: "合成来源") })
+        return (store, {
+            let batches = try PersonalBatches(store, conditions: { _ in conditions }, perform: perform, pause: .milliseconds(1))
+            batches.board = { _ in board }
+            return batches
+        }, board, location, submit)
+    }
+
+    /// Paused while one was in hand, then quit before it came back: 「继续」 is there and works.
+    @Test func aPhoneBatchPausedAndCutShortCanGoOn() async throws {
+        let gate = Gate()
+        let (_, make, board, location, submit) = try phone { _, _, _ in await gate.pass(); return .done }
+        let first = try make()
+        _ = try first.submit(submit, from: "phone", to: location)
+        try await wait { board.runs.first?.items.first?.state == .running }
+        let run = try #require(board.runs.first?.id)
+        first.pause(submit.request, true)
+        first.stop()
+        await gate.release()
+        let second = try make()
+        second.start(location)
+        try await wait { board.runs.first?.state == .paused }
+        board.devices?.resume(run)
+        try await wait { board.runs.first?.state == .done }
+        #expect(board.runs.first?.done == 2)
+        second.stop()
+    }
+
+    @Test func askingAgainLeavesACancelledBatchAsItWasAndGoesOnWithAPausedOne() async throws {
+        let gate = Gate()
+        let (_, make, board, location, submit) = try phone(3) { item, _, _ in
+            if item.link.hasSuffix("1") { return .failed("没有做成") }
+            await gate.pass(); return .done
+        }
+        let batches = try make()
+        _ = try batches.submit(submit, from: "phone", to: location)
+        try await wait { board.runs.first?.items[1].state == .running }
+        batches.pause(submit.request, true)
+        await gate.release()
+        try await wait { board.runs.first?.state == .paused && board.runs.first?.items[1].state == .done }
+        batches.cancel([submit.request])
+        batches.again(submit.request)
+        #expect(board.runs.first?.failed == 1)
+        batches.stop()
+    }
+
+    @Test func stoppingATaskOfAnotherKindHoldsTheQueue() async throws {
+        let (workspace, jobs, rows, _) = try await setUp()
+        let gate = Gate()
+        jobs.busy = true
+        jobs.task = jobs.tracked("补齐节目", "合成") { _ in
+            defer { jobs.busy = false; jobs.task = nil }
+            await gate.pass()
+        }
+        jobs.enqueue(plan(jobs, [rows[0]], .link), workspace: workspace)
+        jobs.task?.cancel()
+        await gate.release()
+        try await wait { !jobs.busy }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(jobs.task == nil && jobs.board.queue.map(\.waiting) == [false] && jobs.results[feed.id]?.first?.status == .pending)
+    }
+
+    @Test func aModelChangedWhileTheSavedOnesAreDoneAsksNothingMore() async throws {
+        let (workspace, jobs, rows, _) = try await setUp()
+        jobs.episodeProvider = .claude
+        jobs.episodeCloudModels["Anthropic"] = "confirmed"
+        let entries = entries
+        jobs.io.timedSubtitles = { _ in throw LibraryWriter.Failure("读不到字幕") }
+        jobs.io.read = { _, _ in entries }
+        jobs.board.add(QueuedBatch(id: "q", mode: EpisodeMode.subtitles.rawValue, sources: [feed.id], rows: [feed.id.uuidString: [rows[0]]],
+                                   provider: ModelService.claude.rawValue, model: "confirmed", base: ""),
+                       title: "合成", ceiling: nil, items: [(rows[0].id, rows[0].title)])
+        jobs.goOn("q", workspace: workspace)
+        // Between the start and the collection, which begins after a turn of the main actor.
+        jobs.episodeCloudModels["Anthropic"] = "another"
+        try await wait { !jobs.busy && !jobs.chain }
+        #expect(jobs.board.runs.first?.note?.contains("变了") == true && jobs.board.runs.first?.done == 0)
+    }
+
+    @Test func oneRecordOfTheQueueThatCannotBeReadDoesNotTakeTheOthers() throws {
+        let defaults = try #require(UserDefaults(suiteName: testSuite("lossy." + UUID().uuidString)))
+        let good = try JSONEncoder().encode(QueuedBatch(id: "q", mode: "link", sources: [], rows: [:]))
+        defaults.set(Data(("[{\"id\":1}," + String(decoding: good, as: UTF8.self) + "]").utf8), forKey: "k.runs.queue")
+        #expect(RunBoard(defaults, "k").queue.map(\.id) == ["q"])
+    }
+
+    /// The ordinary way in: something is running when the person confirms.
+    @Test func confirmingWhileAnotherTaskRunsPutsItInTheQueue() async throws {
+        let (workspace, jobs, rows, _) = try await setUp()
+        jobs.busy = true
+        #expect(jobs.enqueue(plan(jobs, [rows[0]], .link), workspace: workspace))
+        #expect(jobs.board.queue.count == 1 && jobs.board.runs.first?.state == .queued)
+        jobs.busy = false
+        try await wait { jobs.board.queue.isEmpty && !jobs.busy && !jobs.chain }
+        #expect(jobs.results[feed.id]?.first?.status == .link)
+    }
 }
