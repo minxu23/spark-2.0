@@ -80,7 +80,7 @@ class DailyBriefTest {
         assertNull(session.status)
         val prompt = asked.single()
         assertTrue("《甲》" in prompt && "《乙》" in prompt && "旧的" !in prompt && "《报告》" !in prompt)
-        assertTrue(prompt, "（某来源，${day(time - 3600)} 收到）" in prompt)
+        assertTrue(prompt, "（某来源，${day(time - 3600)} 收到）" in prompt && "今天是 ${day(time)}，" in prompt)
         val brief = session.briefs().single()
         // Not the model for everything else.
         assertEquals("OpenRouter · anthropic/claude-sonnet-5.6", brief.writer)

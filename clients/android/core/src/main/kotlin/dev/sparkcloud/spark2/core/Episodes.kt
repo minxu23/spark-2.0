@@ -915,7 +915,7 @@ class Episodes internal constructor(
         val service = local.guests?.service
         if (service != null && items.any { it.first.key.isAway }) accounts = accounts + service.store.identity.file
         val earlier = library.earlierBriefs(PhoneBrief.day(end), items.filter { !it.first.key.isAway }.map { it.first.key.id }, accounts)
-        return BriefDraft(PhoneBrief.prompt(items, interests, earlier), items.map { (one) -> BriefSource(PhoneBrief.line(one), one.key.id.takeIf { !one.key.isAway }) }, accounts, news.size)
+        return BriefDraft(PhoneBrief.prompt(items, interests, earlier, end), items.map { (one) -> BriefSource(PhoneBrief.line(one), one.key.id.takeIf { !one.key.isAway }) }, accounts, news.size)
     }
 
     private suspend fun write(job: Job, briefSince: Long): Outcome {

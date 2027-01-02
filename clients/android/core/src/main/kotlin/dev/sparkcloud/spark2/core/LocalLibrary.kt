@@ -1422,7 +1422,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         lists.present().mapNotNull { entry ->
             if (entry.category in SUMMARIES) return@mapNotNull null
             // What was written about a programme or a meeting is no news of it.
-            if (isAbout(entry, Guests.key(entry.id).isAway) || isRoundup(entry)) return@mapNotNull null
+            if (isNoNews(entry) || isLegacyRoundup(entry)) return@mapNotNull null
             val state = states[entry.id]
             if (Guests.key(entry.id).isAway) {
                 val row = lists.rows[entry.id]?.takeIf { it.away == ShelfItem.Away.OWN && it.updated > since } ?: return@mapNotNull null
