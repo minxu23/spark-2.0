@@ -141,6 +141,70 @@ struct ShowWritingTests {
         #expect(page.contains("[没有小结](<../20260301_没有小结.md>)与不同。") && !page.contains("【"))
     }
 
+    @Test func whatThePersonMarkedOrWroteIsNotSent() async throws {
+        let text = """
+            # 题
+
+            > ==划过的引文==[^note-1]
+
+            ## 本期要点
+
+            - ==划过的要点==[^note-2] %%藏起的话%% <!-- 注释
+            还在注释里 -->
+            - a != b 与 c == d
+            [^note-2]: 我的批注
+            批注第二行
+
+            ## 观点与分歧
+
+            分歧^[行内批注]
+            %%没有收尾的话
+            后面也是
+            """
+        let found = ShowSummary.read(text)
+        #expect(found.line == "划过的引文")
+        #expect(found.notes == "划过的要点\na != b 与 c == d\n分歧")
+
+        let old = "---\ntitle: \"示例节目\"\n资料分类: \"节目综述\"\n---\n\n## 节目总结\n\n### 内容总结\n==旧的要点==[^note-1] %%私下的话%%\n\n### 长期主线\n旧线。\n\n## 全部单集（共 1 期）\n\n- [第一期](20260101_第一期.md) —— 第一期一句话\n\n[^note-1]: 我的批注\n"
+        let desk = try await desk([(folder + "/节目总结.md", old)])
+        defer { try? FileManager.default.removeItem(at: desk.location.folder) }
+        let update = try #require(try plan(desk, .summary(full: false)))
+        #expect(update.isUpdate && update.prompt.contains("旧的要点"))
+        for private_ in ["私下的话", "我的批注", "==旧", "[^note"] { #expect(!update.prompt.contains(private_), "\(private_)") }
+    }
+
+    @Test func theDayIsThatOfTheLocalCalendar() throws {
+        let east = try #require(TimeZone(identifier: "Asia/Shanghai")), west = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        for zone in [east, west] {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            let midnight = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 1)))
+            #expect(ShowSummary.day(midnight, in: zone) == "2026-03-01")
+        }
+        // As the app reads a day without a time.
+        let published = try #require(Article.contentDate(["published": "2026-03-01"], ""))
+        #expect(ShowSummary.day(published) == "2026-03-01")
+    }
+
+    @Test func anEpisodeNotSentYetIsOfferedAgain() async throws {
+        let many = (1...301).map { number in
+            let title = String(format: "长节目%03d", number)
+            return (folder + "/2025\(String(format: "%02d%02d", (number - 1) / 28 % 12 + 1, (number - 1) % 28 + 1))_\(title).md",
+                    note(title, quote: "一句话", points: "要点"))
+        }
+        let desk = try await desk(many)
+        defer { try? FileManager.default.removeItem(at: desk.location.folder) }
+        let first = try #require(try plan(desk, .summary(full: false)))
+        let total = first.show.material.count
+        #expect(total == 303 && first.sent == 300 && first.merged.count == 300)
+        let answer = overview
+        let path = try #require(await run(desk, first) { _ in answer })
+        let update = try #require(try plan(desk, .summary(full: false)))
+        #expect(update.isUpdate && update.sent == 3 && update.merged.count == 303)
+        #expect(await run(desk, update) { _ in answer } == path)
+        #expect(try plan(desk, .summary(full: false)) == nil)
+    }
+
     @Test func aPageThatSomebodyElseWroteStays() async throws {
         let old = "---\ntitle: \"示例节目\"\nkind: \"播客\"\nsource: \"示例节目\"\n资料分类: \"节目综述\"\n---\n\n# 示例节目\n\n## 节目总结\n\n### 内容总结\n旧。\n\n### 长期主线\n旧线。\n\n## 全部单集（共 1 期）\n\n- 01-01 · [第一期](20260101_第一期.md)（10 分钟） —— 第一期一句话\n"
         let desk = try await desk([(folder + "/节目总结.md", old)])

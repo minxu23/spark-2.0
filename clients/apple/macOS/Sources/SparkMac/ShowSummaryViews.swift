@@ -18,6 +18,8 @@ struct ShowPlan {
     var chosen: [ShowSummary.Episode] = []
     /// The number of episodes the model is given.
     let sent: Int
+    /// The episodes that the summary has once it is written: those sent now, and in an update those it had.
+    var merged: Set<String> = []
 
     /// The summary of a programme that was written last.
     static func summary(_ articles: [Article], folder: String) -> Article? {
@@ -36,11 +38,14 @@ struct ShowPlan {
             if !full, let page, page.canUpdate {
                 let fresh = page.unmerged(show.material).count
                 guard fresh > 0 else { return nil }
+                let taken = page.unmerged(show.material).prefix(ShowSummary.listLimit)
+                let had = show.material.filter { page.merged.contains($0.title) }
                 return .init(show: show, writing: writing, prompt: show.prompt(updating: page), path: there, text: text,
-                             sent: min(fresh, ShowSummary.listLimit))
+                             sent: taken.count, merged: Set((had + taken).map(\.id)))
             }
             return .init(show: show, writing: writing, prompt: show.prompt(), path: there, text: text,
-                         sent: min(show.material.count, ShowSummary.listLimit))
+                         sent: min(show.material.count, ShowSummary.listLimit),
+                         merged: Set(show.material.prefix(ShowSummary.listLimit).map(\.id)))
         case .roundup(let topic, let ids):
             let chosen = show.material.filter { ids.contains($0.id) }
             guard chosen.count >= 2, chosen.count <= ShowSummary.topicLimit else { return nil }
@@ -113,7 +118,7 @@ extension LibraryJobs {
             let path = try replaced?.path ?? ShowSummary.free("节目总结", in: show.folder, library: library)
             let earlier = plan.isUpdate ? plan.text.map { ShowSummary.Page($0).topics(in: show) } ?? [] : []
             let body = try show.pageBody(show.finished(answer, at: path, keeping: earlier).text, at: path, model: model, date: now,
-                                         sent: plan.sent, updated: plan.isUpdate)
+                                         sent: plan.sent, updated: plan.isUpdate, merged: plan.merged)
             try LibraryWriter.write(library.location, path: path,
                                     text: show.file(show.name, material: "节目综述", body: body, replacing: replaced?.text),
                                     expected: replaced?.text)

@@ -16,6 +16,13 @@ import SystemConfiguration
         var isOn = false
     }
 
+    /// Devices may also come from another network. Off until the person turns it on.
+    private struct Far: Codable {
+        var isOn = false
+        /// The last one that Tailscale gave. It stays the same when Tailscale is off for a while.
+        var host: String?
+    }
+
     enum Phase: Equatable { case off, starting, on, failed(String) }
 
     private(set) var phase = Phase.off
@@ -28,6 +35,11 @@ import SystemConfiguration
     private(set) var isLooking = false
     private(set) var problem: String?
     var isOn: Bool { phase != .off }
+    private(set) var allowsFar = false
+    /// The address of this Mac in Tailscale now. Nil while Tailscale is off.
+    private(set) var farHost: String?
+    @ObservationIgnored private var keptFar: String?
+    @ObservationIgnored private let findFar: @Sendable () -> String?
 
     @ObservationIgnored private let store: PersonalStore
     @ObservationIgnored private let caches: URL
@@ -85,8 +97,9 @@ import SystemConfiguration
     @ObservationIgnored private(set) var openPort: UInt16 = 0
 
     init(store: PersonalStore = .own, caches: URL? = nil, defaults: UserDefaults? = .standard, port: UInt16 = MacShare.port,
-         load: @escaping Subscriptions.Load = Subscriptions.network, now: @escaping @Sendable () -> Date = { Date() }, discard: @escaping PersonalCatalog.Discard = PersonalCatalog.trash, mux: (any CableMux)? = nil) {
-        self.mux = mux
+         load: @escaping Subscriptions.Load = Subscriptions.network, now: @escaping @Sendable () -> Date = { Date() }, discard: @escaping PersonalCatalog.Discard = PersonalCatalog.trash, mux: (any CableMux)? = nil,
+         findFar: @escaping @Sendable () -> String? = { PersonalShare.farNumber() }) {
+        (self.mux, self.findFar) = (mux, findFar)
         self.discard = discard
         (self.store, self.defaults, self.port, self.load, self.now) = (store, defaults, port, load, now)
         self.caches = caches ?? URL.cachesDirectory.appendingPathComponent("SparkMac/Personal", isDirectory: true)
@@ -138,7 +151,33 @@ import SystemConfiguration
         (server, catalog, looking, resting, link, phase, isLooking, tally) = (nil, nil, nil, nil, nil, .off, false, .init())
     }
 
+    // MARK: From another network
+
+    func allowFar(_ on: Bool) {
+        let host = findFar()
+        do { try store.write(Far(isOn: on, host: host ?? keptFar), "far.json") } catch { return problem = "没有存下设置，请检查磁盘空间。" }
+        (allowsFar, farHost, keptFar) = (on, host, host ?? keptFar)
+    }
+
+    /// Looks again, for Tailscale may have been turned on or off.
+    func lookFar() {
+        guard allowsFar else { return }
+        let host = findFar()
+        if farHost != host { farHost = host }
+        guard let host, host != keptFar else { return }
+        keptFar = host
+        try? store.write(Far(isOn: true, host: host), "far.json")
+    }
+
+    /// What a device that may read is told.
+    private var farAddress: String? {
+        lookFar()
+        return allowsFar && openPort != 0 ? keptFar.map { "https://\($0):\(openPort)" } : nil
+    }
+
     private func start(_ location: LibraryLocation) {
+        if let far = try? store.read(Far.self, "far.json") { (allowsFar, keptFar) = (far.isOn, far.host) }
+        lookFar()
         (phase, folder, problem, knowsDevices) = (.starting, location, nil, false)
         do {
             // A file that cannot be read is no reason to forget who may read.
@@ -276,12 +315,21 @@ import SystemConfiguration
     static func addresses(_ port: UInt16) -> [URL] {
         var hosts = [String]()
         if let name = SCDynamicStoreCopyLocalHostName(nil) as String?, !name.isEmpty { hosts.append(name + ".local") }
+        let numbers = Self.numbers(on: "en")
+        guard !numbers.isEmpty else { return [] }
+        return (hosts + numbers.sorted()).prefix(4).compactMap { URL(string: "https://\($0):\(port)") }
+    }
+
+    /// Tailscale has an interface of its own. Other networks use the same range too, but not there.
+    nonisolated static func farNumber() -> String? { numbers(on: "utun").first(where: FarAddress.isOne) }
+
+    private nonisolated static func numbers(on interface: String) -> [String] {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0 else { return [] }
         defer { freeifaddrs(list) }
         var numbers = [String]()
         for one in sequence(first: list, next: { $0?.pointee.ifa_next }).compactMap({ $0?.pointee }) {
-            guard let address = one.ifa_addr, address.pointee.sa_family == UInt8(AF_INET), String(cString: one.ifa_name).hasPrefix("en"),
+            guard let address = one.ifa_addr, address.pointee.sa_family == UInt8(AF_INET), String(cString: one.ifa_name).hasPrefix(interface),
                   one.ifa_flags & UInt32(IFF_UP | IFF_RUNNING) == UInt32(IFF_UP | IFF_RUNNING) else { continue }
             var words = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             guard getnameinfo(address, socklen_t(address.pointee.sa_len), &words, socklen_t(words.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
@@ -289,8 +337,7 @@ import SystemConfiguration
             // An address that it gave itself, because nobody gave it one.
             if !number.hasPrefix("169.254.") { numbers.append(number) }
         }
-        guard !numbers.isEmpty else { return [] }
-        return (hosts + numbers.sorted()).prefix(4).compactMap { URL(string: "https://\($0):\(port)") }
+        return numbers
     }
 
     // MARK: Answers
@@ -302,6 +349,7 @@ import SystemConfiguration
         var digits: String?
         let expires: Int
         var service = ServiceMode.personal.rawValue
+        var far: String?
     }
 
     func answer(_ request: PersonalServer.Request) async -> PersonalServer.Reply {
@@ -330,7 +378,7 @@ import SystemConfiguration
                 return try .value(Ticket(id: waiting.id, state: waiting.state.rawValue, digits: waiting.state == .waiting ? waiting.digits : nil, expires: waiting.expires))
             }
             let device = try admit(request.bearer, time)
-            return try .value(Ticket(id: device.id, state: "allowed", expires: device.expires))
+            return try .value(Ticket(id: device.id, state: "allowed", expires: device.expires, far: farAddress))
         case "pair_leave":
             guard devices.leave(request.bearer) else { throw PersonalDevices.Refusal(status: 403, reason: "access_denied") }
             keepDevices()

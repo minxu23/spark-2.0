@@ -47,7 +47,7 @@ extension MacSync {
     /// and this is what it said last. Nil when it never said, or it is not the Mac that said it.
     public func batchConditions() async -> (conditions: BatchTask.Conditions, isCurrent: Bool)? {
         guard isPaired, let saved = device.load(), loadBatches() else { return nil }
-        let client = MacClient(route: saved.route, token: saved.token, send: send)
+        let client = MacClient(route: saved.route, token: saved.token, far: far, farFirst: isByFar, send: send)
         await client.take(cable: cable?.address)
         do {
             let now: BatchTask.Conditions = try await client.call(MacShare.Operation.taskConditions.rawValue)

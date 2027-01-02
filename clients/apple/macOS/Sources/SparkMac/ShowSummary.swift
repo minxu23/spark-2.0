@@ -36,6 +36,14 @@ struct ShowSummary: Sendable {
         self.init(folder: folder, name: (folder as NSString).lastPathComponent, episodes: own.compactMap(Self.episode))
     }
 
+    /// A day without a time is read as local midnight, so the day is taken from the local calendar as well.
+    static func day(_ date: Date, in zone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
     // MARK: - Material
 
     static func episode(_ article: Article) -> Episode? {
@@ -43,7 +51,7 @@ struct ShowSummary: Sendable {
         else { return nil }
         let found = read(article.originals[document.path] ?? document.markdown)
         let named = (document.path as NSString).lastPathComponent.prefixMatch(of: /([0-9]{4})([0-9]{2})([0-9]{2})_/)
-        let day = article.meta.published.map { $0.formatted(.iso8601.year().month().day()) }
+        let day = article.meta.published.map { Self.day($0) }
             ?? named.map { "\($0.1)-\($0.2)-\($0.3)" } ?? ""
         return Episode(id: article.id, title: flat(article.title), path: document.path, day: day, seconds: article.meta.seconds,
                        line: found.line, notes: found.notes)
@@ -52,9 +60,25 @@ struct ShowSummary: Sendable {
     /// The headings that 1.0, the migrated library and this app put over what a model noted.
     private static let headings = ["单集小结", "本期小结", "内容摘要", "摘要", "小结", "核心结论", "本期要点", "观点与分歧"]
 
+    /// The text without what the person marked or wrote: comments, footnotes of highlights and the marks themselves.
+    /// A comment that is never closed hides the rest, as it does on screen.
+    static func unannotated(_ text: String) -> String {
+        let clear = text.replacing(/(?s)<!--.*?(?:-->|\z)/, with: "").replacing(/(?s)%%.*?(?:%%|\z)/, with: "")
+        var lines: [Substring] = [], note = false
+        for line in clear.split(separator: "\n", omittingEmptySubsequences: false) {
+            // A note runs to the next heading or note, as the editor writes it.
+            if line.hasPrefix("[^note-") { note = true; continue }
+            if line.hasPrefix("## ") { note = false }
+            if !note { lines.append(line) }
+        }
+        return lines.joined(separator: "\n").replacing(/\[\^note-[^\]\n]*\]/, with: "").replacing(/\^\[[^\]\n]*\]/, with: "")
+            .replacing(/==(?=\S)([^\n]*?\S)==/) { String($0.1) }
+    }
+
     static func read(_ text: String) -> (line: String, notes: String) {
         var body = text[...]
         if body.hasPrefix("---\n"), let end = body.range(of: "\n---\n") { body = body[end.upperBound...] }
+        body = unannotated(String(body))[...]
         var parts: [String] = [], quote = "", bold = "", taking = false, headed = false
         for raw in body.split(separator: "\n", omittingEmptySubsequences: false) {
             let line = String(raw).trimmingCharacters(in: .whitespaces)
@@ -65,7 +89,7 @@ struct ShowSummary: Sendable {
             }
             if !headed, quote.isEmpty, line.hasPrefix(">") {
                 let said = flat(line)
-                if !["节目", "来源", "发布", "时长", "链接", "[!"].contains(where: said.hasPrefix) { quote = said }
+                if !["节目", "来源", "发布", "时长", "链接", "［!"].contains(where: said.hasPrefix) { quote = said }
             }
             guard taking else { continue }
             let said = flat(line)
@@ -297,7 +321,8 @@ struct ShowSummary: Sendable {
     }
 
     /// The list of the episodes is made here, not by the model.
-    func pageBody(_ summary: String, at path: String, model: String, date: Date, sent: Int, updated: Bool) -> String {
+    func pageBody(_ summary: String, at path: String, model: String, date: Date, sent: Int, updated: Bool,
+                  merged: Set<String>) -> String {
         let long = episodes.filter { !$0.isShort }, short = episodes.filter(\.isShort)
         var lines = ["> 共 \(long.count) 期 · 更新于 \(Self.stamp(date))  ",
                      "> " + (updated ? "沿用原总结，并入 \(sent) 期的小结" : "依据 \(sent) 期的小结生成") + "，模型 \(model)。没有逐字核对原文。", "",
@@ -311,7 +336,9 @@ struct ShowSummary: Sendable {
             }
             let length = Self.minutes(episode.seconds)
             lines.append("- " + (episode.day.isEmpty ? "" : episode.day.dropFirst(5) + " · ") + link(episode, from: path)
-                         + (length.isEmpty ? "" : "（\(length)）") + (episode.line.isEmpty ? "" : " —— " + episode.line))
+                         + (length.isEmpty ? "" : "（\(length)）")
+                         // A line after the dash says that the summary has the episode. One not sent yet gets none.
+                         + (episode.line.isEmpty || !merged.contains(episode.id) ? "" : " —— " + episode.line))
         }
         if !short.isEmpty {
             lines += ["", "## 简讯（共 \(short.count) 条）", ""]
@@ -358,7 +385,7 @@ struct ShowSummary: Sendable {
 
         init(_ text: String) {
             var section = "", theme = false, lines: [String] = []
-            for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            for raw in ShowSummary.unannotated(text).split(separator: "\n", omittingEmptySubsequences: false) {
                 let line = String(raw), trimmed = line.trimmingCharacters(in: .whitespaces)
                 if trimmed.hasPrefix("## ") {
                     section = String(trimmed.dropFirst(3))

@@ -385,6 +385,9 @@ struct SubscriptionsView: View {
         Button(feed.paused ? t("恢复更新", "Resume updates") : t("暂停更新", "Pause updates")) {
             subscriptions.setPaused(feed.id, !feed.paused)
         }
+        Button(feed.manual ? t("恢复自动更新", "Resume automatic updates") : t("只手动更新", "Update only by hand")) {
+            subscriptions.setManual(feed.id, !feed.manual)
+        }
         if !subscriptions.pending([feed.id]).isEmpty {
             Button(t("查看待选", "View pending")) { choosing = PendingRoute(ids: [feed.id], kind: feed.kind) }
         }
@@ -459,6 +462,8 @@ private struct FeedRow: View {
                     }
                     if feed.paused {
                         Text(t("已暂停", "Paused")).font(.footnote).foregroundStyle(Color.tone(.muted))
+                    } else if feed.manual {
+                        Text(t("手动更新", "By hand")).font(.footnote).foregroundStyle(Color.tone(.muted))
                     }
                 }
                 .monospacedDigit()
@@ -510,7 +515,7 @@ private struct FeedView: View {
                 VStack(alignment: .leading, spacing: 13) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(verbatim: feed.title).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                        let update = feed.paused ? t("已暂停更新", "Updates paused") :
+                        let update = feed.paused ? t("已暂停更新", "Updates paused") : feed.manual ? t("只手动更新", "Updated only by hand") :
                             subscriptions.isAutomatic ? t("打开 Spark 时自动检查", "Check when Spark opens") : t("手动检查更新", "Check manually")
                         Text(simplified: [feed.group, update].filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.subheadline).foregroundStyle(Color.tone(.muted))
@@ -563,7 +568,7 @@ private struct FeedView: View {
                             .disabled(feed.paused)
                         }
                         AccountRow(label: t("自动检查更新", "Automatic checks"),
-                                   value: subscriptions.isAutomatic && !feed.paused ? t("已开启", "On") : t("已关闭", "Off"))
+                                   value: subscriptions.isAutomatic && !feed.paused && !feed.manual ? t("已开启", "On") : t("已关闭", "Off"))
                         Button {
                             subscriptions.setPaused(id, !feed.paused)
                         } label: {
@@ -571,9 +576,17 @@ private struct FeedView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("spark.subscription.pause")
+                        Button {
+                            subscriptions.setManual(id, !feed.manual)
+                        } label: {
+                            AccountRow(label: feed.manual ? t("恢复自动更新", "Resume automatic updates") : t("只手动更新", "Update only by hand"))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("spark.subscription.manual")
                     }
                     AccountNote(feed.paused
                         ? t("暂停期间不再检查，已经收录的内容保留。", "Sources are not checked while paused. Saved items stay.")
+                        : feed.manual ? t("打开 Spark 和刷新全部时都跳过它，点「立即刷新」才检查。", "Skipped on opening and when all are refreshed. Only “Refresh now” checks it.")
                         : t("刷新后，新内容直接进书架。", "Refreshing adds new items to your library."))
                     if let failure = subscriptions.problem ?? feed.failure {
                         Text(simplified: failure).font(.footnote).foregroundStyle(Color.tone(.warm))

@@ -278,6 +278,32 @@ struct PersonalServerTests {
         #expect(try await library.all().count == 3)
     }
 
+    /// The address for other networks is told only while the person allows it, and is kept while Tailscale is off.
+    @Test func theAddressForOtherNetworksIsAskedFor() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("剪藏/甲.md", "# 甲\n\n甲的正文。\n")
+        let defaults = try #require(UserDefaults(suiteName: testSuite("personal-far"))), location = try LibraryLocation(folder), clock = clock
+        let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: defaults, port: 0, load: Self.offline, now: { clock.now },
+                                  findFar: { "100.101.102.103" })
+        defer { share.turnOff() }
+        share.turnOn(location)
+        let session = MobileSession(store: Keeper(), library: SparkMobile.LocalLibrary(phone), mac: Keeper(), send: SparkTransport.send, pause: { _ in try await Task.sleep(for: .milliseconds(50)) })
+        session.openLibrary()
+        try await pair(share, session)
+        let sync = try #require(session.mac)
+        await settle(sync)
+        #expect(!share.allowsFar && !sync.hasFar)
+        share.allowFar(true)
+        await settle(sync)
+        #expect(share.farHost == "100.101.102.103" && sync.hasFar && !sync.lastByFar)
+        let later = PersonalShare(store: store, caches: root.appendingPathComponent("Caches2"), defaults: defaults, port: 0, load: Self.offline, now: { clock.now }, findFar: { nil })
+        later.restore()
+        #expect(later.allowsFar && later.farHost == nil)
+        share.allowFar(false)
+        await settle(sync)
+        #expect(!sync.hasFar)
+    }
+
     /// The app was deleted on the phone and another one, with nothing in it, takes its place. The old pairing is still there.
     @Test func anEmptyAppTakesNothingFromTheMac() async throws {
         defer { try? FileManager.default.removeItem(at: root) }

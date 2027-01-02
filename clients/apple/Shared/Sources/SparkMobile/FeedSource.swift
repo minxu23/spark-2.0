@@ -32,10 +32,13 @@ public struct Feed: Codable, Sendable, Identifiable, Equatable {
     var seen = [String]()
     /// Local preferences and the review queue are never part of a shared subscription.
     var isPaused: Bool?
+    var isManual: Bool?
     var waiting: [FeedItem]?
     /// When the rest of a long playlist was read. What turns up there after the first time is new.
     var wholeAt: Date?
     public var paused: Bool { isPaused == true }
+    /// Asked only when the person asks this one source, neither on opening nor with the others.
+    public var manual: Bool { isManual == true }
 
     init(id: UUID = UUID(), title: String, kind: String, group: String = "", address: String, feed: String? = nil, start: Int, added: Date = .now) {
         (self.id, self.title, self.kind, self.group, self.address, self.feed, self.start, self.added) = (id, title, kind, group, address, feed, start, added)

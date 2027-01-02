@@ -322,6 +322,11 @@ extension LocalLibrary {
         return (summarizes || explicit) && says("节目总结")
     }
 
+    /// Summaries and roundups are no news: they stand in no list of what is new or unread, and are not counted as unread.
+    func isNoNews(_ entry: Entry, away: Bool) -> Bool {
+        isAbout(entry, away: away) || entry.category == "播客" && entry.role == MeetingRole.theme.rawValue
+    }
+
     /// Classify just the page returned by the local shelf, before it is folded
     /// or counted. A meeting index or thematic page is not a meeting overview.
     func excludingMediaOverviews(_ items: [ShelfItem]) -> [ShelfItem] {
@@ -329,6 +334,7 @@ extension LocalLibrary {
             guard row.kind == .doc, row.category == "播客" || row.category == "会议" else { return true }
             guard row.away == nil, let entry = entries[row.id] else { return !Gatherings.remoteSummary(row) }
             if entry.role == MeetingRole.overview.rawValue { return false }
+            if entry.category == "播客", entry.role == MeetingRole.theme.rawValue { return false }
             if entry.role == MeetingRole.theme.rawValue || (entry.category == "会议" && entry.role != nil) { return true }
             return !isAbout(entry, away: false)
         }
