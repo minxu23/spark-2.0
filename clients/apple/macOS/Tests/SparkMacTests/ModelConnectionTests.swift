@@ -111,6 +111,16 @@ struct ModelConnectionTests {
 }
 
 extension ModelConnectionTests {
+    @Test func aManuscriptIsAskedWithoutThinking() throws {
+        let connection = ModelConnection(provider:.router,model:"anthropic/claude-haiku-5.5",podcast:true)
+        func body(quiet:Bool) throws -> [String:Any] {
+            let request = try connection.manuscriptRequest("p",token:"t",maxTokens:8000,timeout:60,quiet:quiet)
+            return try #require(JSONSerialization.jsonObject(with:request.httpBody ?? Data()) as? [String:Any])
+        }
+        #expect((try body(quiet:true)["reasoning"] as? [String:String]) == ["effort":"none"])
+        #expect(try body(quiet:false)["reasoning"] == nil)
+    }
+
     @Test func privateEditsStayLocal() async throws {
         let location = try LibraryLocation(WorkflowTests().root())
         let library = try await LocalLibrary.load(LocalLibrary.scan(location))

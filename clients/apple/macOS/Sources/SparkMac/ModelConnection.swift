@@ -284,6 +284,18 @@ extension ModelConnection {
         return try provider.request(model:model,prompt:command,token:token,maxTokens:limit,base:base,timeout:240)
     }
 
+    /// Through OpenRouter a model that is not told otherwise may think first, and what it thinks
+    /// counts against the reply: it then comes back cut off. The phone asks the same way.
+    func manuscriptRequest(_ prompt:String, token:String, maxTokens:Int, timeout:TimeInterval, quiet:Bool) throws -> URLRequest {
+        var request = try provider.request(model:model,prompt:prompt,token:token,
+            maxTokens:maxTokens,base:base,limit:prompt.count,timeout:timeout)
+        if quiet, var body = try JSONSerialization.jsonObject(with:request.httpBody ?? Data()) as? [String:Any] {
+            body["reasoning"] = ["effort":"none"]
+            request.httpBody = try JSONSerialization.data(withJSONObject:body)
+        }
+        return request
+    }
+
     /// One plain-text answer of the episode model, for prompts that are not asked in JSON.
     func manuscriptText(_ prompt:String, maxTokens:Int, timeout:TimeInterval) async throws -> String {
         try Task.checkCancellation()
@@ -292,11 +304,16 @@ extension ModelConnection {
         }
         // Reasoning shares the budget with the reply. A cut-off reply is asked once more with twice the room.
         let room = provider == .compatible ? maxTokens : maxTokens + 4000
+        var quiet = provider == .router
         for limit in [room, room*2] {
             try Task.checkCancellation()
-            let request = try provider.request(model:model,prompt:prompt,token:checkedSecret(),
-                maxTokens:limit,base:base,limit:prompt.count,timeout:timeout)
-            let (data,status) = try await ModelUsage.perform(self, request:request, send:Self.send)
+            func answer() async throws -> (Data,Int) {
+                let request = try manuscriptRequest(prompt,token:checkedSecret(),maxTokens:limit,timeout:timeout,quiet:quiet)
+                return try await ModelUsage.perform(self, request:request, send:Self.send)
+            }
+            var (data,status) = try await answer()
+            // This one always thinks, and refuses to be told not to.
+            if quiet, [400,422].contains(status) { quiet = false; (data,status) = try await answer() }
             guard status == 200 else {throw Self.failure(status)}
             let value = try? ForeignJSON.object(data) as? [String:Any]
             let choice = (value?["choices"] as? [[String:Any]])?.first
