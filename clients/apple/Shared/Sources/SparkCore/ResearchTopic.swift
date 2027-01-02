@@ -91,7 +91,7 @@ extension ResearchPipeline {
     }
 
     static func assemble(_ sections:[Part], front:Front, status:Journal.Status,
-                         pending:[String], previous:Journal.Version?) -> Journal.Version {
+                         pending:[String], previous:Journal.Version?, limits:[String] = []) -> Journal.Version {
         var lead = [Unit]()
         let rows = sections.flatMap(\.items)
         func line(_ value:Front.Line, _ id:String) -> String {
@@ -115,6 +115,9 @@ extension ResearchPipeline {
         for (i,section) in sections.enumerated() {
             blocks.append("### \(i+1). "+section.title)
             blocks += section.items.map(\.line)
+        }
+        if !limits.isEmpty {
+            blocks += ["## 局限", "以下适用条件正文未写全，阅读对应判断时须一并考虑。", limits.map { "- "+$0 }.joined(separator:"\n")]
         }
         return Journal.Version(status:status,markdown:blocks.joined(separator:"\n\n"),sections:sections,lead:lead,pending:pending)
     }

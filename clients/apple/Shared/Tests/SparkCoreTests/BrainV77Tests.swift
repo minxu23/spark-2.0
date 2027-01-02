@@ -36,7 +36,7 @@ import Testing
         let corpus = try ResearchCorpus([.init(title:"运行记录",paragraphs:paragraphs)])
         return P(question:"能耗",corpus:corpus,limit:40,chapterLimit:2,tracking:true,policy:.atomic)
     }
-    private let oneCounter = #"{"counters":[{"passage":2,"sentences":[1],"relation":"bounds","summary":"只在单机成立"}]}"#
+    private let oneCounter = #"{"counters":[{"passage":2,"sentences":[1],"relation":"contradicts","summary":"只在单机成立"}]}"#
 
     @Test func aFailedRecheckKeepsTheOpenObjection() async throws {
         let p = try engine(["风机功耗下降。","并机效果未知。"])
@@ -130,7 +130,7 @@ import Testing
         let report = try await p.runTeam(team,send:{ _,req in
             switch req.stage {
             case .read: return facts([1,1,2])
-            case .challenge: return #"{"counters":[{"passage":3,"sentences":[1],"relation":"bounds","summary":"甲"},{"passage":3,"sentences":[1],"relation":"bounds","summary":"乙"}]}"#
+            case .challenge: return #"{"counters":[{"passage":3,"sentences":[1],"relation":"contradicts","summary":"甲"},{"passage":3,"sentences":[1],"relation":"contradicts","summary":"乙"}]}"#
             case .write: return req.prompt.contains("只写第1章")
                 ? chapter(1,"功耗记录",[("单机与低载功耗下降。",["F1","F2"])])
                 : chapter(2,"并机效果未知",[("并机效果未知。",["F3"])])
@@ -151,7 +151,8 @@ import Testing
             default: throw ResearchFailure("不应进入签发")
             }
         })
-        #expect(edits == 2)
+        // Two split batches, then the one extra round for the open contradiction.
+        #expect(edits == 3)
         #expect(report.versions?.current?.items.first { $0.id == "C1.1" }?.evidence == [1,2])
     }
 
@@ -162,7 +163,7 @@ import Testing
         let report = try await p.runTeam(team,send:{ _,req in
             switch req.stage {
             case .read: return facts([1,1,2])
-            case .challenge: return #"{"counters":[{"passage":3,"sentences":[1],"relation":"bounds","summary":"甲"},{"passage":3,"sentences":[1],"relation":"bounds","summary":"乙"}]}"#
+            case .challenge: return #"{"counters":[{"passage":3,"sentences":[1],"relation":"contradicts","summary":"甲"},{"passage":3,"sentences":[1],"relation":"contradicts","summary":"乙"}]}"#
             case .write: return req.prompt.contains("只写第1章")
                 ? #"{"chapter":1,"title":"功耗记录","paragraphs":[{"analysisKind":"无","observations":[{"text":"单机功耗下降。","cardIDs":["F1"]}]},{"analysisKind":"观点","observations":[{"text":"低载功耗下降。","cardIDs":["F2"]}],"analysis":"依赖单机结果。","dependsOn":[1]}]}"#
                 : chapter(2,"并机效果未知",[("并机效果未知。",["F3"])])
@@ -183,7 +184,8 @@ import Testing
             default: throw ResearchFailure("不应进入签发")
             }
         })
-        #expect(edits == 2)
+        // Two split batches, then the one extra round for the open contradiction.
+        #expect(edits == 3)
         #expect(report.versions?.current?.sections.flatMap(\.items).first { $0.id == "C1.2" }?.dependencies == ["C1.1"])
     }
 
