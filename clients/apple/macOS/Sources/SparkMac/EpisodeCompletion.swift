@@ -131,7 +131,7 @@ extension LibraryJobs {
         busy = true
         importSummary = ""
         importProgress = "正在核对节目"
-        task = Task {
+        task = tracked("补齐节目", article.title) { note in
             defer { busy = false; importProgress = ""; task = nil }
             var current = item.original
             var saved = false
@@ -171,6 +171,7 @@ extension LibraryJobs {
             } catch {
                 let reason = Task.isCancelled ? "已取消" : EpisodeWriter.summaryFailure(error)
                 importSummary = saved ? "转写稿已保存 · " + reason : reason
+                note.failure = importSummary
             }
             if saved, let fresh = try? await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library),
                workspace.jobs === self { workspace.reload(fresh,editedPath:item.path) }

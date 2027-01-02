@@ -53,8 +53,16 @@ extension LibraryJobs {
         busy = true
         importSummary = ""
         importProgress = "正在核对资料库…"
+        let board = board, run = board.begin(title: feed.kind + "收集 · " + name, canPause: false, items: topics.map { ($0.id, $0.title) })
         task = Task {
-            var failures = [String: String](), collected = Set<String>()
+            var failures = [String: String](), collected = Set<String>(), outcome = BatchRun.State.stopped, why: String?
+            defer {
+                // What was refused before it started stays as it is said here.
+                for (id, reason) in failures where board.runs.first(where: { $0.id == run })?.items.contains(where: { $0.id == id && $0.state == .waiting }) == true && outcome == .done {
+                    board.end(id, of: run, .failed, reason: reason)
+                }
+                board.finish(run, Task.isCancelled ? .stopped : outcome, note: why)
+            }
             defer {
                 busy = false
                 importProgress = ""
@@ -73,20 +81,25 @@ extension LibraryJobs {
                     if Task.isCancelled || !service.permits(fresh.location) || workspace.jobs !== self { break }
                     if paused { failures[topic.id] = "YouTube 已暂停，没有处理"; continue }
                     guard let row = rows[topic.id] else { failures[topic.id] = "1.0已把它记为没有内容"; continue }
-                    guard row.selectable else { skipped += 1; collected.insert(topic.id); continue }
+                    guard row.selectable else { skipped += 1; collected.insert(topic.id); board.end(topic.id, of: run, .skipped, reason: "资料库里已有"); continue }
+                    let meter = CostMeter()
+                    board.start(topic.id, of: run, meter: meter)
+                    defer {
+                        if !Task.isCancelled { board.end(topic.id, of: run, failures[topic.id] == nil ? .done : .failed, reason: failures[topic.id]) }
+                    }
                     let suffix = " \(index + 1) / \(topics.count)　" + topic.title
                     importProgress = "正在收录" + suffix
                     var reason: String?
                     do {
-                        let complete = try await EpisodeWriter.save(row, feed: feed, library: fresh, mode: mode, extraFields: dated + (topic.place?.fields ?? ""),
+                        let complete = try await ModelUsage.$meter.withValue(meter) { try await EpisodeWriter.save(row, feed: feed, library: fresh, mode: mode, extraFields: dated + (topic.place?.fields ?? ""),
                             localModel: summarizes && episode.provider == .local ? episode.model : "", translationRoot: root, approvedCloud: cloud,
                             checkPodcastWrite: {
                                 guard self.target(.episode) == episode else { throw LibraryIssue.changed }
                                 try self.checkPodcastWrite(workspace, location: fresh.location, path: row.path)
-                            }, progress: { [self] in importProgress = $0 + suffix }, captionFailure: { error in
+                            }, progress: { [self] in importProgress = $0 + suffix; board.step($0, topic.id, of: run) }, captionFailure: { error in
                                 paused = (error as? LibraryWriter.Failure)?.pauseYouTube == true
                                 reason = error.localizedDescription
-                            }, timedSubtitles: subtitles, video: video)
+                            }, timedSubtitles: subtitles, video: video) }
                         collected.insert(topic.id)
                         if !complete { failures[topic.id] = "视频已保存，没有取到字幕" + (reason.map { "：" + $0 } ?? "") }
                     } catch {
@@ -100,6 +113,8 @@ extension LibraryJobs {
                         }
                     }
                 }
+                outcome = paused ? .paused : collected.count + failures.count < topics.count ? .stopped : .done
+                if paused { why = "YouTube 要求暂停访问。" }
                 importSummary = (Task.isCancelled ? "已停止 · " : "") + "\(name)：已收录\(collected.count - skipped) · 原来就有\(skipped) · 未完成\(failures.count)"
                 log.insert(importSummary, at: 0)
                 saveStatus()
@@ -118,6 +133,7 @@ extension LibraryJobs {
                 }
             } catch {
                 importSummary = (error as? LibraryWriter.Failure)?.errorDescription ?? (feed.kind + "没有收录完成，请刷新书架后重试。")
+                why = importSummary
             }
         }
     }
@@ -319,7 +335,7 @@ extension LibraryJobs {
         }
         busy = true
         importSummary = ""
-        task = Task {
+        task = tracked("大会总结", summary.name) { note in
             var saved = false
             defer {
                 busy = false
@@ -354,7 +370,10 @@ extension LibraryJobs {
                 let fresh = try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: library)
                 if workspace.jobs === self { workspace.reload(fresh) }
             } catch {
-                if !saved { importSummary = Task.isCancelled ? "已停止，没有保存大会总结。" : "大会总结没有完成：" + error.localizedDescription }
+                if !saved {
+                    importSummary = Task.isCancelled ? "已停止，没有保存大会总结。" : "大会总结没有完成：" + error.localizedDescription
+                    note.failure = importSummary
+                }
             }
         }
     }

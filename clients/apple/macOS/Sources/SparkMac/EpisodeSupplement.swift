@@ -193,7 +193,7 @@ extension LibraryJobs {
         busy = true
         importProgress = "正在核对整理稿"
         importSummary = ""
-        task = Task {
+        task = tracked(action.title, article.title) { note in
             defer { busy = false; importProgress = ""; task = nil }
             do {
                 let draft = try EpisodeSupplement.Manuscript(article)
@@ -219,6 +219,7 @@ extension LibraryJobs {
                 if workspace.jobs === self, workspace.local?.location == library.location { workspace.reload(fresh,editedPath:draft.path) }
             } catch {
                 importSummary = Task.isCancelled ? "已取消" : EpisodeWriter.summaryFailure(error)
+                note.failure = importSummary
             }
         }
     }
