@@ -6,8 +6,10 @@ enum EpisodeManuscript {
     /// The saved captions as paragraphs with their times. Nil when there are none, or when the text
     /// in the article is no longer theirs: then it must not be replaced by what is written from them.
     static func paragraphs(_ draft:EpisodeDraft, original:String, path:String, library:LocalLibrary) -> [(Double,String)]? {
+        // Read from disk: collection stores the captions after the library was last scanned.
         guard let link = TranscriptEvidence.reference(original), let file = LibraryAsset.resolve(link,from:path),
-              let asset = library.asset(file), let raw = TranscriptEvidence.verifiedText(asset),
+              TranscriptEvidence.permitted(file), let raw = try? LibraryWriter.latest(library.location,path:file),
+              OfflineCapture.Asset(data:Data(raw.utf8),ext:(file as NSString).pathExtension,episodeTranscript:true).name == (file as NSString).lastPathComponent,
               let timeline = OfflineCapture.parseCaptionData(Data(raw.utf8),format:(file as NSString).pathExtension.lowercased()),
               timeline.lines.count == timeline.seconds.count, !timeline.lines.isEmpty else { return nil }
         func letters(_ text:String) -> String {
@@ -59,28 +61,19 @@ enum EpisodeManuscript {
         let sample = paragraphs.map(\.1).joined().prefix(12000)
         let han = sample.filter { $0 >= "一" && $0 <= "鿿" }.count
         let latin = sample.filter { $0.isASCII && $0.isLetter }.count
-        let made:EpisodeEdition.Draft
-        do {
-            made = try await EpisodeEdition.make(
-                title:title, show:draft.field("source"), description:String(draft.preface.prefix(3000)),
-                seconds:draft.duration ?? Int(paragraphs.last?.0 ?? 0), paragraphs:paragraphs,
-                language:latin > 4*han && latin > 0 ? "en" : "zh",
-                video:EpisodeIndex.video(draft.field("url")), progress:{ await progress($0) }) { prompt,limit,timeout in
-                    try Task.checkCancellation()
-                    try await check()
-                    if let saved = await cache?.saved(prompt) { return saved }
-                    let answer = try await ask(prompt,limit,timeout)
-                    await cache?.keep(answer,for:prompt)
-                    return answer
-                }
-        } catch {
-            await cache?.drop(EpisodeEdition.useless(error))
-            throw error
-        }
-        guard !made.tldr.isEmpty, !made.summary.isEmpty, !made.manuscript.isEmpty else {
-            await cache?.clear()
-            throw LibraryWriter.Failure("单集小结或整理稿不完整，请继续整理。")
-        }
+        let made = try await EpisodeEdition.make(
+            title:title, show:draft.field("source"), description:String(draft.preface.prefix(3000)),
+            seconds:draft.duration ?? Int(paragraphs.last?.0 ?? 0), paragraphs:paragraphs,
+            language:latin > 4*han && latin > 0 ? "en" : "zh",
+            video:EpisodeIndex.video(draft.field("url")), progress:{ await progress($0) },
+            forget:{ await cache?.drop($0) }) { prompt,limit,timeout in
+                try Task.checkCancellation()
+                try await check()
+                if let saved = await cache?.saved(prompt) { return saved }
+                let answer = try await ask(prompt,limit,timeout)
+                await cache?.keep(answer,for:prompt)
+                return answer
+            }
         var seen = Set<String>()
         let topics = Array(made.topics.map(PodcastEdition.line).filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }.prefix(6))
         var blocks = ["## 单集小结", "**" + PodcastEdition.line(made.tldr) + "**"]
@@ -90,7 +83,6 @@ enum EpisodeManuscript {
         if !draft.extracts.isEmpty { blocks.append("## 原文摘录\n" + draft.extracts) }
         let text = try draft.editionHeader(tldr:made.tldr,topics:topics) + draft.preface + "\n"
             + blocks.joined(separator:"\n\n") + "\n\n## 整理稿\n\n" + made.manuscript + "\n"
-        await cache?.clear()
         return text
     }
 }
