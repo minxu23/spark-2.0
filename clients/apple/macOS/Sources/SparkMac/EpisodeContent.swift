@@ -16,23 +16,41 @@ enum EpisodeContent: Int, Comparable {
     /// A description of a video has up to about this many characters; what was said in an episode has far more.
     static let longest = 6000
 
-    private static let headings: Set<String> = ["整理稿", "字幕", "字幕稿", "转录", "文字稿", "全文", "原文", "正文"]
+    static let headings: Set<String> = ["整理稿", "字幕", "字幕稿", "转录", "文字稿", "全文", "原文", "正文"]
 
     init(_ text: String) {
-        var head: [Substring] = [], body = text[...]
-        if text.hasPrefix("---\n"), let end = text.range(of: "\n---\n") {
-            head = text[..<end.lowerBound].split(separator: "\n")
-            body = text[end.upperBound...]
+        let held = Held(text)
+        self = held.summary ? .summary : held.words ? .words : held.body.count < Self.longest ? .intro : .unclear
+    }
+
+    /// Both are asked of on their own, because a file can have one of them without the other.
+    struct Held {
+        var summary = false, words = false
+        /// The text without its head.
+        let body: String
+
+        init(_ text: String) {
+            var head: [Substring] = [], rest = text[...]
+            if text.hasPrefix("---\n"), let end = text.range(of: "\n---\n") {
+                head = text[..<end.lowerBound].split(separator: "\n")
+                rest = text[end.upperBound...]
+            }
+            body = String(rest).trimmingCharacters(in: .whitespacesAndNewlines)
+            let lines = body.components(separatedBy: .newlines)
+            summary = head.contains("spark_summary: complete") || MediaQuickRead.summarySection(in: body) != nil
+                || ArticleSummaryInput.summarySection(lines) != nil
+            words = head.contains(where: { $0.hasPrefix("spark_subtitles:") || $0.hasPrefix("spark_transcript") || $0.hasPrefix("spark_edition:") })
+                || lines.indices.contains { index in
+                    Article.localHeading(lines[index]).map { EpisodeContent.headings.contains($0.title.trimmingCharacters(in: .whitespaces)) } == true
+                        && lines.dropFirst(index + 1).contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                }
         }
-        let lines = body.components(separatedBy: .newlines)
-        if head.contains("spark_summary: complete") || MediaQuickRead.summarySection(in: String(body)) != nil
-            || ArticleSummaryInput.summarySection(lines) != nil { self = .summary; return }
-        let heard = lines.indices.contains { index in
-            Article.localHeading(lines[index]).map { Self.headings.contains($0.title.trimmingCharacters(in: .whitespaces)) } == true
-                && lines.dropFirst(index + 1).contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+
+        /// Whether nothing that is in `other` would be missed here.
+        func covers(_ other: Held) -> Bool {
+            let isMore = other.summary || other.words || other.body.count >= EpisodeContent.longest
+            return !isMore || (!other.summary || summary) && (!other.words || words) && body.count >= other.body.count
         }
-        if heard || head.contains(where: { $0.hasPrefix("spark_subtitles:") || $0.hasPrefix("spark_transcript") || $0.hasPrefix("spark_edition:") }) { self = .words; return }
-        self = body.count < Self.longest ? .intro : .unclear
     }
 }
 
@@ -47,6 +65,17 @@ enum ArrivingEpisode {
         var found = Set(values.compactMap(EpisodeIndex.video))
         for line in head(article) where line.hasPrefix("spark_video: ") { found.insert(field(line)) }
         return found
+    }
+
+    /// The marks of the addresses that the sound of this one came from.
+    private static func sounds(of article: Article) -> Set<String> {
+        var found = [String]()
+        for line in head(article) where line.hasPrefix("audio_url: ") { found.append(field(line)) }
+        // A list of sounds keeps the address in the text.
+        for text in article.originals.values {
+            for link in text.matches(of: /\[媒体\]\(<([^>\n]+)>\)/) { found.append(String(link.1)) }
+        }
+        return Set(found.compactMap(BatchTask.Item.mark(ofSound:)))
     }
 
     private static func head(_ article: Article) -> [Substring] {
@@ -83,7 +112,7 @@ enum ArrivingEpisode {
             if one.found != nil || one.several { return one.found }
         }
         if let audio = change.audio.flatMap(BatchTask.Item.mark(ofSound:)) {
-            let one = only { !$0.meta.audio.isEmpty && BatchTask.Item.mark(ofSound: $0.meta.audio) == audio && !differs($0) }
+            let one = only { article in !differs(article) && sounds(of: article).contains(audio) }
             if one.found != nil || one.several { return one.found }
         }
         // Some shows give every episode the address of the show. So the address alone is not enough.

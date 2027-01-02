@@ -159,13 +159,14 @@ extension PersonalCatalog {
         let article = library.articles[living[place].article]
         guard article.documents.count == 1, let path = article.documents.first?.path else { return false }
         let text = try LibraryWriter.latest(location, path: path)
-        let here = EpisodeContent(text), there = EpisodeContent(change.body)
-        if here == .intro, there > .unclear, let more = ArrivingEpisode.sections(change.body) {
+        let here = EpisodeContent.Held(text), there = EpisodeContent.Held(change.body)
+        // Files of the device are not carried over here, so its copy keeps them.
+        guard change.files.isEmpty else { return false }
+        if EpisodeContent(text) == .intro, there.summary || there.words, let more = ArrivingEpisode.sections(change.body) {
             try LibraryWriter.write(location, path: path, text: text + (text.hasSuffix("\n") ? "\n" : "\n\n") + more + "\n", expected: text)
             return true
         }
-        if here == there, here != .intro { return text.count * 10 >= change.body.count * 8 }
-        return here > there
+        return here.covers(there)
     }
 
     /// False when the change cannot be carried into the file without doubt.
@@ -330,6 +331,8 @@ extension PersonalCatalog {
         if let pdf { head.append("pdf: " + pdf) }
         if let author = change.author ?? facts.author { head.append("author: " + Self.value(author)) }
         if let summary = change.summary, !summary.isEmpty { head.append("tldr: " + Self.value(summary)) }
+        // So that the same sound is known when another device brings it.
+        if let audio = change.audio, !audio.isEmpty { head.append("audio_url: " + Self.value(audio)) }
         if let seconds = change.seconds ?? facts.seconds, seconds > 0 { head.append("duration: \(seconds)") }
         text = "---\n" + head.map { $0 + "\n" }.joined() + text.dropFirst(4)
         // The library reads a head without taking signs in front of quotation marks away.
