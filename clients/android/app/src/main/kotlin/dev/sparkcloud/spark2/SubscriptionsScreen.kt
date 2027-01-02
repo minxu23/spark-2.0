@@ -251,7 +251,7 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
     var title by rememberSaveable(feed.id) { mutableStateOf(feed.title) }
     var kind by rememberSaveable(feed.id) { mutableStateOf(feed.kind) }
     var group by rememberSaveable(feed.id) { mutableStateOf(feed.group) }
-    var skipsShorts by rememberSaveable(feed.id) { mutableStateOf(feed.skipsShorts) }
+    var shortsChoice by rememberSaveable(feed.id) { mutableStateOf<Boolean?>(null) }
     var paused by rememberSaveable(feed.id) { mutableStateOf(feed.paused) }
     var manual by rememberSaveable(feed.id) { mutableStateOf(feed.manual) }
     var removing by rememberSaveable(feed.id) { mutableStateOf(false) }
@@ -259,12 +259,12 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
     BackHandler { if (removing) removing = false else close() }
     Box(Modifier.fillMaxSize()) {
         Box(if (removing) Modifier.clearAndSetSemantics {} else Modifier) {
-            val isSame = paused == feed.paused && manual == feed.manual && title == feed.title && kind == feed.kind && group == feed.group && skipsShorts == feed.skipsShorts
+            val isSame = paused == feed.paused && manual == feed.manual && title == feed.title && kind == feed.kind && group == feed.group && (shortsChoice == null || shortsChoice == feed.shortsChoice)
             BrainDetail(place, "订阅设置", "返回", close, if (isSame || title.isBlank()) null else ({
                 PlainButton("保存") {
                     val old = feed.title
                     session.work {
-                        subscriptions.change(feed.id, title, kind, group, skipsShorts, paused, manual)
+                        subscriptions.change(feed.id, title, kind, group, shortsChoice, paused, manual)
                         // Its articles stand under the new name now.
                         val new = subscriptions.state.value.feeds.firstOrNull { it.id == feed.id }?.title
                         if (new != null && place.part == ShelfFilter(source = old)) place.part = ShelfFilter(source = new)
@@ -298,7 +298,7 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
                 Field(title, { title = it }, "名称", hint = "名称")
                 FeedPlace(state, kind, { kind = it }, group) { group = it }
                 Meta("改类型只影响以后收到的内容。")
-                if ("youtube.com" in feed.address) Toggle("跳过短视频", "", skipsShorts) { skipsShorts = it }
+                if ("youtube.com" in feed.address) Toggle("跳过短视频", "", shortsChoice ?: if (kind == feed.kind) feed.skipsShorts else feed.shortsChoice ?: Feed.skipsShortsByDefault(kind)) { shortsChoice = it }
                 Toggle("暂停订阅", "暂停期间不再检查，已收录内容保留。", paused) { paused = it }
                 Toggle("只手动更新", "打开 Spark 和检查全部时都跳过它，点「现在检查」才检查。", manual) { manual = it }
                 SelectionContainer { Meta(feed.address) }

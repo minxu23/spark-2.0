@@ -11,7 +11,7 @@ extension Episodes {
         public init(_ feed: Feed) {
             (id, title) = (feed.id, feed.title)
             // Ignore refresh timestamps and seen items. Do not copy private feed URLs into jobs.
-            let fields = [feed.address, feed.feed ?? "", feed.kind, feed.group, String(feed.skipsShorts), String(feed.paused)]
+            let fields = [feed.address, feed.feed ?? "", feed.kind, feed.group, String(feed.leavesShorts), String(feed.paused)]
             settings = SparkTransport.fingerprint(Data(fields.map { "\($0.utf8.count):\($0)" }.joined().utf8))
         }
 

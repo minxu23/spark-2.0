@@ -755,7 +755,7 @@ import SparkCore
     /// How many have the new name now.
     private func rename(_ names: [UUID: String]) async -> Int {
         guard let subscriptions = episodes.session?.subscriptions else { return 0 }
-        for (id, name) in names { if let feed = subscriptions.feeds.first(where: { $0.id == id }) { await subscriptions.change(id, title: name, kind: feed.kind, group: feed.group, skipsShorts: feed.skipsShorts) } }
+        for (id, name) in names { if let feed = subscriptions.feeds.first(where: { $0.id == id }) { await subscriptions.change(id, title: name, kind: feed.kind, group: feed.group, skipsShorts: feed.leavesShorts) } }
         return subscriptions.feeds.count { names[$0.id] == $0.title }
     }
 

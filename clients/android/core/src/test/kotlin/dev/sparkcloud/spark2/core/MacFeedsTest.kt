@@ -120,7 +120,68 @@ class MacFeedsTest {
         assertTrue(mac.feedChanges.single().remove.isEmpty())
         assertEquals(3 to 1, sync.state.value.feeds.let { it.shared to it.secretHere })
         sync(session)
-        assertEquals(1, mac.feedChanges.size)
+        assertTrue(mac.feedChanges.single().add.single().skipsShorts)
+        assertEquals(null, mac.feedChanges.single().shorts)
+    }
+
+    @Test fun thePodcastDefaultDoesNotOverrideTheMacOnFirstSync() = runTest {
+        val address = "https://a.example/feed"
+        subscribe(address to address)
+        val session = phone()
+        session.subscriptions!!.open()
+        val source = session.feeds.single()
+        assertEquals(null, source.shortsChoice)
+        assertTrue(source.skipsShorts)
+        mac.feeds = mutableListOf(feed(address).copy(kind = "播客", skipsShorts = false))
+
+        turnOn(session)
+        assertTrue(mac.feedChanges.isEmpty())
+        assertEquals(false, mac.feeds!!.single().skipsShorts)
+    }
+
+    @Test fun restartingSyncDoesNotSendBackThePreviousMacChoice() = runTest {
+        val row = feed("https://a.example/feed").copy(kind = "播客")
+        mac.feeds = mutableListOf(row)
+        val session = phone()
+        val sync = turnOn(session)
+        assertEquals(false, session.feeds.single().macShorts)
+        mac.feeds = mutableListOf(row.copy(skipsShorts = true))
+        sync(session)
+        assertEquals(true, session.feeds.single().macShorts)
+        sync.setSyncsFeeds(false)
+        mac.feeds = mutableListOf(row)
+        val reopened = phone()
+        turnOn(reopened)
+        assertTrue(mac.feedChanges.isEmpty())
+        assertEquals(false, reopened.feeds.single().skipsShorts)
+    }
+
+    @Test fun anExplicitOffWinsTheFirstMeetingAndLaterChangesGoBothWays() = runTest {
+        val address = "https://a.example/feed"
+        subscribe(address to address)
+        val session = phone()
+        val own = session.subscriptions!!
+        own.open()
+        val source = session.feeds.single()
+        own.change(source.id, source.title, source.kind, source.group, false)
+        val row = feed(address).copy(kind = "播客", skipsShorts = true)
+        mac.feeds = mutableListOf(row)
+        turnOn(session)
+        val choice = MacShare.FeedChange.Shorts(listOf(FeedKey.of(address)), false)
+        assertEquals(listOf(choice), mac.feedChanges.single().shorts)
+        assertEquals(false, mac.feeds!!.single().skipsShorts)
+        assertEquals(false, session.feeds.single().skipsShorts)
+
+        mac.feeds = mutableListOf(row)
+        val reopened = phone()
+        sync(reopened)
+        assertEquals(null, reopened.feeds.single().shortsChoice)
+        assertEquals(true, reopened.feeds.single().macShorts)
+        reopened.subscriptions!!.change(source.id, source.title, source.kind, source.group, false)
+        sync(reopened)
+        assertEquals(false, mac.feeds!!.single().skipsShorts)
+        sync(reopened)
+        assertEquals(2, mac.feedChanges.size)
     }
 
     @Test fun aSourceThatIsNotUpdatedHereIsNotHandedToTheMac() = runTest {

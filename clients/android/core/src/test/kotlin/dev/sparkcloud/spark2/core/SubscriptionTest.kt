@@ -159,6 +159,20 @@ class SubscriptionTest {
         assertFalse(restored.candidates(restored.now.feeds.single()).any { it.title == "b" })
     }
 
+    @Test fun pendingShortsAreClearedWithoutShelvingWhenSkippingIsEnabled() = runTest {
+        val first = opened().feeds
+        first.requireSelection()
+        web[FEED] = videoFeed(1).replace("$FEED/v1", VIDEOS.substringBefore("/feeds/") + "/shorts/v1")
+        first.take(FEED)
+        val source = first.now.feeds.single()
+        assertTrue(source.pending.single().isShort)
+        first.change(source.id, source.title, "播客", "")
+        val session = opened()
+        session.feeds.check(emptySet())
+        assertTrue(session.feeds.now.feeds.single().pending.isEmpty())
+        assertTrue(session.items().isEmpty())
+    }
+
     /** An older version kept new items back until they were chosen. */
     @Test fun whatWaitedGoesToTheShelfOnce() = runTest {
         val first = opened()
@@ -273,6 +287,36 @@ class SubscriptionTest {
         if (more) rows += """{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"next"}}}}"""
         val section = """{"continuationItemViewModel":{"continuationCommand":{"token":"section"}}}"""
         return """{"contents":[{"contents":[${rows.joinToString(",")}]},$section]}"""
+    }
+
+    @Test fun onlyPodcastsSkipShortsByDefaultAndAnExplicitOffSurvivesReopening() = runTest {
+        val feeds = opened().feeds
+        web[FEED] = rss(listOf("a" to 1))
+        feeds.take(FEED, kind = "播客", start = 0)
+        val source = feeds.now.feeds.single()
+        assertTrue(source.skipsShorts)
+        for (kind in listOf("信息", "会议", "播客")) {
+            feeds.change(source.id, source.title, kind, "")
+            assertNull(feeds.now.feeds.single().shortsChoice)
+            assertEquals(kind == "播客", feeds.now.feeds.single().skipsShorts)
+        }
+        feeds.change(source.id, source.title, "播客", "", false)
+        val restored = opened().feeds
+        restored.open()
+        assertFalse(restored.now.feeds.single().skipsShorts)
+    }
+
+    @Test fun onlyTrueWasAnExplicitChoiceInOldFiles() = runTest {
+        val folder = File(root, "Local/Feeds").also { it.mkdirs() }
+        for ((index, skip) in listOf(false, true).withIndex()) {
+            val id = "00000000-0000-0000-0000-00000000000$index"
+            File(folder, "$id.json").writeText("""{"id":"$id","title":"合成来源$index","kind":"播客","address":"https://a.example/$index","added":1,"start":0,"skipsShorts":$skip}""")
+        }
+        val feeds = opened().feeds
+        feeds.open()
+        val rows = feeds.now.feeds.sortedBy { it.id }
+        assertEquals(listOf(null, true), rows.map { it.shortsChoice })
+        assertTrue(rows.all { it.skipsShorts })
     }
 
     @Test fun aShortFeedCanLeaveOutTheEndOfALongerPlaylist() = runTest {
@@ -654,6 +698,17 @@ class SubscriptionTest {
         assertTrue(item.video == "abc" && item.isShort)
         assertEquals("第一行\n\n第二行", item.text)
         assertEquals(Instant.parse("2026-12-20T08:00:00Z").epochSecond, item.published)
+    }
+
+    @Test fun addingAPodcastUsesLongUploadsWhenTheChannelFeedFails() = runTest {
+        val suffix = "a".repeat(22)
+        val session = session(FeedSource.Load { address, body, mark ->
+            if (address == BROWSE) web[BROWSE] = if (body.orEmpty().contains("VLUULF$suffix")) page(2..2) else page(1..2)
+            load.load(address, body, mark)
+        })
+        session.showLibrary()
+        session.feeds.take("$VIDEOS?channel_id=UC$suffix", kind = "播客")
+        assertEquals(listOf("v2"), session.titles())
     }
 
     @Test fun aChannelIsReadFromItsListWhileYouTubeAnswersForNoFeed() = runTest {

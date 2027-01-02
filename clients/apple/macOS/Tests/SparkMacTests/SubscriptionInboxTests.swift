@@ -194,6 +194,22 @@ import enum SparkMobile.YouTubeList
         #expect(seen.lines.filter{$0.hasPrefix("正在收录")}.map{String($0.prefix { $0 != "　" })}==["正在收录1 / 2","正在收录2 / 2"])
     }
 
+    // Programmes leave them out by themselves. What was said for one source stands, and other kinds keep them.
+    @Test(arguments:["播客","会议","信息"]) func onlyProgrammesSkipShortVideosByThemselves(_ kind:String) async throws {
+        let loc=try LibraryLocation(WorkflowTests().root())
+        let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let short=FeedParser.Entry(title:"短",link:"https://www.youtube.com/shorts/V0000000001",key:"yt:video:V0000000001")
+        let long=FeedParser.Entry(title:"长",link:"https://youtu.be/V0000000003",key:"yt:video:V0000000003",duration:"600")
+        var source=feed
+        (source.kind,source.skipShorts)=(kind,nil)
+        func listed() throws -> Int { try VideoRefresh(feed:source,entries:[short,long],previous:[],library:lib,index:EpisodeIndex(lib)).rows.count }
+        #expect(try listed()==(kind=="播客" ? 1:2))
+        source.skipShorts=false
+        #expect(try listed()==2)
+        source.skipShorts=true
+        #expect(try listed()==1)
+    }
+
     @Test func shortVideosSkipOrIncludeLocalExtractWithoutModel() async throws {
         let loc=try LibraryLocation(WorkflowTests().root())
         let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
@@ -205,7 +221,9 @@ import enum SparkMobile.YouTubeList
         skipping.skipShorts=true
         let skipped=try VideoRefresh(feed:skipping,entries:[shorts,exact,long,unknown],previous:[],library:lib,index:EpisodeIndex(lib))
         #expect(Set(skipped.rows.filter{$0.older==true}.map(\.id))==["V0000000003","V0000000004"])
-        let shown=try VideoRefresh(feed:feed,entries:[shorts,exact,long,unknown],previous:[],library:lib,index:EpisodeIndex(lib))
+        var keeping=feed
+        keeping.skipShorts=false
+        let shown=try VideoRefresh(feed:keeping,entries:[shorts,exact,long,unknown],previous:[],library:lib,index:EpisodeIndex(lib))
         #expect(Set(shown.rows.filter{$0.short==true}.map(\.id))==["V0000000001","V0000000002"])
         let row=try #require(shown.rows.first{$0.id=="V0000000002"})
         try await EpisodeWriter.save(row,feed:feed,library:lib,mode:.subtitles,subtitles:{_ in "这是短视频字幕。"})

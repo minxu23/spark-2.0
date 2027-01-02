@@ -6,6 +6,7 @@ import java.net.UnknownHostException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -28,7 +29,8 @@ data class Feed internal constructor(
     val kind: String,
     /** A name that the person chose, to find it among many. */
     val group: String = "",
-    val skipsShorts: Boolean = false,
+    @SerialName("skipsShorts") internal val legacySkip: Boolean = false,
+    val shortsChoice: Boolean? = null,
     /** As it was entered: the page of a channel, or the feed itself. */
     val address: String,
     /** Where the feed lies, once that is known. */
@@ -55,13 +57,18 @@ data class Feed internal constructor(
     val manual: Boolean = false,
     /** What the Mac said last. A choice made here stays until the Mac's changes. */
     internal val macManual: Boolean? = null,
+    internal val macShorts: Boolean? = null,
     internal val pending: List<FeedItem> = emptyList(),
     /** Last completed playlist check, in Unix seconds. */
     internal val wholeAt: Long? = null,
 ) {
+    val skipsShorts get() = shortsChoice ?: macShorts ?: skipsShortsByDefault(kind)
     internal val places get() = listOfNotNull(address, feed).distinct()
 
-    companion object { val KINDS = listOf("信息", "播客", "会议") }
+    companion object {
+        val KINDS = listOf("信息", "播客", "会议")
+        fun skipsShortsByDefault(kind: String) = kind == "播客"
+    }
 }
 
 data class VideoName(val title: String, val channel: String)
@@ -89,6 +96,7 @@ internal class FeedSource(private val load: Load) {
         val mark: String? = null,
         val more: List<FeedItem> = emptyList(),
         val isAll: Boolean = false,
+        val isChannelUploads: Boolean = false,
     ) {
         val kind get() = if (items.any { it.isEpisode }) "播客" else "信息"
     }
@@ -155,7 +163,8 @@ internal class FeedSource(private val load: Load) {
                 if (list == null || refused.status != 404 && refused.status < 500) throw refused
                 // Some lists have no feed, as Spark 1.0 found out, and at times YouTube answers for none of them.
                 val (title, items) = playlist(list)
-                Found(title, url.toString(), items, isNewestFirst = list.startsWith("UU"))
+                Found(title, url.toString(), items, isNewestFirst = list.startsWith("UU"),
+                    isChannelUploads = !skipsShorts && url.queryParameter("playlist_id") == null)
             }
         }
         url.queryParameter("list")?.takeIf(LIST::matches)?.let { return known("$VIDEOS?playlist_id=$it".toHttpUrl(), skipsShorts, whole) }

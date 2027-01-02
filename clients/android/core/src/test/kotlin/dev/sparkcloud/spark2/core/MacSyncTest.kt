@@ -147,6 +147,11 @@ internal class FakeMac : Transport {
                     feedsGone += addresses
                     all.removeAll { one -> one.addresses.any { FeedKey.of(it) in keys } }
                 }
+                for (choice in change.shorts.orEmpty()) {
+                    val keys = choice.addresses.map(FeedKey::of).toSet()
+                    for ((index, row) in all.withIndex()) if (row.addresses.any { FeedKey.of(it) in keys })
+                        all[index] = row.copy(skipsShorts = choice.skips)
+                }
                 if (!refusesFeeds) all += change.add
                 reply(MacShare.Feeds(all.toList(), feedsGone.toList(), 1))
             } ?: refuse(404, "unknown_operation")

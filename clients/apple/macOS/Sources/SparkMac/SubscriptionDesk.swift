@@ -253,7 +253,8 @@ private struct SubscriptionLine:View {
                 HStack {
                 if active {Text("刷新中").foregroundStyle(prefs.accent)}
                 else if let result=feed.result {Text(result).foregroundStyle(feed.failed==true ? Color.red:Theme.muted).help(result)}
-                if feed.isYouTube && feed.skipShorts==true {Text("跳过短视频").foregroundStyle(Theme.muted)}
+                // Said only where it differs from what the kind does by itself.
+                if feed.isYouTube && feed.leavesShorts != (feed.kind=="播客") {Text(feed.leavesShorts ? "跳过短视频":"保留短视频").foregroundStyle(Theme.muted)}
                 Text(feed.url.host ?? "")
                     .font(.system(size:12)).foregroundStyle(Theme.muted).lineLimit(1)
                 }.font(.system(size:12)).lineLimit(1)
@@ -293,7 +294,7 @@ private struct SubscriptionLine:View {
                 }
                 if feed.kind=="信息" {Button("设置分组…",action:editGroup)}
                 if feed.isYouTube {
-                    Button(feed.skipShorts==true ? "✓ 跳过短视频":"跳过短视频") {jobs.skipShorts(feed.id,feed.skipShorts != true)}
+                    Button(feed.leavesShorts ? "✓ 跳过短视频":"跳过短视频") {jobs.skipShorts(feed.id,!feed.leavesShorts)}
                 }
                 if feed.supportsMedia {
                     Button(feed.download==true ? "关闭音频下载":"更新时下载音频"){toggle(\.download)}

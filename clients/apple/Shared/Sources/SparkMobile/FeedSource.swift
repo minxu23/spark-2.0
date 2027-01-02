@@ -11,7 +11,14 @@ public struct Feed: Codable, Sendable, Identifiable, Equatable {
     public var kind: String
     /// A name that the person chose, to find it among many.
     public var group = ""
-    public var skipsShorts = false
+    /// As older builds wrote it: true was chosen by a person, false said nothing.
+    var skipsShorts = false
+    var choseShorts: Bool?
+    /// What a person said about short videos. Nil until then.
+    var saidShorts: Bool? { choseShorts ?? (skipsShorts ? true : nil) }
+    /// Programmes leave short videos out unless a person said otherwise.
+    public var leavesShorts: Bool { saidShorts ?? (kind == "播客") }
+    mutating func say(shorts: Bool) { (choseShorts, skipsShorts) = (shorts, shorts) }
     /// As it was entered: the page of a channel, or the feed itself.
     public let address: String
     /// Where the feed lies, once that is known.
@@ -223,10 +230,10 @@ struct FeedSource: Sendable {
     func read(_ feed: Feed, whole: Bool? = nil) async throws -> Found {
         let whole = whole ?? (feed.wholeAt.map { abs($0.timeIntervalSinceNow) >= 86_400 } ?? true)
         guard let url = URL(string: feed.feed ?? feed.address) else { throw Failure("地址不对。") }
-        do { return try await find(url, skipsShorts: feed.skipsShorts, whole: whole) } catch where Self.isGone(error) && feed.feed != nil && feed.feed != feed.address {
+        do { return try await find(url, skipsShorts: feed.leavesShorts, whole: whole) } catch where Self.isGone(error) && feed.feed != nil && feed.feed != feed.address {
             // The place that was found once is no longer right. What the person entered may lead to the new one.
             guard let first = URL(string: feed.address) else { throw error }
-            do { return try await find(first, skipsShorts: feed.skipsShorts, whole: whole) } catch let second {
+            do { return try await find(first, skipsShorts: feed.leavesShorts, whole: whole) } catch let second {
                 // Without a network nobody knows whether the source is gone.
                 throw second is CancellationError || (second as? URLError)?.code == .cancelled || Subscriptions.isOffline(second) ? second : error
             }
@@ -420,11 +427,11 @@ struct FeedSource: Sendable {
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let isVideos = url.host()?.lowercased().hasSuffix("youtube.com") == true && url.path() == "/feeds/videos.xml"
         let list = !isVideos ? nil : query.first { $0.name == "playlist_id" }?.value
-            ?? query.first { $0.name == "channel_id" }?.value.map { (feed.skipsShorts ? "UULF" : "UU") + $0.dropFirst(2) }
+            ?? query.first { $0.name == "channel_id" }?.value.map { (feed.leavesShorts ? "UULF" : "UU") + $0.dropFirst(2) }
         guard let list else { return Whole(items: try await read(feed, whole: false).items) }
         // The feed tells the dates and the words of the latest ones, the page of the list names all.
         var named = [FeedItem]()
-        do { named = try await read(feed, whole: false).items.filter { !(feed.skipsShorts && $0.isShort) } }
+        do { named = try await read(feed, whole: false).items.filter { !(feed.leavesShorts && $0.isShort) } }
         catch is CancellationError { throw CancellationError() }
         catch {}
         do {
