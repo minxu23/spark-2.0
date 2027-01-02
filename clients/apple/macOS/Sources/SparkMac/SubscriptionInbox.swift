@@ -341,7 +341,7 @@ enum EpisodeWriter {
 
     @discardableResult static func save(_ row:FeedResult,feed:Subscription,library:LocalLibrary,mode:EpisodeMode,
                      extraFields:String="",localModel:String="",translationRoot:URL?=nil,approvedCloud:ModelConnection?=nil,
-                     checkPodcastWrite:@escaping @MainActor @Sendable () throws -> Void = {},
+                     checkPodcastWrite:@MainActor @Sendable () throws -> Void = {},
                      progress:@escaping @MainActor @Sendable (String)->Void = {_ in},
                      captionFailure:@MainActor @Sendable (any Error)->Void = {_ in},
                      subtitles:(@Sendable (URL) async throws -> String)? = nil,

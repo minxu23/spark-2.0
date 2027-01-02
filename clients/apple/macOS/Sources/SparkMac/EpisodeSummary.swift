@@ -16,7 +16,6 @@ extension EpisodeWriter {
         if let truncated=error as? ModelConnection.Truncated {return truncated.localizedDescription}
         if error is DecodingError {return "节目小结格式不完整，请继续整理。"}
         if error is URLError {return "模型连接失败，请检查服务或网络。"}
-        if let said=(error as? LocalizedError)?.errorDescription {return said}
         return "未能完成节目整理，请检查稿件是否有改动。"
     }
 
@@ -24,8 +23,8 @@ extension EpisodeWriter {
         progress:@escaping @MainActor @Sendable (String)->Void = {_ in},
         translationRoot:URL? = nil, approvedCloud:ModelConnection? = nil,
         podcastPrompt:(@Sendable (String,String) async throws -> String)? = nil,
-        manuscriptAsk: EpisodeEdition.Ask? = nil,
-        checkPodcastWrite: @escaping @MainActor @Sendable () throws -> Void = {},
+        speakerAsk: EpisodeSpeakers.Ask? = nil,
+        checkPodcastWrite: @MainActor @Sendable () throws -> Void = {},
         generate:@Sendable (EpisodeNotes,String,@MainActor @Sendable (String)->Void) async throws -> String? = {
             try await $0.localSummary(model:$1,progress:$2)
         }) async throws {
@@ -49,30 +48,6 @@ extension EpisodeWriter {
                     throw LibraryWriter.Failure("请检查节目整理模型。")
                 }
                 try draft.requireUnchangedTranscript()
-            }
-            // A podcast with its saved captions is written up as the phone does it. The captions stay in
-            // their file, so the text in the article can be edited. Local models keep the shorter steps.
-            let podcast = draft.header.contains("kind: \"播客\"") || library.records[path]?.article.kind == "播客"
-            if podcast, manuscriptAsk != nil || (approvedCloud != nil && podcastPrompt == nil),
-               let paragraphs = EpisodeManuscript.paragraphs(draft,original:original,path:path,library:library) {
-                let cache = translationRoot.map { EpisodeManuscript.Answers(root:$0,path:path,model:approvedCloud?.description ?? model) }
-                let updated = try await EpisodeManuscript.write(draft,paragraphs:paragraphs,cache:cache,
-                    progress:progress,check:{
-                        try checkPodcastWrite()
-                        guard try LibraryWriter.latest(library.location,path:path).utf8.elementsEqual(original.utf8)
-                        else { throw LibraryWriter.Conflict() }
-                    },ask:manuscriptAsk ?? { prompt,limit,timeout in
-                        guard let approvedCloud else { throw LibraryIssue.changed }
-                        return try await approvedCloud.manuscriptText(prompt,maxTokens:limit,timeout:timeout)
-                    })
-                try await MainActor.run {
-                    try Task.checkCancellation()
-                    try checkPodcastWrite()
-                    try LibraryWriter.write(library.location,path:path,text:updated,expected:original)
-                }
-                // Only now: until the article is written, the paid answers may be needed again.
-                await cache?.clear()
-                return
             }
             // Edited titles are not covered by the consent check for sending caption text.
             let localTitle = approvedCloud == nil && podcastPrompt == nil ? draft.titleHint : ""
@@ -108,10 +83,24 @@ extension EpisodeWriter {
                     }
                 }
             }
+            // Only a cloud model is asked who speaks. Without an answer the episode is kept without names,
+            // so that what was paid for the translation and the summary is not lost.
+            var named = updated
+            let ask:EpisodeSpeakers.Ask? = speakerAsk ?? (podcastPrompt != nil ? nil : approvedCloud.map { cloud in
+                { prompt,limit,timeout in try await cloud.manuscriptText(prompt,maxTokens:limit,timeout:timeout) }
+            })
+            if let ask, draft.header.contains("kind: \"播客\"") || library.records[path]?.article.kind == "播客" {
+                try await checkPodcastWrite()
+                guard try LibraryWriter.latest(library.location,path:path).utf8.elementsEqual(original.utf8)
+                else { throw LibraryWriter.Conflict() }
+                await progress("正在区分发言人")
+                do { named = try await SpeakerMarks.added(to:updated,ask:ask) }
+                catch { try Task.checkCancellation() }
+            }
             try await MainActor.run {
                 try Task.checkCancellation()
                 try checkPodcastWrite()
-                try LibraryWriter.write(library.location,path:path,text:updated,expected:original)
+                try LibraryWriter.write(library.location,path:path,text:named,expected:original)
             }
             return
         }
