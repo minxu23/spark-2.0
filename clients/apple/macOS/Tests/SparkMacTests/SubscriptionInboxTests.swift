@@ -251,7 +251,7 @@ extension SubscriptionInboxTests {
 }
 
 @MainActor struct WholeListTests {
-    private static func feed(_ numbers:ClosedRange<Int>) -> Data {
+    private nonisolated static func feed(_ numbers:ClosedRange<Int>) -> Data {
         Data(("<feed xmlns:yt=\"y\">" + numbers.map {
             "<entry><id>yt:video:V000000000\($0)</id><yt:videoId>V000000000\($0)</yt:videoId><title>合成\($0)</title><link href=\"https://www.youtube.com/watch?v=V000000000\($0)\"/><published>2027-01-01T08:00:00Z</published></entry>"
         }.joined() + "</feed>").utf8)
