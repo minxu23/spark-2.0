@@ -7,6 +7,7 @@ import sqlite3
 import time
 
 from .member_models import chosen, name
+from . import budget
 from .workspace import Problem, emit, require, string
 
 
@@ -15,7 +16,7 @@ MAX_CAPTION_BYTES = 8 * 1024 * 1024
 REASONS = frozenset({
     "no_captions", "model_unavailable", "unavailable", "stage_failed", "youtube_access", "youtube_limited", "captions_pending",
     "captions_incomplete", "asr_missing", "audio_unavailable", "no_speech", "model_key", "model_credit", "model_limited",
-    "model_refused", "model_answer", "model_down", "model_slow"})
+    "model_refused", "model_answer", "model_down", "model_slow", "call_limit"})
 LANES = ("collect", "transcribe", "summarize")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS job_audio(job TEXT PRIMARY KEY REFERENCES jobs(id));
@@ -24,6 +25,7 @@ CREATE TABLE IF NOT EXISTS job_podcast(job TEXT PRIMARY KEY REFERENCES jobs(id),
 CREATE TABLE IF NOT EXISTS job_media(job TEXT PRIMARY KEY REFERENCES jobs(id), duration INTEGER NOT NULL, starts TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_models(job TEXT PRIMARY KEY REFERENCES jobs(id), choice TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_steps(job TEXT REFERENCES jobs(id), key TEXT, value TEXT NOT NULL, PRIMARY KEY(job,key));
+CREATE TABLE IF NOT EXISTS job_budget(job TEXT PRIMARY KEY REFERENCES jobs(id), most INTEGER NOT NULL, used INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS jobs_waiting ON jobs(created) WHERE state='queued';
 -- The manuscript that a task had before its captions were asked for again. It comes back when there are no new ones.
 CREATE TABLE IF NOT EXISTS job_former(job TEXT PRIMARY KEY REFERENCES jobs(id), transcript TEXT NOT NULL, summary TEXT, highlights TEXT,
@@ -228,6 +230,7 @@ def replaced(db, key):
     """A new manuscript has arrived, so the former one and the answers of the model about it are no longer needed."""
     if db.execute("DELETE FROM job_former WHERE job=?", (key,)).rowcount:
         db.execute("DELETE FROM job_steps WHERE job=?", (key,))
+        db.execute("DELETE FROM job_budget WHERE job=?", (key,))
 
 
 def require_local_terms():
@@ -305,10 +308,18 @@ def recent(space, db, member, now):
                           updated=row["updated"], request=row["request"], stage=stage,
                           # Not an action of its own: older clients would run it without showing the price.
                           canSummarize=bool(choice and row["state"] == "done" and row["collected"] and not row["summarized"]),
+                          **asking(db, choice, row),
                           execution=waiting(space, db, member, row["id"], now,
                                             execution(space,row["state"],stage,row["error"],remaining,row["readable"])),
                           **json.loads(row["payload"])))
     return {"items": items}
+
+
+def asking(db, choice, row):
+    """How many requests a new try at the summary may send, for a page that asks before it does that."""
+    if not (choice and row["collected"] and not row["summarized"] and (row["state"] == "failed" or row["state"] == "done" and row["error"])):
+        return {}
+    return {"mostCalls": budget.counted(db.execute("SELECT transcript FROM jobs WHERE id=?", (row["id"],)).fetchone()[0])[1]}
 
 
 def revision(db, key):
@@ -388,6 +399,7 @@ def _claim(space, lane):
                 emit(c, me, "done", key)
                 record()
                 return row, None
+            task["calls"] = budget.left(c, key, row["transcript"])
         if stage == "collect" and space.own_models:
             if reuse_asr(c, row):
                 record()
@@ -479,6 +491,11 @@ def step(space, execute, lane=None, claimed=None):
     def note(line):
         if type(line.get("progress")) is str:
             space.progress[key] = line["progress"][:200]
+        if line.get("sent") == 1:
+            def count():
+                with space.transaction() as db:
+                    budget.spent(db, key)
+            _patiently(count)
         if type(line.get("step")) is str and type(line.get("value")) is str and len(line["step"]) == 64:
             def keep():
                 with space.transaction() as db:
@@ -546,6 +563,7 @@ def step(space, execute, lane=None, claimed=None):
                 if own:
                     c.execute("UPDATE jobs SET transcript=? WHERE id=?", (result["transcript"], key))
                     c.execute("DELETE FROM job_steps WHERE job=?", (key,))
+                    c.execute("DELETE FROM job_budget WHERE job=?", (key,))
                     _move_marks(c, me, key, task["transcript"], result)
                 emit(c, me, "done", key)
             continuity.record_activity(c, me, "task", "job", key, revision(c, key), 0, int(time.time()), None)

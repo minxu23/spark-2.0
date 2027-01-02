@@ -95,6 +95,26 @@ import Testing
     }
 
     /// Opened, starred, marked, searched, folded: nothing of it may lie in the library of this phone, and nothing at all after the end.
+    // A theme that a service wrote has any title. Only the mark keeps it out of what is new and unread.
+    @Test func aWrittenPageOfTheServiceIsNoNews() async throws {
+        await service.set {
+            $0.articles["episode"] = .init(title: "第一期", body: "正文", category: "播客", source: "示例节目")
+            var summary = ArticleService.Article(title: "示例节目", body: "总结", category: "播客", source: "示例节目")
+            var theme = ArticleService.Article(title: "共同的问题", body: "汇总", category: "播客", source: "示例节目")
+            (summary.overview, theme.overview) = (true, true)
+            ($0.articles["summary"], $0.articles["theme"]) = (summary, theme)
+        }
+        let session = session(), local = try await connect(session)
+        await local.facets.load()
+        let counts = try #require(local.facets.value)
+        #expect(counts.lists?.unread == 1 && counts.categories.first { $0.name == "播客" }?.unread == 1)
+        #expect(await titles(local) == ["第一期"])
+        #expect(await titles(local, ShelfFilter(list: .unread)) == ["第一期"])
+        await local.refreshToday()
+        // The page of the day leaves these out by what each row says of itself.
+        #expect(local.today.items.filter { !Gatherings.remoteSummary($0) }.map(\.title) == ["第一期"])
+    }
+
     @Test func whatOthersShareIsNeverStoredHere() async throws {
         await service.set { $0.articles["given"] = .init(title: "别人的标题", body: "别人写的望远镜\n\n第二段", shared: true, source: "秘密来源", owner: "friend") }
         let session = session(), local = try await connect(session, syncs: true)

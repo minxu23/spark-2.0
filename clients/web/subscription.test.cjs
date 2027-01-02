@@ -785,6 +785,47 @@ test("批量重试显示额度与 100 条边界，409 只刷新任务并清除�
   assert.match(app.$("main-list").textContent, /已选0条[\s\S]*排队中/);
 });
 
+test("没写成小结的任务可以和失败任务一起批量重试，并加起来说最多发多少次", async () => {
+  const items = [
+    { id: "a", state: "done", revision: 1, canSummarize: true, mostCalls: 30, execution: execution(["status"]) },
+    { id: "b", state: "done", revision: 2, canSummarize: true, mostCalls: 12, execution: execution(["status"]) }
+  ];
+  const app = page(fixture(), (op) => {
+    if (op === "capabilities") return { subscriptionSources: true, taskExecution: true, jobPause: true, jobBatch: true, remaining: 9, episodeTerms: paidTerms };
+    if (op === "jobs") return { items };
+    if (op === "job_batch") return { items };
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  await app.click("select-jobs");
+  await app.click("prepare-batch", "retry");
+  assert.match(app.$("dialog").textContent, /已有文稿的2条最多发42次模型请求/);
+  await app.click("confirm-batch");
+  assert.equal(callsFor(app, "job_batch")[0].model, "some/model");
+});
+
+test("节目计划先说模型请求次数和费用", async () => {
+  const snapshot = fixture();
+  snapshot.episode = true;
+  let priced = true;
+  const app = page(snapshot, (op) => ({
+    capabilities: { subscriptionSources: true, episode: true, taskExecution: true, service: snapshot.service, remaining: 5, episodeTerms: paidTerms },
+    subscription_plan: { plan: "p", count: 1, groups: [], service: snapshot.service, allowAudio: false, remaining: 5, expectedCalls: 1,
+      ...paidTerms, calls: 28, mostCalls: 62, unknownLengths: 1, ...(priced ? { usd: 0.12, mostUsd: 2.5 } : {}) },
+    jobs: { items: [] }
+  })[op]);
+  await app.connect();
+  const box = app.document.querySelector('[data-select="video"]');
+  box.checked = true;
+  await app.fire(box, "change");
+  await app.click("preview");
+  assert.match(app.$("dialog").textContent, /请求约28次，最多62次，到了就停；约 \$0\.12，最多约 \$2\.5。文章整理另计。 ?1期不知道时长/);
+  await app.click("close");
+  priced = false;
+  await app.click("preview");
+  assert.match(app.$("dialog").textContent, /这个模型没有价格资料/);
+});
+
 test("来源自动检查、单独确认开启字幕加工、运行记录和规则冲突", async () => {
   const snapshot = fixture();
   Object.assign(snapshot.sources[0], { kind: "podcast", automationRevision: 4, interval: 0, autoCollect: false });
@@ -5654,8 +5695,10 @@ test("成员选择自己的模型，写小结前说明由谁收费，并带上�
   assert.match(app.$("feedback").textContent, /余额不足/);
   await app.click("view", "jobs");
   await app.click("job", "job1");
+  job.mostCalls = 44;
   await app.click("prepare-retry", "job1");
   assert.match(app.$("dialog").textContent, /由 some\/model 翻译和写小结，费用由模型服务商向你收取/);
+  assert.match(app.$("dialog").textContent, /最多发44次模型请求/);
   await app.click("retry", "job1");
   assert.deepEqual(callsFor(app, "retry"), [{ id: "job1", model: "some/model" }]);
 });

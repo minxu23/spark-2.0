@@ -109,6 +109,23 @@ def listen(path, expected):
     return manuscript("\n".join(lines).encode(), "txt", lines, starts, duration, "local_asr")
 
 
+def counting(task):
+    """One request of a summary. The service is told before it goes out, and no more go out than it still allows.
+    A request that was sent and not answered is not repeated."""
+    choice, left = task["model"], [task.get("calls")]
+    if left[0] is None:
+        return lambda prompt, limit: models.complete(choice, prompt, limit)
+    lock = Lock()
+
+    def spend():
+        with lock:
+            if left[0] <= 0:
+                raise Failure("call_limit")
+            left[0] -= 1
+            say(sent=1)
+    return lambda prompt, limit: models.complete(choice, prompt, limit, once=True, spend=spend)
+
+
 def summarize(task):
     choice = task.get("model")
     if not choice:
@@ -121,7 +138,7 @@ def summarize(task):
             return f"[{edition.clock(starts[number])}](https://www.youtube.com/watch?v={video}&t={starts[number]}s)"
         return None
     summary, body = edition.write(
-        blocks, lambda prompt, limit: models.complete(choice, prompt, limit),
+        blocks, counting(task),
         "\n".join((choice["provider"], choice.get("base", ""), choice["model"])),
         saved=task.get("steps"), keep=lambda key, value: say(step=key, value=value), progress=progress,
         title=task.get("title", ""), duration=task.get("duration", 0), link=link)

@@ -181,6 +181,13 @@ class Digests(Server):
         self.step()
         page = self.view(**where)["pages"][0]
         self.assertEqual((page["kind"], page["title"]), ("meeting", "大会总结：示例大会"))
+        # A client that reads or searches it is told what it is about.
+        about = dict(kind="meeting", category="会议", source="示例大会")
+        self.assertEqual(self.call(self.alice, "read", id=page["id"])["digest"], about)
+        self.assertEqual([item["digest"] for item in self.call(self.alice, "search", query="大会总结")["items"]], [about])
+        self.assertNotIn("digest", self.call(self.alice, "read", id="d1"))
+        shelf, = [item for item in self.call(self.alice, "shelf", source="示例大会")["items"] if item["id"] == page["id"]]
+        self.assertTrue(shelf["overview"])
         body = self.body(page["id"])
         self.assertIn("## 大会概览", body)
         self.assertIn("## 分主题看点", body)

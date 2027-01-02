@@ -33,6 +33,22 @@ struct MediaIndexTests {
         }
     }
 
+    // A service marks what it wrote about a programme. A theme is named freely, and only the mark tells it from an episode.
+    @Test func aMarkedPageOfAServiceIsNoEpisode() throws {
+        func item(_ id: String, _ title: String, overview: Bool) throws -> ShelfItem {
+            let mark = overview ? #","overview":true"# : ""
+            let wire = #"{"kind":"doc","id":"\#(id)","title":"\#(title)","rev":1,"updated":5,"category":"播客","source":"示例节目"\#(mark)}"#
+            return try JSONDecoder().decode(ShelfItem.self, from: Data(wire.utf8))
+        }
+        let episode = try item("1", "第一期", overview: false)
+        let summary = try item("2", "示例节目", overview: true)
+        let theme = try item("3", "共同的问题", overview: true)
+        #expect(Gatherings.remoteSummary(theme) && Gatherings.remoteSummary(summary) && !Gatherings.remoteSummary(episode))
+        let group = try #require(MediaIndex.remoteGroups([theme, episode, summary], kind: .podcast).first)
+        #expect(group.talks.map(\.id) == [episode.key] && group.overview?.id == summary.key)
+        #expect(group.roundups.map(\.id) == [theme.key])
+    }
+
     @Test func editionAndTrack() {
         let a = row("local:会议/2026/OCP Global Summit/speech/001.md", "Keynote")
         let b = row("2", "2026 OCP Global Summit")

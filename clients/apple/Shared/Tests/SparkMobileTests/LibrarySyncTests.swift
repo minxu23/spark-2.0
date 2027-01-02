@@ -13,6 +13,7 @@ actor ArticleService {
         var version = 0, read = false, starred = false, remark = "", tags = [String]()
         /// Somebody else's, and what newer services say about an article.
         var owner: String?, link: String?, textRev: Int?, updated = 100, summary = ""
+        var overview = false
         /// What only the library of a phone may say.
         var away: String?
         /// It is an episode of that video, or of a page.
@@ -82,7 +83,7 @@ actor ArticleService {
             let words = input["query"] as? String ?? ""
             return try reply(200, ["items": articles.filter { !$0.value.archived && (words.isEmpty || ($0.value.title + $0.value.body).contains(words)) }.sorted { $0.key < $1.key }.map { id, article in
                 (["kind": article.isEpisode ? "job" : "doc", "id": id, "title": article.title, "rev": article.rev, "updated": article.updated, "owner": article.owner ?? owner, "shared": article.shared, "category": article.category,
-                 "source": article.source, "summary": article.summary, "read": article.read, "starred": article.starred, "later": false, "notes": 0] as [String: Any])
+                 "source": article.source, "summary": article.summary, "read": article.read, "starred": article.starred, "later": false, "notes": 0].merging(article.overview ? ["overview": true] : [:]) { $1 } as [String: Any])
                     .merging(tellsNumbers ? ["personal": article.version] : [:]) { $1 }
                     .merging((["link": article.link, "textRev": article.textRev, "away": article.away, "size": article.size, "track": article.track, "number": article.number, "seconds": article.seconds, "published": article.published] as [String: Any?]).compactMapValues { $0 }) { $1 }
             }])

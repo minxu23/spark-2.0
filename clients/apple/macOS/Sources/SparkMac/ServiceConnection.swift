@@ -86,9 +86,20 @@ struct ServiceConnection: Sendable {
         let body: String?
         let archived: Bool
         let attachments: [ServiceAttachments.Wire]?
+        /// Only of a summary that the service wrote about a programme, a meeting or a theme of theirs.
+        let digest: Digest?
+
+        struct Digest: Decodable, Sendable, Equatable {
+            let kind, category, source: String
+            /// 「资料分类」 as the library names it.
+            var materialClass: String? {
+                ["show": "节目综述", "meeting": "大会综述", "topic": "专题综述"][kind].flatMap { ["播客", "会议"].contains(category) ? $0 : nil }
+            }
+        }
 
         init(id: String, owner: String, title: String, rev: Int, body: String?, archived: Bool,
-             attachments: [ServiceAttachments.Wire]? = nil) {
+             attachments: [ServiceAttachments.Wire]? = nil, digest: Digest? = nil) {
+            self.digest = digest
             self.id = id
             self.owner = owner
             self.title = title

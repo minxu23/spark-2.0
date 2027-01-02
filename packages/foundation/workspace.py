@@ -900,6 +900,9 @@ class Workspace:
                 tasks.remember_podcast(self, c, me, key, json.loads(row["payload"]))
             tasks.agree(self, c, me, key, data.get("model"))
             require(state != "done" or tasks.agreed(self, c, me, key), 409, "terms_changed")
+            # A member asks for another try, and was told what it may send. Automatic recovery goes on with what is left.
+            if row["transcript"]:
+                c.execute("DELETE FROM job_budget WHERE job=?", (key,))
             state="queued"
         if op == "recollect":
             require(tasks.recollectable(self, row), 409, "not_recollectable")
@@ -922,6 +925,8 @@ class Workspace:
         result.update(tasks.progress(self, key))
         result["canRecollect"] = tasks.recollectable(self, {**row, "state": state})
         result["canSummarize"] = state == "done" and tasks.unfinished(self, c, me, {**row, "state": state})
+        result.update(tasks.asking(c, tasks.chosen(self, c, me), dict(id=key, state=state, error=row["error"],
+            collected=bool(row["transcript"]), summarized=bool(row["summary"]))))
         result["revision"] = tasks.revision(c, key)
         if created or state != before:
             from . import continuity
@@ -1041,6 +1046,10 @@ class Workspace:
                 result["attachments"]=assets.read(c,row["id"])
                 result["shared"]=bool(row["team"] or c.execute(
                     "SELECT 1 FROM grants WHERE doc=? AND expires>?",(row["id"],now)).fetchone())
+            # What a summary is about, so that a client does not take it for an article. The name of a source is the owner's alone.
+            about=row["owner"]==me and c.execute("SELECT kind,category,source FROM digest_pages WHERE doc=?",(row["id"],)).fetchone()
+            if about:
+                result["digest"]=dict(about)
             result["archived"]=archived(row["id"])
             return result
 

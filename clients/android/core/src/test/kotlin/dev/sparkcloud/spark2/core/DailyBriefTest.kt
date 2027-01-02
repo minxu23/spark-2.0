@@ -86,7 +86,7 @@ class DailyBriefTest {
         assertNull(session.status)
         val prompt = asked.single()
         assertTrue("《甲》" in prompt && "《乙》" in prompt && "旧的" !in prompt && "《报告》" !in prompt)
-        assertTrue(prompt, "（某来源，${day(time - 3600)} 收到）" in prompt)
+        assertTrue(prompt, "（某来源，${day(time - 3600)} 收到）" in prompt && "今天是 ${day(time)}，" in prompt)
         val brief = session.briefs().single()
         // Not the model for everything else.
         assertEquals("OpenRouter · anthropic/claude-sonnet-5.6", brief.writer)
@@ -121,6 +121,136 @@ class DailyBriefTest {
         assertEquals("甲[2]。乙[2]。", PhoneBrief.cardLead("甲[2]。乙[2]。", setOf(2)).first)
         val excerpt = PhoneBrief.sourcedExcerpt("无引用。" + "长".repeat(62) + "[2]。另一个来源[1]。", setOf(1, 2))
         assertEquals("长".repeat(57) + "…[2]", excerpt)
+    }
+
+    /** What was written about a programme is no episode of it, and the model learns when a text came out. */
+    @Test fun onlyWhatIsNewCounts() = runTest {
+        val session = session()
+        val at = time - 3600L
+        session.library!!.make(LocalLibrary.Entry(id = "show", title = "早茶", rev = 1, created = at, updated = at, category = "播客", source = "早茶"), "## 节目总结\n\n合成。")
+        session.library!!.make(LocalLibrary.Entry(id = "one", title = "第一期", rev = 1, created = at, updated = at, category = "播客", source = "早茶", published = at - 30 * 86_400L), "说的是电网。")
+        write(session)
+        val prompt = asked.single()
+        assertTrue(prompt, "《第一期》（早茶，${day(at - 30 * 86_400L)} 发表，${day(at)} 收到）" in prompt && "《早茶》" !in prompt)
+    }
+
+    /** Clippings are mostly longer than a summary, and what counts often stands at their end. */
+    @Test fun aLongTextIsReadToItsEnd() = runTest {
+        val session = session()
+        session.add("a", "甲", "铺垫。".repeat(1500) + "最后才说的结论。", category = "剪藏")
+        write(session)
+        assertTrue("最后才说的结论。" in asked.single())
+    }
+
+    /** With more articles than a few, one question chooses and the next reads what was chosen further. */
+    @Test fun manyAreChosenFromFirst() = runTest {
+        model = { if ("这一步只选题" in it) "**重点**：[2] 接入延期\n- 其他：[1][9] 一句话\n闲话 [3]" else "## 今天的重点\n\n1. **接入延期。** 讲透[2]。\n\n## 其他值得看\n\n- 一句话[1]。\n\n## 首页\n\n电网接入延期到2028年[2]。" }
+        val session = session()
+        for ((index, name) in listOf("甲", "乙", "丙", "丁").withIndex()) session.add(name, name, name.repeat(12_000) + "末尾$name", hoursAgo = index + 1)
+        write(session)
+        assertEquals(2, asked.size)
+        val (choosing, writing) = asked
+        assertTrue("共 4 篇" in choosing && "《丙》" in choosing && "末尾乙" !in choosing)
+        assertTrue("《乙》" in writing && "末尾乙" in writing && "《甲》" in writing && "末尾甲" !in writing && "《丙》" !in writing && "重点：[2] 接入延期\n其他：[1] 一句话" in writing)
+        val brief = session.briefs().single()
+        assertEquals("电网接入延期到2028年[1]。", brief.summary)
+        assertEquals(listOf("乙", "甲"), brief.sources)
+        val body = session.library!!.content(brief.id).body
+        assertTrue(body, body.startsWith("电网接入延期到2028年[1]。\n\n## 今天的重点") && "首页" !in body && "一句话[2]。" in body)
+    }
+
+    /** On a day with very many their titles come first, and what is there twice is read no further. */
+    @Test fun titlesComeFirstOnAFullDay() = runTest {
+        model = { if ("这一步只看标题" in it) "去掉：[1][2]" else if ("这一步只选题" in it) "重点：[1] 一件事" else "电网 [1]。" }
+        val session = session()
+        for (index in 1..16) session.add("n$index", "第${index}篇", "正文$index。", hoursAgo = index)
+        write(session)
+        assertEquals(3, asked.size)
+        assertTrue("《第1篇》" in asked[0] && "《第16篇》" in asked[0] && "正文1。" !in asked[0])
+        assertTrue("《第1篇》" !in asked[1] && "《第2篇》" !in asked[1] && "《第3篇》" in asked[1] && "共 14 篇" in asked[1])
+        assertEquals(listOf("n3"), session.briefs().single().sources)
+    }
+
+    @Test fun anAnswerThatDropsNearlyAllDropsNone() {
+        val all = (1..6).map { PhoneBrief.News(ShelfItem.Key(ResourceKind.DOC, "$it"), "$it", "信息", "", "", 0) }
+        assertEquals(6, PhoneBrief.kept(all, "去掉：[1][2][3][4][5]").size)
+        assertEquals(listOf("3", "4", "5", "6"), PhoneBrief.kept(all, "想了想\n去掉：[1]、[2][9]").map { it.title })
+        assertEquals(6, PhoneBrief.kept(all, "去掉：无").size)
+    }
+
+    /** What is chosen from are the summaries, and the words themselves only where there is none. */
+    @Test fun summariesAreChosenFrom() {
+        val piece = PhoneBrief.Material.Piece("头", "只有摘要", "细读的原文")
+        val material = PhoneBrief.Material("2027-01-02", "", listOf(piece))
+        assertTrue("只有摘要" in PhoneBrief.picking(material) && "细读的原文" !in PhoneBrief.picking(material))
+        assertTrue("细读的原文" in PhoneBrief.writing(material, PhoneBrief.Pick(listOf(0))))
+    }
+
+    /** An article from the Mac has its summary in the text. */
+    @Test fun aSummaryInTheTextIsFound() {
+        val told = "### 要点\n" + "要".repeat(80)
+        for (name in listOf("摘要", "单集小结")) assertEquals(told, PhoneBrief.summaryIn("开头\n\n## $name\n\n$told\n\n## 全文\n\n原文"))
+        assertEquals("", PhoneBrief.summaryIn("## 摘要\n\n太短\n\n## 全文\n\n" + "原".repeat(80)))
+        val opening = (1..40).joinToString("，") { "第${it}句" }
+        assertEquals("", PhoneBrief.summaryIn("## 摘要\n\n$opening，与此同时，O\n\n## 原文\n\n**第1句**，${opening.drop(4)}，与此同时，OpenAI 也来了。"))
+        assertEquals("", PhoneBrief.summaryIn("## 市场\n\n" + "原".repeat(80)))
+    }
+
+    @Test fun aChoiceWithoutArticlesIsNone() {
+        assertNull(PhoneBrief.picked("重点：没有编号\n其他：[1] 甲", 2))
+        assertEquals(PhoneBrief.Pick(listOf(0, 1), emptyList(), "重点：[1][2] 甲"), PhoneBrief.picked("重点：[1][2] 甲", 2))
+        assertEquals(PhoneBrief.Pick(listOf(1, 0), emptyList(), "首页：[2] 乙\n重点：[2] 乙\n重点：[1] 甲"), PhoneBrief.picked("首页：[2] 乙\n重点：[2] 乙\n重点：[1] 甲", 2))
+        assertNull(PhoneBrief.read("## 今天的重点\n\n1. **甲。** 乙[1]。", 1))
+    }
+
+    @Test fun longTextsShareWhatShortOnesLeave() {
+        assertEquals(listOf("短", "长".repeat(50) + "……", "长".repeat(49)), PhoneBrief.share(listOf("短", "长".repeat(90), "长".repeat(49)), 100))
+        assertEquals(listOf("甲", "乙"), PhoneBrief.share(listOf("甲", "乙"), 2))
+        assertEquals(emptyList<String>(), PhoneBrief.share(emptyList()))
+    }
+
+    @Test fun whatThePersonHoldsTrueGoesToTheModel() = runTest {
+        val session = session()
+        session.add("a", "甲")
+        val project = session.research!!.create("电网", "competition").id!!
+        val file = session.research!!.file(project)
+        file.load()
+        assertNull(file.addJudgement("排队时间明年会缩短", null))
+        write(session)
+        assertTrue(asked.single(), "「电网」里的判断，" in asked.single() && "：排队时间明年会缩短" in asked.single())
+    }
+
+    /** The one of yesterday is known, but not its numbers, nor the one of today that is written again. */
+    @Test fun whatWasSaidBeforeIsKnown() = runTest {
+        model = { "昨天讲过接入延期 [1]。" }
+        val session = session()
+        session.add("a", "甲")
+        write(session)
+        assertTrue("昨天讲过" !in asked.last() && "不作出处 =====\n（无）" in asked.last())
+        time += 86_400
+        session.add("b", "乙")
+        model = { "今天的事 [1]。" }
+        write(session)
+        assertTrue(asked.last(), "昨天讲过接入延期。" in asked.last() && "看了 1 篇" !in asked.last())
+        assertNull(session.rewriteBrief())
+        runCurrent()
+        session.episodes!!.finished()
+        assertEquals(3, asked.size)
+        assertTrue("昨天讲过接入延期。" in asked.last() && "今天的事" !in asked.last())
+    }
+
+    /** Or the brief of today would belong to an account that it has nothing of. */
+    @Test fun anEarlierOneOfAnotherAccountIsLeftOut() = runTest {
+        model = { "别的账号的事 [1]。" }
+        val session = session()
+        session.add("a", "甲", origin = "one")
+        write(session)
+        time += 86_400
+        session.add("b", "乙")
+        write(session)
+        assertEquals(2, asked.size)
+        assertTrue("别的账号的事" !in asked.last())
+        assertEquals(setOf("one", null), session.briefs().map { it.origin }.toSet())
     }
 
     @Test fun nothingNewCostsNothing() = runTest {

@@ -502,6 +502,7 @@ extension LibraryJobs {
         busy=true
         importSummary=""
         importProgress="正在核对资料库…"
+        if plan != nil {leftChosen.formUnion(selection)}
         task=Task {
             defer {busy=false;importProgress="";task=nil}
             do {
@@ -586,6 +587,7 @@ extension LibraryJobs {
                                 try Task.checkCancellation()
                             },checkpoint:{ saved in
                                 for item in saved {
+                                    self.leftChosen.remove(item.choice(feed))
                                     if let i=self.results[feed.id]?.firstIndex(where:{$0.subscriptionKey==item.subscriptionKey}) {
                                         self.results[feed.id]?[i]=item
                                     }
@@ -603,6 +605,7 @@ extension LibraryJobs {
                     for i in rows.indices where chosen(rows[i],feed) {
                         if Task.isCancelled || !service.permits(fresh.location) {break outer}
                         if paused {deferred+=1;continue}
+                        let choice=rows[i].choice(feed)
                         var diskPath:String?
                         if rows[i].status == .pending,rows[i].url != nil,let id=rows[i].video {
                             let placement=feed.archivePlacement(fresh,title:rows[i].title,published:rows[i].published,
@@ -669,6 +672,7 @@ extension LibraryJobs {
                                 if !Task.isCancelled { failed+=1 }
                             }
                         }
+                        if !Task.isCancelled {leftChosen.remove(choice)}
                         results[feed.id]=rows
                         updateSummary(feed)
                     }
