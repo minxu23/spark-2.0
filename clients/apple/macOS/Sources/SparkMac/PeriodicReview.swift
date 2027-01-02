@@ -89,10 +89,16 @@ enum PeriodicReview {
       published: now.ISO8601Format())
     let text = "---\nspark_period_through: \(cutoff.timeIntervalSince1970)\nspark_period_items: "
       + listed.joined(separator:" ") + "\n" + document.dropFirst(4)
-    let stem = String(path.dropLast(3))
-    var number = 1
-    while true {
-      let candidate = number == 1 ? path : "\(stem)_\(number).md"
+    let stem = String(path.dropLast(3)), folder = String(path[..<path.lastIndex(of: "/")!])
+    let name = String(stem.dropFirst(folder.count + 1))
+    func isEdition(_ candidate: String) -> Bool {
+      guard let existing = try? LibraryWriter.latest(library.location, path: candidate) else { return false }
+      return periodEdition(existing, titled: title, weekly: weekly, at: candidate, in: library, stamp: stamp, calendar: calendar) != nil
+    }
+    // One made before may bear any of the names of this edition, also one with `_2` from an earlier build.
+    let there = (try? FileManager.default.contentsOfDirectory(atPath: library.location.folder.appendingPathComponent(folder).path)) ?? []
+    if there.sorted().contains(where: { DistinctName.matches($0, stem: name) && isEdition(folder + "/" + $0) }) { return .alreadyExists }
+    for candidate in DistinctName.candidates(stem, time: now, identity: text) {
       var nameTaken = false
       do {
         if try LibraryWriter.write(library.location, path: candidate, text: text, deduplicate: true,
@@ -105,13 +111,10 @@ enum PeriodicReview {
       } catch is LibraryWriter.Failure where nameTaken || LibraryWriter.occupied(library.location, candidate) {
         // An occupied path may also be a directory or a link. Never follow it.
       }
-      if let existing = try? LibraryWriter.latest(library.location, path: candidate),
-         periodEdition(existing, titled: title, weekly: weekly, at: candidate, in: library, stamp: stamp, calendar: calendar) != nil {
-        return .alreadyExists
-      }
+      if isEdition(candidate) { return .alreadyExists }
       try checkAuthorization()
-      number += 1
     }
+    throw DistinctName.taken()
   }
 
   /// 「今日简报：2026年12月26日」, or 「周复盘：2026年12月21日」 for the week that begins that day.
@@ -150,8 +153,9 @@ enum PeriodicReview {
     let legacy = path == old || (weekly && path == "output/复盘/" + (old as NSString).lastPathComponent)
     let current = [LibraryWriter.periodPath(library, weekly: weekly, stamp: stamp),
                    LibraryWriter.earlierPeriodPath(library, weekly: weekly, stamp: stamp)].contains { canonical in
-      let stem = String(canonical.dropLast(3))
-      return path == canonical || path.hasPrefix(stem) && path.dropFirst(stem.count).wholeMatch(of: /_[0-9]+\.md/) != nil
+      let name = ((canonical as NSString).lastPathComponent as NSString).deletingPathExtension
+      return (path as NSString).deletingLastPathComponent == (canonical as NSString).deletingLastPathComponent
+        && DistinctName.matches((path as NSString).lastPathComponent, stem: name)
     }
     guard legacy || current else {return nil}
 

@@ -506,11 +506,9 @@ struct ShowSummary: Sendable {
 
     /// Where a new page goes when the one of the same name may not be replaced.
     static func free(_ stem: String, in folder: String, library: LocalLibrary) throws -> String {
-        for number in 1...50 {
-            let path = folder + "/" + stem + (number == 1 ? "" : "_\(number)") + ".md"
-            if !LibraryWriter.occupied(library.location, path) { return path }
-        }
-        throw LibraryWriter.Failure("同名稿件太多，请先整理。")
+        let names = DistinctName.candidates(folder + "/" + stem, time: Date(), identity: UUID().uuidString)
+        guard let path = names.first(where: { !LibraryWriter.occupied(library.location, $0) }) else { throw DistinctName.taken() }
+        return path
     }
 
     /// Roundups of 1.0 lie in `topics`, those of the migrated library in `专题`.

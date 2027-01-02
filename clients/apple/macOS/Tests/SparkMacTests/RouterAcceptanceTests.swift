@@ -55,7 +55,7 @@ struct RouterAcceptanceTests {
         let known = try #require(refresh.rows.first { $0.video == Self.fixtureVideoID })
         #expect(known.status == .known && known.path == old)
         let pending = try #require(refresh.rows.first { $0.video == next.videoID })
-        #expect(pending.status == .pending && pending.path == "Spark/播客/验收样例/20250113_虚构灯塔_2.md")
+        #expect(pending.status == .pending && pending.path.hasPrefix("Spark/播客/验收样例/20250113_虚构灯塔（"))
         try await EpisodeWriter.save(pending, feed: feed, library: library, mode: .link)
         #expect(try LibraryWriter.latest(location, path: old) == text)
         #expect(try LibraryWriter.latest(location, path: Self.fixturePath) == "# 人工同题稿")

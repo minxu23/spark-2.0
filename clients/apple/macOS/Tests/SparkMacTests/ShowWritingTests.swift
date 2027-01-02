@@ -322,7 +322,8 @@ struct ShowWritingTests {
         let article = try #require(desk.workspace.articles.first { $0.documents.first?.path == path })
         #expect(article.isRoundup && article.showFolder == folder)
         #expect(PhoneExport.place(path, isOverview: false, material: article.meta.materialClass)?.role == "theme")
-        #expect(await run(desk, chosen) { _ in answer } == folder + "/专题/共同的问题_2.md")
+        let again = await run(desk, chosen) { _ in answer }
+        #expect(again?.hasPrefix(folder + "/专题/共同的问题（") == true)
         // A programme that 1.0 kept keeps its folder.
         try write(desk.location, folder + "/topics/占位.md", "占位")
         let named = try #require(try plan(desk, .roundup(topic: "甲线: 一/二", episodes: ids)))

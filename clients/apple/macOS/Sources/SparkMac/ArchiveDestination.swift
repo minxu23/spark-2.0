@@ -18,17 +18,17 @@ extension LibraryWriter {
     struct ArchiveDestination {
         let library: LocalLibrary
         fileprivate let stem: String
+        /// Where it comes from and when, which tell it from another of the same name.
+        fileprivate let source: String
+        fileprivate let date: Date
 
-        var path: String {
-            var number = 1
-            return nextPath(from: &number)
-        }
+        var path: String { free(identity: stem) ?? names(identity: stem)[0] }
 
         func create(_ text: String, rename: Exchange = .exclusive) throws -> String {
-            var number = 1
+            var lost = Set<String>()
             while true {
                 try Task.checkCancellation()
-                let candidate = nextPath(from: &number)
+                guard let candidate = free(identity: text, besides: lost) else { throw DistinctName.taken() }
                 var lostExclusiveCreate = false
                 let exclusive = Exchange { dir, staged, destination in
                     let result = try rename.perform(dir, staged, destination)
@@ -40,19 +40,18 @@ extension LibraryWriter {
                     return candidate
                 } catch is Failure where lostExclusiveCreate || LibraryWriter.occupied(library.location, candidate) {
                     // The entry may have appeared before the writer's preflight or at the rename.
-                    number += 1
+                    lost.insert(candidate)
                 }
             }
         }
 
-        private func nextPath(from number: inout Int) -> String {
-            while true {
-                let suffix = (number == 1 ? "" : "_\(number)") + ".md"
-                let folder = stem.lastIndex(of: "/").map { String(stem[...$0]) } ?? ""
-                let name = String(stem.dropFirst(folder.count))
-                let candidate = folder + Subscription.fitArchiveName(name, bytes: 255 - suffix.utf8.count) + suffix
-                if library.records[candidate] == nil && !LibraryWriter.occupied(library.location, candidate) { return candidate }
-                number += 1
+        private func names(identity: String) -> [String] {
+            DistinctName.candidates(stem, source: source, time: date, identity: identity)
+        }
+
+        private func free(identity: String, besides lost: Set<String> = []) -> String? {
+            names(identity: identity).first {
+                !lost.contains($0) && library.records[$0] == nil && !LibraryWriter.occupied(library.location, $0)
             }
         }
 
@@ -93,7 +92,7 @@ extension LibraryWriter {
         default: folder = "笔记"
         }
         let stem = library.prefix + folder + "/" + datedArchiveStem(title, day: stamp, category: kind)
-        return ArchiveDestination(library: library, stem: stem)
+        return ArchiveDestination(library: library, stem: stem, source: source, date: date)
     }
 
     /// The day in a file name: 20261226.

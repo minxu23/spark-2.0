@@ -270,7 +270,7 @@ struct MeetingSummary: Sendable {
         if stem.hasPrefix(old), stem.dropFirst(old.count).wholeMatch(of: /( [0-9]{1,2})?/) != nil { return true }
         guard stem.prefix(9).wholeMatch(of: /[0-9]{8}_/) != nil else { return false }
         stem = stem.dropFirst(9)
-        return stem.hasPrefix(dated) && stem.dropFirst(dated.count).wholeMatch(of: /(_[0-9]{1,2})?/) != nil
+        return stem.hasPrefix(dated) && stem.dropFirst(dated.count).wholeMatch(of: /(_[0-9]{1,2}|（[^（）]*）)?/) != nil
     }
 
     /// Replaces an untouched summary. One with changes stays, and the new one goes beside it.
@@ -290,13 +290,12 @@ struct MeetingSummary: Sendable {
             try LibraryWriter.write(library.location, path: path, text: self.file(title, body: body(path)), expected: text)
             return path
         }
-        for number in 1...50 {
-            let path = folder + "/" + stem + (number == 1 ? "" : "_\(number)") + ".md"
+        for path in DistinctName.candidates(folder + "/" + stem, time: now, identity: UUID().uuidString) {
             guard !LibraryWriter.occupied(library.location, path) else { continue }
             try LibraryWriter.write(library.location, path: path, text: file(title, body: body(path)))
             return path
         }
-        throw LibraryWriter.Failure("这场会议已有太多份大会总结，请先整理。")
+        throw DistinctName.taken()
     }
 }
 

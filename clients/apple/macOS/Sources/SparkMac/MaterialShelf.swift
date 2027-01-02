@@ -107,14 +107,17 @@ struct MaterialShelf: MaterialLibrary {
             \(result.markdown)
 
             """
-        let end = "_" + id.prefix(8) + ".md"
         let stem = LibraryWriter.datedArchiveStem(title, day: LibraryWriter.dayStamp(date), category: "报告")
-        let path = library.prefix + "报告/专题研究/" + Subscription.fitArchiveName(stem, bytes: 255 - end.utf8.count) + end
-        if try !LibraryWriter.write(library.location, path: path, text: text, deduplicate: true) {
-            // Somebody else's file by chance, or the first attempt.
-            guard MarkdownIdentity(try LibraryWriter.latest(library.location, path: path)).id == id else { throw LibraryIssue.changed }
+        let folder = library.prefix + "报告/专题研究/"
+        // One written by an earlier build, with a piece of its number in the name.
+        let former = folder + Subscription.fitArchiveName(stem, bytes: 243) + "_" + id.prefix(8) + ".md"
+        if (try? MarkdownIdentity(LibraryWriter.latest(library.location, path: former)).id) == id { return id }
+        for path in DistinctName.candidates(folder + stem, time: date, identity: id) {
+            if try LibraryWriter.write(library.location, path: path, text: text, deduplicate: true) { return id }
+            // The first attempt got through, or somebody else's file has the name.
+            if (try? MarkdownIdentity(LibraryWriter.latest(library.location, path: path)).id) == id { return id }
         }
-        return id
+        throw DistinctName.taken()
     }
 }
 
