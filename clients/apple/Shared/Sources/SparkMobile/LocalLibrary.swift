@@ -1363,7 +1363,7 @@ public actor LocalLibrary {
         if let there {
             let facts: [String: Any?] = ["owner": there.owner, "shared": there.shared, "category": there.category, "source": there.source, "summary": there.summary,
                                          "author": there.author, "published": there.published, "link": there.link, "away": there.away?.rawValue, "size": there.size,
-                                         "track": there.track, "number": there.number, "seconds": there.seconds]
+                                         "track": there.track, "number": there.number, "seconds": there.seconds, "overview": there.overview]
             return ["kind": there.kind.rawValue, "id": there.id, "title": there.title, "rev": there.rev, "updated": there.updated]
                 .merging(facts.compactMapValues { $0 }) { $1 }.merging(choices) { $1 }
         }
@@ -1375,8 +1375,10 @@ public actor LocalLibrary {
         }
         let facts: [String: Any?] = ["author": entry.author, "published": entry.published, "link": entry.link,
                                      "track": entry.track, "number": entry.number, "seconds": entry.seconds]
+        // A page about a programme or a meeting says so, as the row of a service does: 「今天」 leaves it out.
+        let isAbout = entry.role == MeetingRole.overview.rawValue || entry.role == MeetingRole.theme.rawValue && entry.category == "播客"
         return ["kind": "doc", "id": entry.id, "title": entry.title, "rev": entry.rev, "updated": entry.updated, "owner": member, "shared": false,
-                "category": entry.category, "source": entry.source, "summary": summary].merging(choices) { $1 }.merging(facts.compactMapValues { $0 }) { $1 }
+                "category": entry.category, "source": entry.source, "summary": summary].merging(isAbout ? ["overview": true] : [:]) { $1 }.merging(choices) { $1 }.merging(facts.compactMapValues { $0 }) { $1 }
     }
 
     var present: [Entry] { alone.present(by: .newest) }

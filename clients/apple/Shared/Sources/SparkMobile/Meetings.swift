@@ -132,6 +132,12 @@ public enum Gatherings {
             || (!name.isEmpty && heading == name + "总结")
     }
 
+    /// The part that a page a service wrote has in its group. One of a theme is not that of the whole programme or meeting.
+    static func written(_ item: ShelfItem) -> MeetingRole? {
+        guard item.overview == true else { return nil }
+        return item.title != item.source && !item.title.hasPrefix("大会总结") ? .theme : .overview
+    }
+
     public static func remoteSummary(_ item: ShelfItem) -> Bool {
         if item.overview == true { return true }
         guard let category = item.category, category == "播客" || category == "会议" else { return false }

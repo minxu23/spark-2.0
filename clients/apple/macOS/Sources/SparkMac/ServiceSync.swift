@@ -193,9 +193,13 @@ import SparkCore
         let title = plan.title.components(separatedBy:.newlines).joined(separator:" ")
         let encoded = String(decoding:try JSONEncoder().encode(title),as:UTF8.self)
         // A summary keeps what it is, so that no list of episodes or of what is new takes it.
-        let digest = plan.digest.flatMap { $0.materialClass == nil ? nil : $0 }
-        let what = digest.map { "kind: \($0.category)\nsource: \($0.source.components(separatedBy:.newlines).joined(separator:" "))\n资料分类: \($0.materialClass ?? "")" }
-            ?? "kind: 随手记\nsource: \(link.name)"
+        var what = "kind: 随手记\nsource: \(link.name)"
+        if let about = plan.digest, let materialClass = about.materialClass {
+            // Quoted for Obsidian. The library takes the quotes off and undoes no escapes, so a name that needs one stays bare.
+            let name = about.source.components(separatedBy:.newlines).joined(separator:" ")
+            let source = name.contains("\"") || name.contains("\\") ? name : "\"" + name + "\""
+            what = "kind: \(about.category)\nsource: \(source)\n资料分类: \(materialClass)"
+        }
         return """
         ---
         title: \(encoded)

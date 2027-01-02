@@ -76,17 +76,24 @@ struct ServiceConnectionTests {
         let library = try await LocalLibrary.load(LocalLibrary.scan(root))
         let sync = ServiceSync(link:.init(api:api,info:info),library:library,book:SyncReceipts(nil))
         var paths: [String] = []
-        for (id, kind, category, source) in [("s","show","播客","示例节目"), ("m","meeting","会议","示例大会"), ("t","topic","播客","示例节目")] {
+        for (id, kind, category, source) in [("s","show","播客","示例节目"), ("m","meeting","会议","示例大会"), ("t","topic","播客","示例节目: 第\\\"二\\\"季 #1")] {
             let wire = #"{"id":"\#(id)","owner":"owner","title":"标题\#(id)","rev":1,"body":"合成正文","archived":false,"digest":{"kind":"\#(kind)","category":"\#(category)","source":"\#(source)"}}"#
             let doc = try JSONDecoder().decode(ServiceConnection.Document.self, from: Data(wire.utf8))
             paths.append(try sync.accept(doc).path)
         }
         #expect(paths.map { ($0 as NSString).deletingLastPathComponent } ==
-                ["播客/示例节目", "会议/示例大会", "播客/示例节目"].map { library.prefix + $0 })
+                ["播客/示例节目", "会议/示例大会", "笔记/服务同步"].map { library.prefix + $0 })
         let loaded = try await LocalLibrary.load(LocalLibrary.scan(root))
         let saved = paths.compactMap { path in loaded.articles.first { $0.documents.first?.path == path } }
         #expect(saved.count == 3 && saved.allSatisfy(\.isAbout))
         #expect(saved.map(\.isShowSummary) == [true, false, false] && saved[1].isMeetingSummary && saved[2].isRoundup)
+        #expect(saved.map(\.source) == ["示例节目", "示例大会", "示例节目: 第\"二\"季 #1"])
+        // A later text of the same page takes the place of the one before it.
+        let second = ServiceConnection.Document(id:"s",owner:info.member,title:"标题s",rev:2,body:"新的正文",archived:false,
+                                                digest:.init(kind:"show",category:"播客",source:"示例节目"))
+        #expect(try sync.accept(second).path == paths[0])
+        let folder = root.folder.appending(path:(paths[0] as NSString).deletingLastPathComponent)
+        #expect(try FileManager.default.contentsOfDirectory(atPath:folder.path).filter { $0.hasSuffix(".md") }.count == 1)
     }
 
     @MainActor @Test func existingFilesCannotClaimOrOverwriteNamedCopy() async throws {
