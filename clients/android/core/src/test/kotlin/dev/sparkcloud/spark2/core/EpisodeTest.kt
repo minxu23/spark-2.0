@@ -298,6 +298,45 @@ class EpisodeTest {
         assertEquals(Episodes.Job.Step.DONE, session.work.job(second)!!.step)
     }
 
+    @Test fun aRefusalOfYouTubeHoldsEveryVideoAndNothingElse() = runTest {
+        web[PLAYER] = """{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you’re not a bot"}}"""
+        web["https://example.com/1.srt"] = "1\n00:00:01,000 --> 00:00:05,000\n${SPOKEN.repeat(20)}\n"
+        val session = session()
+        session.choose()
+        val first = session.collected()
+        val second = session.library!!.collect(Clip("https://www.youtube.com/watch?v=bbbbbbbbbbb", address = "https://www.youtube.com/watch?v=bbbbbbbbbbb"))
+        val third = session.podcast(transcript = "https://example.com/1.srt")
+        session.work.start(first, "一")
+        session.work.start(second, "二")
+        session.work.start(third, "三")
+        session.work.finished()
+        fun asked() = headers.count { "X-YouTube-Client-Name" in it }
+        // Three programs asked about one video, and none about the other. The podcast did not wait.
+        assertEquals(3, asked())
+        assertTrue(session.work.job(first)!!.awaitsYouTube && session.work.job(second)!!.awaitsYouTube)
+        assertEquals(Episodes.Job.Step.DONE, session.work.job(third)!!.step)
+        session.work.resume()
+        session.work.finished()
+        assertEquals(3, asked())
+        val until = session.work.state.value.youtube!!.until
+        session.work.retryYouTube()
+        runCurrent()
+        session.work.finished()
+        assertEquals(6, asked())
+        assertTrue(session.work.state.value.youtube!!.until >= until + 900)
+        session.work.stopYouTube()
+        session.work.resume()
+        session.work.finished()
+        assertEquals(6, asked())
+        offerCaptions()
+        session.work.retryYouTube()
+        runCurrent()
+        session.work.finished()
+        assertNull(session.work.state.value.youtube)
+        assertEquals(Episodes.Job.Step.DONE, session.work.job(first)!!.step)
+        assertEquals(Episodes.Job.Step.DONE, session.work.job(second)!!.step)
+    }
+
     @Test fun aNewEpisodeWaitsForItsTranscript() = runTest {
         broken["https://example.com/1.srt"] = WebLoader.Refused(503)
         val session = session()

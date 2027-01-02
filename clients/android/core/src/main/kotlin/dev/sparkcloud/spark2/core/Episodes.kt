@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -66,6 +67,8 @@ class Episodes internal constructor(
         /** It has its place among the automatic work of a day. */
         internal val isCounted: Boolean = false,
         val changed: Long = 0,
+        /** Its captions have to come from YouTube, which refuses for now. */
+        internal val youtube: Boolean = false,
     ) {
         @Serializable
         enum class Step {
@@ -78,6 +81,7 @@ class Episodes internal constructor(
         /** Its audio is what counts, and the person may want another language. */
         val isHeard get() = listens != null
         val isOpen get() = step == Step.WAITING || step == Step.RUNNING
+        val awaitsYouTube get() = youtube && step == Step.WAITING
         val isBrief get() = briefSince != null
         /** It writes an article of its own, which is not there before. */
         internal val makes get() = review != null || isBrief
@@ -96,7 +100,10 @@ class Episodes internal constructor(
         val problem: String? = null,
         /** So many questions of the person wait for an answer. */
         val asking: Int = 0,
+        /** YouTube refused, and what needs it waits together. */
+        val youtube: YouTubePause? = null,
     ) {
+        val isHeldByYouTube get() = youtube != null && jobs.any { it.awaitsYouTube }
         val running get() = jobs.firstOrNull { it.step == Job.Step.RUNNING }
         val open get() = jobs.filter { it.isOpen }
         /** Something was sent, or will be, and its answer is waited for. */
@@ -147,7 +154,8 @@ class Episodes internal constructor(
                         /** When the automatic work of the last day began. */ val spent: List<Long> = emptyList(),
                         /** When the last brief was begun. */ val briefed: Long? = null,
                         /** Where the days begin that no brief was written of yet. */ val owed: Long? = null,
-                        /** Where the days of the last brief began, also after it left the list. */ val covered: Long? = null)
+                        /** Where the days of the last brief began, also after it left the list. */ val covered: Long? = null,
+                        val youtube: YouTubePause? = null)
 
     /** What came of the work, and whether everything that was paid for is in the article now. */
     private class Outcome(val words: String, val isWhole: Boolean)
@@ -196,13 +204,14 @@ class Episodes internal constructor(
         briefed = saved.briefed
         owed = saved.owed
         covered = saved.covered
-        _state.update { it.copy(problem = null, halt = saved.halt, jobs = saved.jobs.map { job ->
+        _state.update { it.copy(problem = null, halt = saved.halt, youtube = saved.youtube, jobs = saved.jobs.map { job ->
             if (job.step != Job.Step.RUNNING) job
             // Otherwise a file that ends the app would end it again at every start.
             else if (job.begun >= 3) job.copy(step = Job.Step.FAILED, words = "做这一篇时 Spark 连续3次意外关闭，先不再试。", begun = 0)
             else job.copy(step = Job.Step.WAITING, words = "上次被打断，接着做")
         }) }
         loaded = true
+        setAlarm()
         if (now.jobs.none { it.isHeard }) listener?.forget()
         if (!assistant.state.value.isAutomatic) dropAutomatic { true }
         // The app may have ended before a report that was stopped was thrown away.
@@ -215,7 +224,7 @@ class Episodes internal constructor(
 
     private suspend fun store(): Boolean {
         if (!loaded) return false
-        val text = json.encodeToString(Saved(now.jobs, now.halt, lacking, spent, briefed, owed, covered))
+        val text = json.encodeToString(Saved(now.jobs, now.halt, lacking, spent, briefed, owed, covered, now.youtube))
         val isKept = withContext(NonCancellable + Dispatchers.IO) {
             try {
                 library.root.makeFolder()
@@ -386,7 +395,64 @@ class Episodes internal constructor(
     /** Whatever was asked for by hand stays. */
     private fun dropAutomatic(matches: (String) -> Boolean) = now.jobs.filter { it.isAutomatic && it.isOpen && matches(it.id) }.forEach { remove(it.id) }
 
+    // YouTube
+
+    /** Tries again when the pause is over, while Spark is running. */
+    private var alarm: Work? = null
+
+    /** The person does not want to wait. Should YouTube refuse again, the next pause is still longer. */
+    fun retryYouTube() {
+        val pause = now.youtube ?: return
+        alarm?.cancel()
+        _state.update { it.copy(youtube = pause.copy(isStopped = false, until = session.now())) }
+        tellHeld()
+        wish()
+        session.work { resume() }
+    }
+
+    /** No further try until the person asks. What waits stays on the list. */
+    fun stopYouTube() {
+        val pause = now.youtube ?: return
+        alarm?.cancel()
+        _state.update { it.copy(youtube = pause.copy(isStopped = true)) }
+        tellHeld()
+    }
+
+    private fun holds(job: Job) = job.youtube && job.listens == null && now.youtube?.holds(session.now()) == true
+
+    private fun refused(blocked: Captions.Blocked) {
+        _state.update { it.copy(youtube = YouTubePause.after(it.youtube, blocked.isLimited, session.now())) }
+        tellHeld()
+        setAlarm()
+    }
+
+    /** YouTube answers again. */
+    private fun answeredYouTube() {
+        if (now.youtube == null) return
+        alarm?.cancel()
+        _state.update { state -> state.copy(youtube = null, jobs = state.jobs.map { if (!it.youtube) it else it.copy(youtube = false, words = if (it.step == Job.Step.WAITING) QUEUED else it.words) }) }
+        write()
+    }
+
+    private fun tellHeld() {
+        val words = now.youtube?.words(session.now()) ?: return
+        set(now.jobs.map { if (it.awaitsYouTube) it.copy(words = words) else it })
+    }
+
+    private fun setAlarm() {
+        alarm?.cancel()
+        val pause = now.youtube ?: return
+        val seconds = pause.until - session.now()
+        if (pause.isStopped || seconds <= 0) return
+        alarm = session.scope.launch {
+            delay(seconds * 1000)
+            tellHeld()
+            resume()
+        }
+    }
+
     fun retry(id: String) {
+        if (job(id)?.awaitsYouTube == true) return retryYouTube()
         change(id) { it.copy(step = Job.Step.WAITING, words = QUEUED, isWordless = false, isAutomatic = false, broken = 0, paid = 0) }
         wish()
         session.work { resume() }
@@ -425,7 +491,7 @@ class Episodes internal constructor(
         if (!open()) return
         assistant.reload()
         if (work != null) { again = true; return }
-        if (now.halt != null && !wished || now.jobs.none { it.step == Job.Step.WAITING }) return
+        if (now.halt != null && !wished || now.jobs.none { it.step == Job.Step.WAITING && !holds(it) }) return
         wished = false
         pausing = false
         // It begins also when the app ends at once, or the work would never be taken away.
@@ -457,7 +523,7 @@ class Episodes internal constructor(
         var failures = 0
         val later = mutableSetOf<String>()
         while (!pausing) {
-            val waiting = now.jobs.filter { it.step == Job.Step.WAITING && it.wish !in later && (now.halt == null || !it.isAutomatic) }
+            val waiting = now.jobs.filter { it.step == Job.Step.WAITING && it.wish !in later && !holds(it) && (now.halt == null || !it.isAutomatic) }
             // The person's own wishes go first.
             val next = waiting.firstOrNull { !it.isAutomatic } ?: waiting.firstOrNull() ?: return
             val id = next.id
@@ -527,9 +593,9 @@ class Episodes internal constructor(
             }
             if (error is Gone) { change(id) { it.copy(step = Job.Step.DONE, words = "这篇已经不在资料库里") }; continue }
             if (error is Captions.Blocked) {
-                // Nobody can do anything about it now, and it says nothing about the others.
+                // It waits with all the others that need YouTube. The rest goes on.
                 later += next.wish
-                wait(message(error))
+                wait(now.youtube?.words(session.now()) ?: message(error)) { it.copy(youtube = true) }
                 continue
             }
             if (error is Delayed) {
@@ -617,10 +683,21 @@ class Episodes internal constructor(
             }
         }
         if (material.video != null) {
-            step(id, "正在取字幕")
-            try { Captions(load).read(material.video).let { if (it.hasCaptions) return keep(it.words, id) } } catch (problem: Exception) {
-                if (interruption(problem) != null || problem is Gone) throw problem
-                refusal = problem
+            val pause = now.youtube
+            if (pause != null && pause.holds(session.now())) {
+                // Not one request until the pause is over.
+                refusal = Captions.Blocked(pause.isLimited)
+            } else {
+                step(id, "正在取字幕")
+                try {
+                    val found = Captions(load).read(material.video)
+                    answeredYouTube()
+                    if (found.hasCaptions) return keep(found.words, id)
+                } catch (problem: Exception) {
+                    if (problem is Captions.Blocked) refused(problem)
+                    if (interruption(problem) != null || problem is Gone) throw problem
+                    refusal = problem
+                }
             }
         }
         if (refusal is Captions.Blocked) throw refusal

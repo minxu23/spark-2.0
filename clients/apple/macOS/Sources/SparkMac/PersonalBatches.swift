@@ -172,7 +172,15 @@ struct BatchLedger: Codable, Equatable {
     @ObservationIgnored private var location: LibraryLocation?
     @ObservationIgnored private var sleeper: Swift.Task<Void, Never>?
     @ObservationIgnored private var current: (request: String, work: Swift.Task<Outcome, Never>)?
-    @ObservationIgnored private var youtubeRests = Date.distantPast
+    /// When videos are tried again. Each refusal in a row rests longer, as on the phone.
+    private(set) var youtubeRests = Date.distantPast
+    @ObservationIgnored private var refusals = 0
+
+    /// The person does not want to wait. A further refusal still rests longer.
+    func retryYouTube(_ location: LibraryLocation) {
+        youtubeRests = .distantPast
+        wake(location)
+    }
 
     init(_ store: PersonalStore, conditions: @escaping Conditions, perform: @escaping Perform,
          wrote: @escaping @MainActor (LibraryLocation) -> Void = { _ in }, pause: Duration = .seconds(60)) throws {
@@ -282,9 +290,12 @@ struct BatchLedger: Codable, Equatable {
                 await rest(pause)
                 continue
             case .youtube:
-                youtubeRests = Date() + pause * 30
+                refusals += 1
+                // A quarter of an hour, then twice as long each time, up to four hours.
+                youtubeRests = Date() + pause * Double(15 << min(refusals - 1, 4))
                 continue
             }
+            if case .done = outcome, next.item.video != nil { refusals = 0 }
             wrote(location)
         }
     }
