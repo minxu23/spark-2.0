@@ -93,7 +93,9 @@ private struct BatchHandoffSheet: View {
                 EmptyView()
             } else if let offer {
                 if let terms = offer.terms {
-                    if terms.paid, let model = terms.model {
+                    if processes, !terms.summarizes {
+                        Text(noModel).foregroundStyle(Color.tone(.warm))
+                    } else if terms.paid, let model = terms.model {
                         if processes { LabeledContent("整理模型", value: model) }
                         Text(simplified: processes ? "翻译和小结用上面的模型，费用由模型服务商向你收取。" : "只收录文字稿，不调用你付费的模型。")
                             .foregroundStyle(Color.tone(.muted))
@@ -115,7 +117,7 @@ private struct BatchHandoffSheet: View {
         }
         Section {
             Button(processes ? "交给服务收录并整理" : "交给服务收录") { hand(connection) }
-                .disabled(videos.isEmpty || offer == nil || offer?.isCurrent == true && offer?.terms == nil)
+                .disabled(videos.isEmpty || offer == nil || offer?.isCurrent == true && offer?.terms == nil || processes && offer?.terms?.summarizes == false)
         } footer: { FormWords("只取字幕，不下载音频转写。进度和结果在「任务中心」里看。") }
     }
 
@@ -123,7 +125,9 @@ private struct BatchHandoffSheet: View {
         let queue = session.serviceBatches
         do {
             let added = try queue.add(videos, request.action, over: connection, agreed: offer?.terms)
-            handed(added == 0 ? "这些已经交过了，进度在「任务中心」" : "\(added) 项已排队交给\(connection.service.title)，进度在「任务中心」")
+            let skipped = videos.count - added
+            let note = skipped > 0 ? "\(skipped) 项之前交过，没有重复交；缺小结的可以在任务中心补写。" : ""
+            handed(added == 0 ? note : "\(added) 项已排队交给\(connection.service.title)，进度在「任务中心」。" + note)
         } catch {
             problem = "没有存下，请检查储存空间后重试。"
             return
@@ -221,6 +225,8 @@ struct BatchQueueSection: View {
     }
 }
 
+private let noModel = "这台服务上还没有选整理模型，只能取文字稿。请先在网页版的模型设置里选好，再回来交。"
+
 /// What of the batches for this service has not reached it, on the page of its tasks.
 struct ServiceBatchSection: View {
     let connection: Connection
@@ -239,9 +245,12 @@ struct ServiceBatchSection: View {
             VStack(alignment: .leading, spacing: 8) {
                 if !waiting.isEmpty {
                     Text(simplified: "\(waiting.count) 项在这台设备上等待交出")
+                    if waiting.contains(where: { $0.state == .asked }) {
+                        Text("其中有的发出后没收到答复，服务可能已经收下。移除后不再核对。").foregroundStyle(Color.tone(.muted))
+                    }
                     HStack(spacing: 24) {
                         Button("现在交出") { Task { await queue.run(connection) } }
-                        Button("移除排队的", role: .destructive) { try? queue.remove(connection, [.queued]) }
+                        Button("移除排队的", role: .destructive) { try? queue.remove(connection, [.queued, .asked]) }
                     }
                 }
                 if !held.isEmpty {
@@ -263,14 +272,16 @@ struct ServiceBatchSection: View {
             .font(.callout)
             .disabled(queue.isSending)
             .confirmationDialog("重新交出？", isPresented: $isAsking, titleVisibility: .visible) {
-                if let asking {
+                if let asking, asking.summarizes || held.contains(where: { $0.action == .collect }) {
                     Button("交给\(connection.service.title)") {
                         try? queue.confirm(connection, agreed: asking)
                         Task { await queue.run(connection) }
                     }
                 }
             } message: {
-                if let model = asking?.model {
+                if asking?.summarizes == false {
+                    Text(noModel)
+                } else if let model = asking?.model {
                     Text(simplified: "整理模型：\(model)，整理的费用由模型服务商向你收取。")
                 } else {
                     Text("由这台服务按它自己的设置处理，不另外产生模型费用。")

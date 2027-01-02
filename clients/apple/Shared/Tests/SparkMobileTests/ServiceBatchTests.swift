@@ -98,6 +98,24 @@ import Testing
         #expect(await submitted().count == 1)
     }
 
+    @Test func withoutAChosenModelNothingIsPromisedAsSummedUp() throws {
+        let offer = try JSONDecoder().decode(WritingClient.EpisodeOffer.self, from: Data(#"{"video":"aaaaaaaaaaa","result":"private","allowAudio":false,"paidModel":false,"modelCost":0,"audioUploadBytes":0,"remaining":5}"#.utf8))
+        #expect(ServiceOutbox.Terms(offer, ownModels: true)?.summarizes == false)
+        #expect(ServiceOutbox.Terms(offer, ownModels: false)?.summarizes == true)
+    }
+
+    @Test func aFullAccountKeepsTheWholeBatch() async throws {
+        let connection = try await connection(), queue = ServiceBatches(folder: folder)
+        await charge("some/model")
+        try _ = queue.add(videos("ab"), .collect, over: connection, agreed: agreed)
+        await service.set { $0.refusals["submit"] = (413, "storage_limit") }
+        await queue.run(connection)
+        #expect(queue.outbox.items.map(\.state) == [.queued, .queued] && queue.problem != nil)
+        // Asked to be summed up before it left: the same video is upgraded, not dropped.
+        #expect(try queue.add(videos("a"), .process, over: connection, agreed: agreed) == 1)
+        #expect(queue.outbox.items.count == 2 && queue.outbox.items.last?.action == .process)
+    }
+
     @Test func anotherAccountOrAServiceWithoutEpisodesReceivesNothing() async throws {
         let first = try await connection(), queue = ServiceBatches(folder: folder)
         await charge("some/model")

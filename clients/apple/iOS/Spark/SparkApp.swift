@@ -45,7 +45,8 @@ import SwiftUI
                         session.mac?.resume()
                         guard !session.isOffline else { continue }
                         session.reconnect()
-                        await session.runServiceBatches()
+                        // On its own, so that a long queue holds nothing else up.
+                        Task { await session.runServiceBatches() }
                         session.episodes?.resume()
                         await session.local?.clipper?.run()
                         await session.librarySync?.resume()
@@ -70,6 +71,8 @@ import SwiftUI
                         Task {
                             await session.connection?.sync.resume()
                             await session.librarySync?.resume()
+                        }
+                        Task {
                             await session.runServiceBatches()
                         }
                         // Pages that waited for a network.

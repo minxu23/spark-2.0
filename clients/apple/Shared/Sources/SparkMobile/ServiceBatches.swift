@@ -16,10 +16,12 @@ public struct ServiceOutbox: Codable, Sendable, Equatable {
         public let paid: Bool
         /// The model the person chose and pays for. Nil where the service uses its own.
         public let model: String?
-        public init(paid: Bool, model: String?) { (self.paid, self.model) = (paid, model) }
-        public init?(_ offer: WritingClient.EpisodeOffer) {
+        /// False where members choose their own model and none is chosen: only the transcript would be made.
+        public let summarizes: Bool
+        public init(paid: Bool, model: String?, summarizes: Bool = true) { (self.paid, self.model, self.summarizes) = (paid, model, summarizes) }
+        public init?(_ offer: WritingClient.EpisodeOffer, ownModels: Bool) {
             guard offer.isAcceptable else { return nil }
-            self.init(paid: offer.paidModel, model: offer.ownModel)
+            self.init(paid: offer.paidModel, model: offer.ownModel, summarizes: offer.paidModel || !ownModels)
         }
     }
 
@@ -60,7 +62,8 @@ public struct ServiceOutbox: Codable, Sendable, Equatable {
     /// Returns how many were added. One that is already waiting or handed over is not asked for twice.
     @discardableResult
     public mutating func add(_ chosen: [BatchTask.Item], _ action: BatchTask.Action, to owner: Owner, agreed terms: Terms?) -> Int {
-        var known = Set(items(of: owner).filter { $0.state != .failed }.map(\.video))
+        // One that was only to be collected, and has not left yet, can still be asked to be summed up.
+        var known = Set(items(of: owner).filter { $0.state != .failed && !(action == .process && $0.action == .collect && $0.state == .queued) }.map(\.video))
         var added = 0
         for one in chosen {
             guard let video = one.video, known.insert(video).inserted else { continue }
@@ -89,7 +92,7 @@ public struct ServiceOutbox: Codable, Sendable, Equatable {
 
     /// Only those that are known not to be stored are held, so they keep their names.
     public mutating func confirm(_ owner: Owner, agreed terms: Terms) {
-        for index in items.indices where items[index].owner == owner && items[index].state == .held {
+        for index in items.indices where items[index].owner == owner && items[index].state == .held && (terms.summarizes || items[index].action == .collect) {
             (items[index].terms, items[index].state, items[index].note) = (terms, .queued, nil)
         }
     }
@@ -146,7 +149,7 @@ public final class ServiceBatches {
         let owner = Self.owner(of: connection)
         do {
             let offer = try await connection.offer(video, allowAudio: false)
-            guard let terms = ServiceOutbox.Terms(offer) else { return (nil, nil, true, "这台服务的处理条件，手机上不能确认。") }
+            guard let terms = ServiceOutbox.Terms(offer, ownModels: connection.info.articleEdition == true) else { return (nil, nil, true, "这台服务的处理条件，手机上不能确认。") }
             try? change { $0.see(terms, of: owner) }
             return (terms, offer.remaining, true, nil)
         } catch {
@@ -181,9 +184,12 @@ public final class ServiceBatches {
         let now = await conditions(connection, video: first.video)
         guard now.isCurrent, let current = now.terms else { problem = now.problem; return }
         do {
-            try change { $0.hold(owner, unless: current) }
-            for item in outbox.due(owner) {
-                guard !connection.ended else { return }
+            // One pass over each item. Those added while a round is under way are taken along.
+            var tried = Set<String>()
+            while true {
+                try change { $0.hold(owner, unless: current) }
+                guard let item = outbox.due(owner).first(where: { !tried.contains($0.id) }), !connection.ended else { return }
+                tried.insert(item.id)
                 let isFirst = item.state == .queued
                 // Written down first. If the app ends now, the next round repeats this very request.
                 try change { $0.update(item.id) { $0.state = .asked } }
@@ -214,7 +220,8 @@ public final class ServiceBatches {
         switch error as? ReadingProblem {
         case .refused(409, "terms_changed"), .refused(409, "episode_terms_changed"):
             try change { $0.update(item.id) { ($0.state, $0.note) = (.held, refusal) } }
-        case .refused(let status, _) where status != 429 && status != 503 && status != 403:
+        // Refusals that are about this one video. Those about the account or the service end the round.
+        case .refused(let status, _) where ![403, 404, 413, 429, 503].contains(status):
             try change { $0.update(item.id) { ($0.state, $0.note) = (.failed, refusal) } }
             return false
         default:
