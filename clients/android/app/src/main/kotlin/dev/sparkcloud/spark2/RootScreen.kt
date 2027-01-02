@@ -4,6 +4,8 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 
+import androidx.compose.ui.platform.LocalConfiguration
+import dev.sparkcloud.spark2.core.BatchLimit
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -858,6 +860,8 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
         val crease = crease()
         val shape = shape(maxWidth, maxHeight, crease)
         val isWide = shape == Shape.WIDE
+        val smallest = LocalConfiguration.current.smallestScreenWidthDp
+        session.batchDevice = if (isWide && smallest >= 600) BatchLimit.Device.pad else BatchLimit.Device.phone
         val isRoomy = isWide && maxWidth >= 840.dp
         // Before anything below asks, or the article would be laid out twice.
         if (Snapshot.withoutReadObservation { place.isRoomy != isRoomy || place.shape != shape }) {
@@ -964,6 +968,9 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
             null -> Unit
         }
         PlanQuestion(place.wish)
+        place.wish.batch?.let { request ->
+            BatchHandoff(session, request) { place.wish.batch = null }
+        }
         val step = pairing
         if (step != null) {
             // The system camera can open a link while the page for adding is up.

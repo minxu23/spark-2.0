@@ -9,6 +9,12 @@ import kotlinx.serialization.json.Json
  * Nothing here names an account, because both belong to one person. The words are those of `MacShare.swift`.
  */
 internal object MacShare {
+    const val TASK_CONDITIONS = "task_conditions"
+    const val TASK_SUBMIT = "task_submit"
+    const val TASK_STATUS = "task_status"
+    const val TASK_CANCEL = "task_cancel"
+    const val TASK_RETRY = "task_retry"
+
     /** As large as a file may be on a phone. */
     const val LARGEST = 60L * 1024 * 1024
     /** On a phone that opens to the width of a tablet. */
