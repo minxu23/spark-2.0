@@ -97,7 +97,13 @@ extension MacSync {
         if let same = done.same {
             contents.refused = (contents.refused ?? [:]).merging([entry.id: entry.rev]) { $1 }
             // As collected, or with what a model wrote into it then: nothing that only this copy has.
-            if done.covers == true, entry.rev == 1 || entry.rev == 2 && entry.writer != nil {
+            // A word written beside a shared link stands before it, and stays there when a model writes the summary.
+            // The article of the Mac has none of it.
+            let annotated = entry.feed == nil && entry.link.map { link in
+                let parts = whole.body.components(separatedBy: "原网页：" + link)
+                return parts.count > 1 && !parts[0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            } == true
+            if done.covers == true, !annotated, entry.rev == 1 || entry.rev == 2 && entry.writer != nil {
                 contents.handing = (contents.handing ?? [:]).merging([entry.id: same]) { $1 }
             } else {
                 contents.merged = (contents.merged ?? [:]).merging([entry.id: entry.rev]) { $1 }
