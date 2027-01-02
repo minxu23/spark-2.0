@@ -66,7 +66,7 @@ fun ServiceTasksScreen(service: Connection, place: Place) {
             item { ServiceBatchSection(service) }
             item {
                 Meta("${service.service.title} · 最近 100 个任务")
-                LazyRow {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     itemsIndexed(listOf("全部", "未完成", "失败或取消", "完成")) { i, label ->
                         PlainButton(if (filter == i) "✓ $label" else label) { filter = i }
                     }

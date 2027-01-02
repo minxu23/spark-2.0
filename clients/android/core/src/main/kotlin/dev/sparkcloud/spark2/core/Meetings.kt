@@ -166,7 +166,7 @@ object Gatherings {
                 val role = when {
                     meetings && piece.role != null -> piece.role
                     piece.isSummary || meetings && piece.item.title.startsWith("大会总结") -> MeetingRole.OVERVIEW
-                    piece.isRoundup && !meetings -> MeetingRole.THEME
+                    !meetings && (piece.role == MeetingRole.THEME || piece.isRoundup) -> MeetingRole.THEME
                     else -> null
                 }
                 val (title, by) = if (meetings && role == null) said(piece.item.title) else piece.item.title to ""
