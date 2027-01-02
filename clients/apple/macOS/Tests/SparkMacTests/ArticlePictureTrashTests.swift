@@ -1,4 +1,5 @@
 import Foundation
+import SparkMobile
 import Testing
 @testable import SparkMac
 
@@ -31,8 +32,10 @@ struct ArticlePictureTrashTests {
         let file = location.folder.appendingPathComponent("剪藏/attachments/ad.png")
         #expect(!FileManager.default.fileExists(atPath: file.path) && removed.file != nil)
         #expect(!removed.after.contains("ad.png") && removed.after.contains("==重要==") && removed.after.contains("shared.png"))
+        #expect(RemovedPictures.own(in: location.folder).count == 1)
         #expect(try ArticlePictureTrash.restore(removed))
         #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(RemovedPictures.own(in: location.folder).isEmpty)
         #expect(try LibraryWriter.latest(location, path: "剪藏/甲.md") == original)
     }
 

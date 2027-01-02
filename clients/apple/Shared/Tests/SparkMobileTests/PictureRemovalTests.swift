@@ -46,6 +46,29 @@ struct PictureRemovalTests {
         #expect(await library.isHeldBack("picture") == false)
     }
 
+    @Test func aPictureThatWasTakenOutDoesNotComeInAgain() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "spark-picture-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LocalLibrary(root), data = Data("图".utf8), digest = SparkTransport.fingerprint(data)
+        let entry = LocalLibrary.Entry(id: "picture", title: "题", rev: 1, created: 100, updated: 200, category: "剪藏",
+                                       files: [.init(name: "a.png", digest: digest, size: data.count)])
+        try await library.create(entry, body: "![](attachments/a.png)\n\n正文", files: [data])
+        let removed = try #require(try await library.removePicture("picture", "attachments/a.png"))
+        #expect(RemovedPictures.known(in: root) == [digest])
+
+        var item = InboxItem(title: "另一篇", address: "https://news.example.com/b", text: "![](图片-1.png)\n\n正文",
+                             files: [.init(name: "图片-1.png", digest: digest, size: data.count)])
+        item.placedPictures = ["图片-1.png"]
+        let id = try await library.collect(item, files: [data])
+        #expect(try await library.entry(id)?.files.isEmpty == true)
+        #expect(try await library.whole(id)?.body.contains("图片-1.png") == false)
+
+        _ = try await library.restorePicture(removed)
+        #expect(RemovedPictures.known(in: root).isEmpty)
+        RemovedPictures.keepMac([digest], in: root)
+        #expect(RemovedPictures.known(in: root) == [digest])
+    }
+
     @Test func theLibraryOfThePhoneTakesItAndGivesItBack() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "spark-picture-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

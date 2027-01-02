@@ -110,6 +110,8 @@ public enum MacShare {
         /// Articles that were deleted on the Mac.
         public var gone: [String]?
         public var supportsReading: Bool?
+        /// Pictures that were taken out on the Mac. What a device collects comes without them.
+        public var dropped: [String]?
 
         public init(library: String, name: String, stamp: String, items: [Row]? = nil, gone: [String]? = nil, supportsReading: Bool? = nil) {
             self.supportsReading = supportsReading

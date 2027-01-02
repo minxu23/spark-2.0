@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SparkCore
 import SparkMobile
 import SwiftUI
 
@@ -11,6 +12,8 @@ struct ArticlePictureTrash {
         let articleID, path, before, after: String
         /// Where the file was and where it lies now.
         var file: (was: URL, now: URL)?
+        /// What the list of unwanted pictures did not know before.
+        var recorded = [String]()
     }
 
     static func system(_ file: URL) throws -> URL {
@@ -27,20 +30,31 @@ struct ArticlePictureTrash {
         try LibraryWriter.write(location, path: path, text: text, expected: original)
         var removed = Removed(location: location, articleID: articleID, path: path, before: original,
                               after: try LibraryWriter.latest(location, path: path))
+        removed.recorded = record(target, path: path, location: location)
         // A file that cannot be moved stays, which loses nothing. Data cleanup finds it later.
         guard let file = unused(target, path: path, location: location), let trashed = try? discard(file) else { return removed }
         removed.file = (file, trashed)
         return removed
     }
 
+    /// So that the same picture is not collected again. Before the file goes, because its contents tell it apart.
+    @discardableResult static func record(_ target: String, path: String, location: LibraryLocation) -> [String] {
+        guard let file = picture(target, path: path, location: location), let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return [] }
+        return RemovedPictures.add([SparkTransport.fingerprint(data)], in: location.folder)
+    }
+
     /// The file of a picture that was taken out, when no text names it any more.
     static func unused(_ target: String, path: String, location: LibraryLocation) -> URL? {
+        guard let file = picture(target, path: path, location: location), !isNamed(file.lastPathComponent, under: location.folder) else { return nil }
+        return file
+    }
+
+    private static func picture(_ target: String, path: String, location: LibraryLocation) -> URL? {
         guard let picture = LibraryAsset.resolve(PictureRemoval.plain(target), from: path) ?? LibraryAsset.resolve(target, from: path),
               LibraryAsset.types[(picture as NSString).pathExtension.lowercased()]?.hasPrefix("image/") == true,
               (try? folder(of: picture, location: location, create: false)) != nil else { return nil }
         let file = location.folder.appendingPathComponent(picture)
-        guard FileManager.default.fileExists(atPath: file.path), !isNamed(file.lastPathComponent, under: location.folder) else { return nil }
-        return file
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
 
     /// Checks the way to a picture as the way to a note is checked, and makes it again when asked.
@@ -91,6 +105,7 @@ struct ArticlePictureTrash {
             try FileManager.default.moveItem(at: file.now, to: file.was)
         }
         try LibraryWriter.write(removed.location, path: removed.path, text: removed.before, expected: removed.after)
+        RemovedPictures.remove(removed.recorded, in: removed.location.folder)
         return true
     }
 }

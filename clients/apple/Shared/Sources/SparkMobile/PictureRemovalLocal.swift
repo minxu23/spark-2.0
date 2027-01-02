@@ -8,6 +8,8 @@ public struct RemovedPicture: Sendable {
     /// The attachment that left the article. Its bytes stay in the folder until it comes back or the article goes.
     let file: LocalLibrary.Entry.File?
     let title: String
+    /// What the list of unwanted pictures did not know before.
+    let recorded: [String]
     public let rev: Int
 }
 
@@ -31,7 +33,8 @@ extension LocalLibrary {
             if let gone { $0.files.removeAll { $0 == gone } }
         }
         heldBack[id] = ContinuousClock.now + holding
-        return RemovedPicture(id: id, before: old, after: new, file: gone, title: changed.title, rev: changed.rev)
+        let recorded = RemovedPictures.add(entry.files.filter { $0.name == name }.map(\.digest), in: root)
+        return RemovedPicture(id: id, before: old, after: new, file: gone, title: changed.title, recorded: recorded, rev: changed.rev)
     }
 
     func isHeldBack(_ id: String) -> Bool { heldBack[id].map { $0 > ContinuousClock.now } == true }
@@ -48,6 +51,7 @@ extension LocalLibrary {
             ($0.updated, $0.summary, $0.request) = (entry.updated, entry.summary, Self.worked(entry))
             if let file = removed.file, !$0.files.contains(where: { $0.name == file.name }) { $0.files.append(file) }
         }
+        RemovedPictures.remove(removed.recorded, in: root)
         return (changed.title, changed.rev)
     }
 }

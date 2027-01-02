@@ -356,6 +356,7 @@ import SparkCore
     }
 
     private func merge(_ list: MacShare.Library, _ client: MacClient) async throws {
+        if let dropped = list.dropped { RemovedPictures.keepMac(dropped, in: library.root) }
         if list.library != contents.library {
             let beganEmpty = try await !library.all().contains { $0.origin == PhoneCopy.origin }
             // Said yes to for another library, whose subscriptions would now be mixed with these.

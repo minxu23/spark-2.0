@@ -246,6 +246,7 @@ extension PersonalCatalog {
             } catch is LibraryWriter.Conflict { return false }
         }
         for one in targets {
+            ArticlePictureTrash.record(one.target, path: one.path, location: location)
             if let file = ArticlePictureTrash.unused(one.target, path: one.path, location: location) { try? discard(file) }
         }
         return true

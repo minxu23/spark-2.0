@@ -1,4 +1,5 @@
 import SparkMobile
+import SparkCore
 import AVFoundation
 import CryptoKit
 import Darwin
@@ -350,7 +351,10 @@ enum OfflineCapture {
     let aliases = PagePictureSource.duplicates(keys: keys, data: assets.mapValues(\.data))
     var names = [String:String]()
     let advertisements = Set(AdPictures.places(in: text, of: origin) { assets[PagePictureSource.key($0)]?.data }.map { PagePictureSource.key($0) })
-    for key in keys where aliases[key] == nil && !advertisements.contains(key) {
+    // What the person took out before does not come again.
+    let unwanted = RemovedPictures.known(in: library.location.folder)
+    let dropped = advertisements.union(assets.filter { unwanted.contains(SparkTransport.fingerprint($0.value.data)) }.keys)
+    for key in keys where aliases[key] == nil && !dropped.contains(key) {
       try Task.checkCancellation()
       guard let asset = assets[key] else {continue}
       do {
@@ -371,7 +375,7 @@ enum OfflineCapture {
       var line = "", standalone: String?, cursor = raw.startIndex
       for (range,key,alt) in references[i] ?? [] {
         // A link around the picture goes with it.
-        if advertisements.contains(key) {
+        if dropped.contains(key) {
           var gone = range
           if raw[..<range.lowerBound].last == "[", let link = raw[range.upperBound...].prefixMatch(of: /\]\((?:<[^<>]*>|[^)\s]*)\)/) {
             gone = raw.index(before: range.lowerBound)..<link.range.upperBound
@@ -392,7 +396,7 @@ enum OfflineCapture {
       if !line.trimmingCharacters(in:.whitespaces).isEmpty { previous = standalone }
       result.append(line)
     }
-    let missing = keys.filter { names[aliases[$0] ?? $0] == nil && !advertisements.contains($0) }.count + omitted.count
+    let missing = keys.filter { names[aliases[$0] ?? $0] == nil && !dropped.contains($0) }.count + omitted.count
     return .init(text: result.joined(separator: "\n"), missing: missing)
   }
 

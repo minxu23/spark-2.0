@@ -199,6 +199,7 @@ actor PersonalCatalog {
         var list = MacShare.Library(library: ledger.library, name: name, stamp: stamp,
                                     items: stamp == since ? nil : rows, gone: stamp == since ? nil : gone)
         list.supportsReading = true
+        list.dropped = RemovedPictures.own(in: location.folder)
         return list
     }
 
