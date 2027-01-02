@@ -26,7 +26,9 @@ import Testing
                 lock.withLock { visits[url.absoluteString, default: 0] += 1 }
                 // A later page of a list is asked for at the same address.
                 let isLater = request.httpBody.map { String(decoding: $0, as: UTF8.self).contains("\"continuation\"") } ?? false
-                guard let page = self[url.absoluteString + (isLater ? "#later" : "")] else { throw FeedSource.Refused(status: 404) }
+                // A page of a list can name more than the continuation of its videos.
+                let isOther = request.httpBody.map { String(decoding: $0, as: UTF8.self).contains("\"section\"") } ?? false
+                guard let page = self[url.absoluteString + (isOther ? "#other" : isLater ? "#later" : "")] else { throw FeedSource.Refused(status: 404) }
                 return .init(Data(try page.get().utf8), url, lasting: lock.withLock { lasting[url.absoluteString] })
             }
         }
@@ -549,7 +551,9 @@ import Testing
         func page(_ numbers: ClosedRange<Int>, more: Bool) -> String {
             var rows = numbers.map { "{\"lockupViewModel\":{\"contentType\":\"LOCKUP_CONTENT_TYPE_VIDEO\",\"contentId\":\"v\($0)\",\"metadata\":{\"lockupMetadataViewModel\":{\"title\":{\"content\":\"v\($0)\"}}}}}" }
             if more { rows.append(#"{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"t"}}}}"#) }
-            return "{\"contents\":[" + rows.joined(separator: ",") + "]}"
+            // The real page also has a continuation for what follows the whole list.
+            let section = #"{"continuationItemViewModel":{"continuationCommand":{"innertubeCommand":{"continuationCommand":{"token":"section"}}}}}"#
+            return "{\"contents\":[{\"contents\":[" + rows.joined(separator: ",") + "]}" + (more ? "," + section : "") + "]}"
         }
         web[browse] = .success(page(1...20, more: true))
         web[browse + "#later"] = .success(page(21...30, more: false))

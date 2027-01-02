@@ -319,11 +319,13 @@ struct FeedSource: Sendable {
             }
             return (value as? [Any])?.lazy.compactMap { token($0) }.first
         }
+        func isVideo(_ value: Any) -> Bool {
+            guard let row = value as? [String: Any] else { return false }
+            return row["lockupViewModel"] != nil || row["playlistVideoRenderer"] != nil
+        }
         func walk(_ value: Any) {
             if let row = value as? [String: Any] {
-                if let more = row["continuationItemRenderer"] ?? row["continuationItemViewModel"] {
-                    next = token(more)
-                } else if let video = row["lockupViewModel"] as? [String: Any], video["contentType"] as? String == "LOCKUP_CONTENT_TYPE_VIDEO",
+                if let video = row["lockupViewModel"] as? [String: Any], video["contentType"] as? String == "LOCKUP_CONTENT_TYPE_VIDEO",
                           let id = video["contentId"] as? String {
                     let words = ((video["metadata"] as? [String: Any])?["lockupMetadataViewModel"] as? [String: Any])?["title"] as? [String: Any]
                     add(id, words?["content"] as? String ?? "")
@@ -333,7 +335,15 @@ struct FeedSource: Sendable {
                 } else {
                     row.values.forEach(walk)
                 }
-            } else { (value as? [Any])?.forEach(walk) }
+            } else if let rows = value as? [Any] {
+                // The next page stands beside the videos. The page as a whole has a continuation of its own.
+                if rows.contains(where: isVideo) {
+                    for case let row as [String: Any] in rows {
+                        if let more = row["continuationItemRenderer"] ?? row["continuationItemViewModel"] { next = token(more) }
+                    }
+                }
+                rows.forEach(walk)
+            }
         }
         var body: [String: Any] = ["browseId": "VL" + id], pages = 0
         repeat {

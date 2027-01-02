@@ -377,6 +377,10 @@ extension Connection {
         public internal(set) var entries: [Entry]
         /// Only the latest could be read.
         public let isPartial: Bool
+
+        public mutating func markCollected(_ ids: Set<Entry.ID>) {
+            for place in entries.indices where ids.contains(entries[place].id) { entries[place].isCollected = true }
+        }
     }
 
     /// Lists all that a source has. Nothing is stored.

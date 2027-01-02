@@ -139,10 +139,7 @@ struct SubscriptionCatalogueView: View {
         Task {
             defer { collecting = false }
             let done = await subscriptions.collect(picks, of: id)
-            if var now = catalogue {
-                for place in now.entries.indices where done.taken.contains(now.entries[place].id) { now.entries[place].isCollected = true }
-                catalogue = now
-            }
+            catalogue?.markCollected(done.taken)
             selected.subtract(done.taken)
             var parts = [done.created > 0 ? t("收进书架 \(done.created) 项", "\(done.created) collected")
                          : t("所选内容已经在书架里", "The selection is already in the library")]
