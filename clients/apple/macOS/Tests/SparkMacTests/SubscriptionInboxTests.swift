@@ -191,7 +191,7 @@ import enum SparkMobile.YouTubeList
         seen.watch(jobs)
         jobs.collect(Set(rows.map(\.id)),mode:.link,workspace:ws)
         await jobs.task?.value
-        #expect(seen.lines.filter{$0.hasPrefix("正在收录")}.map{String($0.prefix { $0 != "　" })}==["正在收录 2 / 2"])
+        #expect(seen.lines.filter{$0.hasPrefix("正在收录")}.map{String($0.prefix { $0 != "　" })}==["正在收录 1 / 2","正在收录 2 / 2"])
     }
 
     @Test func shortVideosSkipOrIncludeLocalExtractWithoutModel() async throws {
