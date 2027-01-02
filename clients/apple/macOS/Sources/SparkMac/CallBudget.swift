@@ -17,7 +17,7 @@ final class CallBudget: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard left > 0 else {
-            throw LibraryWriter.Failure("模型请求已到确认的次数，没有再发。原稿和已译、已整理的部分都保留着，可以继续整理。")
+            throw LibraryWriter.Failure("模型请求已到确认的次数，没有再发。原稿和已译的段落、已整理的分段都保留着，可以继续整理。")
         }
         left -= 1
     }

@@ -117,7 +117,7 @@ struct SubscriptionResults:View {
         let linked=list.filter(\.isLinkOnly).count
         let recorded=list.filter(\.isRecorded).count
         let failed=sources.filter{$0.failed==true && ($0.result=="检查失败，已保留上次结果" || jobs.results[$0.id]?.contains(where:{$0.error != nil}) != true)}
-        let stopped=visible.flatMap{feed,rows in feed.usesEpisodeModel ? rows.filter{$0.needsSummary==true && $0.error != nil && !$0.isAwaiting}.map{(feed:feed,row:$0)} : []}
+        let stopped=visible.flatMap{feed,rows in feed.usesEpisodeModel ? rows.filter{$0.needsSummary==true && !$0.isAwaiting}.map{(feed:feed,row:$0)} : []}
         let failedRows=visible.flatMap{feed,rows in rows.filter{$0.error != nil && $0.canCollect(mode) && $0.ignored != true && !changes.contains($0.choice(feed))}.map{$0.choice(feed)}}
         VStack(alignment:.leading,spacing:0) {
             HStack(spacing:14) {
@@ -139,6 +139,10 @@ struct SubscriptionResults:View {
                 }
                 if !jobs.busy && !failedRows.isEmpty {
                     Button("选择失败节目"){selected.formUnion(failedRows)}
+                }
+                // What a stop or a quit left over is ticked again, and goes through the plan like any other choice.
+                if !jobs.busy && !jobs.leftChosen.isDisjoint(with:available) {
+                    Button("选择上次没做完的 \(jobs.leftChosen.intersection(available).count) 期"){selected.formUnion(jobs.leftChosen.intersection(available))}
                 }
                 // Those whose words are saved and whose summary stopped cannot be ticked again.
                 if !jobs.busy && stopped.count>1 {
@@ -250,7 +254,7 @@ struct SubscriptionResults:View {
         .confirmationDialog("继续整理 \(summaryRows.count) 期？",isPresented:$confirmSummaries,titleVisibility:.visible) {
             Button("发送并整理") { jobs.retrySummaries(summaryRows,workspace:workspace,approval:summaryTarget) }
             Button("取消",role:.cancel) {}
-        } message: { Text(summaryTarget.map { "发送至 " + $0.description + "。" + CallBudget.notice(episodes: summaryRows.count, target: $0) + "。已译、已整理的部分不重发。" } ?? "用本机模型整理，不花钱。") }
+        } message: { Text(summaryTarget.map { "发送至 " + $0.description + "。" + CallBudget.notice(episodes: summaryRows.count, target: $0) + "。已译的段落和已整理的分段不重发。" } ?? "用本机模型整理，不花钱。") }
         .confirmationDialog("继续整理这份文稿？",isPresented:$confirmCloudRetry,titleVisibility:.visible) {
             Button("发送并整理") {
                 guard let retryRow, let retryTarget, let retryGeneration,

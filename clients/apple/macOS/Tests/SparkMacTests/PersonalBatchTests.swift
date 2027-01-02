@@ -332,3 +332,20 @@ extension PersonalBatchWorkTests {
     let notice = CallBudget.notice(episodes: 3, target: ModelConnection(provider: .compatible, model: "no/price", base: "https://fixture.invalid/v1"))
     #expect(notice.contains("约 90 次") && notice.contains("最多 720 次"))
 }
+
+@Test func theCountStopsRequestsWhereTheyGoOut() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = ModelUsage.Store(directory: root)
+    let target = ModelConnection(provider: .compatible, model: "test", base: "https://fixture.invalid/v1")
+    let request = try ModelService.compatible.request(model: "test", prompt: "x", token: "synthetic", maxTokens: 10, base: target.base)
+    let refused = await CallBudget.$current.withValue(CallBudget(2)) {
+        var refused = 0
+        for _ in 0..<5 {
+            do { _ = try await store.perform(target, request: request) { _ in (Data("{}".utf8), 200) } }
+            catch { refused += 1 }
+        }
+        return refused
+    }
+    #expect(refused == 3)
+}
