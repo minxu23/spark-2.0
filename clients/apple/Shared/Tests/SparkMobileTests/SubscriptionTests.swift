@@ -24,7 +24,9 @@ import Testing
             { [self] request in
                 let url = request.url!
                 lock.withLock { visits[url.absoluteString, default: 0] += 1 }
-                guard let page = self[url.absoluteString] else { throw FeedSource.Refused(status: 404) }
+                // A later page of a list is asked for at the same address.
+                let isLater = request.httpBody.map { String(decoding: $0, as: UTF8.self).contains("\"continuation\"") } ?? false
+                guard let page = self[url.absoluteString + (isLater ? "#later" : "")] else { throw FeedSource.Refused(status: 404) }
                 return .init(Data(try page.get().utf8), url, lasting: lock.withLock { lasting[url.absoluteString] })
             }
         }
@@ -514,6 +516,60 @@ import Testing
         // A channel that is gone stays an error.
         web["https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"] = nil
         await #expect(throws: FeedSource.Failure.self) { try await feeds.look("https://www.youtube.com/channel/" + id) }
+    }
+
+    @Test func whatIsOlderThanTheSubscriptionCanBeChosenLater() async throws {
+        let session = session(), feeds = try await subscribed(session, start: 1)
+        let id = try #require(feeds.feeds.first?.id)
+        #expect(try await titles(session) == ["c"])
+        var list = try await feeds.catalogue(of: id)
+        #expect(list.entries.map(\.title) == ["c", "b", "a"] && list.entries.map(\.isCollected) == [true, false, false] && !list.isPartial)
+        let done = await feeds.collect(Array(list.entries.dropFirst(2)), of: id)
+        #expect(done.created == 1 && done.articles.count == 1 && done.left == 0)
+        // Under its own day, so it stands below the newer one.
+        #expect(try await titles(session) == ["c", "a"])
+        list = try await feeds.catalogue(of: id)
+        #expect(list.entries.map(\.isCollected) == [true, false, true])
+        // One that is there already is named again and not stored twice.
+        let again = await feeds.collect(list.entries, of: id)
+        #expect(again.created == 1 && again.articles.count == 3)
+        #expect(try await titles(session) == ["c", "b", "a"])
+        await feeds.check()
+        #expect(feeds.result == "没有新内容。")
+    }
+
+    @Test func aLongPlaylistIsListedWholeAndGrowsAtItsEnd() async throws {
+        let session = session()
+        session.showLibrary()
+        let feeds = try #require(session.subscriptions)
+        let address = "https://www.youtube.com/feeds/videos.xml?playlist_id=PLsynthetic", browse = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
+        web[address] = .success("<feed xmlns:yt=\"y\"><title>大会</title>" + (1...15).map {
+            "<entry><id>yt:video:v\($0)</id><yt:videoId>v\($0)</yt:videoId><title>v\($0)</title><link href=\"https://www.youtube.com/watch?v=v\($0)\"/><published>2026-12-01T08:00:00+00:00</published></entry>"
+        }.joined() + "</feed>")
+        func page(_ numbers: ClosedRange<Int>, more: Bool) -> String {
+            var rows = numbers.map { "{\"lockupViewModel\":{\"contentType\":\"LOCKUP_CONTENT_TYPE_VIDEO\",\"contentId\":\"v\($0)\",\"metadata\":{\"lockupMetadataViewModel\":{\"title\":{\"content\":\"v\($0)\"}}}}}" }
+            if more { rows.append(#"{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"t"}}}}"#) }
+            return "{\"contents\":[" + rows.joined(separator: ",") + "]}"
+        }
+        web[browse] = .success(page(1...20, more: true))
+        web[browse + "#later"] = .success(page(21...30, more: false))
+        let offer = try await feeds.look(address)
+        #expect(await feeds.add(offer, title: "大会", kind: "会议", group: "", start: 0, updates: false))
+        let feed = try #require(feeds.feed(of: offer))
+        #expect(feed.paused)
+        #expect(try await titles(session).isEmpty)
+        let list = try await feeds.catalogue(of: feed.id)
+        #expect(list.entries.count == 30 && !list.isPartial)
+        feeds.setPaused(feed.id, false)
+        await feeds.check()
+        #expect(try await titles(session).isEmpty)
+        web[browse + "#later"] = .success(page(21...31, more: false))
+        await feeds.check()
+        #expect(try await titles(session) == ["v31"])
+        // Without the later pages the feed alone still counts.
+        web[browse] = nil
+        let short = try await feeds.catalogue(of: feed.id)
+        #expect(short.entries.count == 15 && short.isPartial)
     }
 
     /// Many shows name their own page as the address of every episode.

@@ -54,6 +54,8 @@ struct SubscriptionsView: View {
     @Environment(MobileSession.self) private var session
     @Environment(\.sparkMargin) private var margin
     @State private var kind: String
+    /// The person chose a type, so a new subscription starts with it. Otherwise the source tells.
+    @State private var choseKind = false
     @State private var words = ""
     @State private var scope = Scope.all
     @State private var group: String?
@@ -215,7 +217,7 @@ struct SubscriptionsView: View {
             await subscriptions.check(ids)
         }
         .sheet(isPresented: $adding) {
-            SubscriptionAddFeedView(subscriptions: subscriptions, preferredKind: kind)
+            SubscriptionAddFeedView(subscriptions: subscriptions, preferredKind: choseKind ? kind : nil)
         }
         .sheet(isPresented: Binding(get: { listing != nil }, set: { if !$0 { listing = nil } })) {
             if let listing { ImportFeedsView(subscriptions: subscriptions, listing: listing) }
@@ -228,7 +230,7 @@ struct SubscriptionsView: View {
             HStack(spacing: 18) {
                 ForEach(types, id: \.self) { type in
                     SubscriptionPaneTab(title: t.feedKind(type), selected: type == kind) {
-                        (kind, scope, group, words) = (type, .all, nil, "")
+                        (kind, scope, group, words, choseKind) = (type, .all, nil, "", true)
                     }
                 }
             }
@@ -498,6 +500,7 @@ private struct FeedView: View {
     @State private var saving = false
     @State private var selecting = false
     @State private var choosingPending = false
+    @State private var listing = false
 
     private var feed: Feed? { subscriptions.feeds.first { $0.id == id } }
 
@@ -524,6 +527,13 @@ private struct FeedView: View {
                         }
                         .disabled(!isSame || collected == 0)
                         .buttonStyle(.plain)
+                        Button { listing = true } label: {
+                            AccountRow(label: everything(feed.kind), icon: "list.bullet",
+                                       value: t("挑选收录", "Choose"), chevron: true)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(session.local == nil || session.current !== session.local)
+                        .accessibilityIdentifier("spark.subscription.catalogue")
                         // Only what an older version left waiting and could not be stored yet.
                         if pendingCount > 0 {
                             Button { choosingPending = true } label: {
@@ -612,6 +622,11 @@ private struct FeedView: View {
                 (title, kind, group, skipsShorts) = (feed.title, feed.kind, feed.group, feed.skipsShorts)
             }
         }
+        .navigationDestination(isPresented: $listing) {
+            if let connection = session.local, session.current === connection {
+                SubscriptionCatalogueView(subscriptions: subscriptions, id: id).pageBar()
+            }
+        }
         .navigationDestination(isPresented: $choosingPending) {
             if let connection = session.local, session.current === connection, let feed {
                 SubscriptionPanePending(subscriptions: subscriptions, connection: connection, sourceIDs: [id], kind: feed.kind)
@@ -625,6 +640,14 @@ private struct FeedView: View {
         }
         .sheet(isPresented: $removing, onDismiss: { if feed == nil { dismiss() } }) {
             if let feed { unsubscribeSheet(feed) }
+        }
+    }
+
+    private func everything(_ kind: String) -> String {
+        switch kind {
+        case "播客": t("全部单集", "All episodes")
+        case "会议": t("全部议题", "All talks")
+        default: t("全部文章", "All articles")
         }
     }
 
@@ -705,6 +728,8 @@ struct SubscriptionAddFeedView: View {
     @State private var problem: String?
     @State private var search: Task<Void, Never>?
     @State private var saving = false
+    /// The subscription whose whole list is chosen from, right after it was added.
+    @State private var choosingFrom: UUID?
 
     @Environment(\.sparkMargin) private var margin
     @Environment(\.sparkForm) private var form
@@ -762,6 +787,10 @@ struct SubscriptionAddFeedView: View {
             }
             .disabled(saving)
             .onDisappear { search?.cancel() }
+            .navigationDestination(item: $choosingFrom) { id in
+                SubscriptionCatalogueView(subscriptions: subscriptions, id: id)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("完成", "Done")) { dismiss() } } }
+            }
         }
         .catalogPresentation(in: form, height: offer == nil ? 285 : 530, detents: [.medium, .large])
     }
@@ -805,8 +834,11 @@ struct SubscriptionAddFeedView: View {
 
     private var confirmationActions: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Button(saving ? t("正在添加…", "Adding…") : t("确认订阅", "Confirm subscription"), action: add)
+            Button(saving ? t("正在添加…", "Adding…") : t("确认订阅", "Confirm subscription")) { add(picking: false) }
                 .buttonStyle(SubscriptionAction())
+            Button(t("列出全部，只挑几项收", "List everything and pick")) { add(picking: true) }
+                .buttonStyle(RoomyButton())
+                .accessibilityHint(t("添加后不自动更新，可以在订阅详情里恢复", "Added without automatic updates. Resume them on its page."))
             Button(t("返回订阅地址", "Back to subscription URL")) { offer = nil }
                 .buttonStyle(RoomyButton())
         }
@@ -837,13 +869,15 @@ struct SubscriptionAddFeedView: View {
         (offer, title, kind) = (found, found.title, type)
     }
 
-    private func add() {
+    private func add(picking: Bool) {
         guard let offer, !saving else { return }
         saving = true
         Task {
-            let isDone = await subscriptions.add(offer, title: title, kind: kind, group: group, start: start)
+            let isDone = await subscriptions.add(offer, title: title, kind: kind, group: group, start: picking ? 0 : start, updates: !picking)
             saving = false
-            if isDone { dismiss() } else { problem = subscriptions.problem ?? "没有添加成功，请再试一次。" }
+            if isDone {
+                if picking, let feed = subscriptions.feed(of: offer) { choosingFrom = feed.id } else { dismiss() }
+            } else { problem = subscriptions.problem ?? "没有添加成功，请再试一次。" }
         }
     }
 }
