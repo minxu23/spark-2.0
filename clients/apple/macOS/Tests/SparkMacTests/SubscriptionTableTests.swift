@@ -107,4 +107,34 @@ import Testing
         list.url = URL(string: "https://www.youtube.com/playlist?list=PL1")!
         #expect(!list.canListEverything)
     }
+
+    @Test func whatWasNotAddedStaysInTheBox() async throws {
+        let (jobs, _, _, _) = try await setUp()
+        let text = "https://a.example.org/rss\nhttps://b.example.org/rss\nhttps://c.example.org/rss"
+        // Stopped after the first line.
+        let url = URL(string: "https://a.example.org/rss")!
+        var first = PastedSource(id: 0, line: url.absoluteString)
+        (first.url, first.found) = (url, FeedCheck(url: url, format: "rss", title: "a"))
+        let feed = try #require(first.subscription(kind: nil, minutes: 0, group: ""))
+        let there = jobs.addSources([feed])
+        #expect(PastedSource.left(text, checked: [first], added: there) == "https://b.example.org/rss\nhttps://c.example.org/rss")
+        // Subscribed in the meantime: not twice.
+        let count = jobs.subscriptions.count
+        var again = feed
+        again.id = UUID()
+        #expect(!jobs.addSources([again, again]).isEmpty && jobs.subscriptions.count == count)
+        jobs.busy = true
+        #expect(jobs.addSources([feed]).isEmpty && !jobs.unsubscribe([jobs.subscriptions[0].id]) && !jobs.setGroup([jobs.subscriptions[0].id], "x"))
+    }
+
+    @Test func noGroupChosenClearsTheSubjectThatOlderNotesCarry() async throws {
+        let (jobs, _, defaults, workspace) = try await setUp()
+        let item = try #require(workspace.articles.first { $0.kind == "信息" && !$0.source.isEmpty })
+        let feed = Subscription(title: item.source, kind: "信息", url: URL(string: "https://example.com/news")!, legacyGroup: "旧组")
+        jobs.subscriptions = [feed]
+        jobs.setGroup([feed.id], "")
+        #expect(kept(workspace, defaults)[0].legacyGroup == "" && kept(workspace, defaults)[0].groupName == "未分组")
+        workspace.libraryScope = "信息"
+        #expect(workspace.categoryItems.first { $0.id == item.id }?.meta.subject == "未分组")
+    }
 }
