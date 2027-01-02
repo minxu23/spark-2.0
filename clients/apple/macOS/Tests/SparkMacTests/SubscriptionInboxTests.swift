@@ -273,6 +273,9 @@ extension SubscriptionInboxTests {
         let second=try check(try await Self.entries(5),first)
         #expect(second.filter{$0.extra==true && $0.older != true}.map(\.title)==["合成5"])
         #expect(second.first{$0.title=="合成3"}?.older==true)
+        // One that moves out of the feed from further forward is not growth.
+        let moved=try check(try await Self.entries(5),second.filter{$0.title != "合成3"})
+        #expect(moved.first{$0.title=="合成3"}?.older==true)
         // What only a look at the whole of a channel lists is never new.
         let channel=try check(try await Self.entries(5,grows:false),first)
         #expect(channel.filter{$0.extra==true}.allSatisfy{$0.older==true})
