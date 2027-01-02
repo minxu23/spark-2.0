@@ -117,6 +117,75 @@ class DailyBriefTest {
         assertEquals("长".repeat(57) + "…[2]", excerpt)
     }
 
+    /** What was written about a programme is no episode of it, and the model learns when a text came out. */
+    @Test fun onlyWhatIsNewCounts() = runTest {
+        val session = session()
+        val at = time - 3600L
+        session.library!!.make(LocalLibrary.Entry(id = "show", title = "早茶", rev = 1, created = at, updated = at, category = "播客", source = "早茶"), "## 节目总结\n\n合成。")
+        session.library!!.make(LocalLibrary.Entry(id = "one", title = "第一期", rev = 1, created = at, updated = at, category = "播客", source = "早茶", published = at - 30 * 86_400L), "说的是电网。")
+        write(session)
+        val prompt = asked.single()
+        assertTrue(prompt, "《第一期》（早茶，${day(at - 30 * 86_400L)} 发表，${day(at)} 收到）" in prompt && "《早茶》" !in prompt && "共 1 篇" in prompt)
+    }
+
+    /** Clippings are mostly longer than a summary, and what counts often stands at their end. */
+    @Test fun aLongTextIsReadToItsEnd() = runTest {
+        val session = session()
+        session.add("a", "甲", "铺垫。".repeat(1500) + "最后才说的结论。", category = "剪藏")
+        write(session)
+        assertTrue("最后才说的结论。" in asked.single())
+    }
+
+    @Test fun longTextsShareWhatShortOnesLeave() {
+        assertEquals(listOf("短", "长".repeat(50) + "……", "长".repeat(49)), PhoneBrief.share(listOf("短", "长".repeat(90), "长".repeat(49)), 100))
+        assertEquals(listOf("甲", "乙"), PhoneBrief.share(listOf("甲", "乙"), 2))
+        assertEquals(emptyList<String>(), PhoneBrief.share(emptyList()))
+    }
+
+    @Test fun whatThePersonHoldsTrueGoesToTheModel() = runTest {
+        val session = session()
+        session.add("a", "甲")
+        val project = session.research!!.create("电网", "competition").id!!
+        val file = session.research!!.file(project)
+        file.load()
+        assertNull(file.addJudgement("排队时间明年会缩短", null))
+        write(session)
+        assertTrue(asked.single(), "「电网」里的判断，" in asked.single() && "：排队时间明年会缩短" in asked.single())
+    }
+
+    /** The one of yesterday is known, but not its numbers, nor the one of today that is written again. */
+    @Test fun whatWasSaidBeforeIsKnown() = runTest {
+        model = { "昨天讲过接入延期 [1]。" }
+        val session = session()
+        session.add("a", "甲")
+        write(session)
+        assertTrue("昨天讲过" !in asked.last() && "不作出处 =====\n（无）" in asked.last())
+        time += 86_400
+        session.add("b", "乙")
+        model = { "今天的事 [1]。" }
+        write(session)
+        assertTrue(asked.last(), "昨天讲过接入延期。" in asked.last() && "看了 1 篇" !in asked.last())
+        assertNull(session.rewriteBrief())
+        runCurrent()
+        session.episodes!!.finished()
+        assertEquals(3, asked.size)
+        assertTrue("昨天讲过接入延期。" in asked.last() && "今天的事" !in asked.last())
+    }
+
+    /** Or the brief of today would belong to an account that it has nothing of. */
+    @Test fun anEarlierOneOfAnotherAccountIsLeftOut() = runTest {
+        model = { "别的账号的事 [1]。" }
+        val session = session()
+        session.add("a", "甲", origin = "one")
+        write(session)
+        time += 86_400
+        session.add("b", "乙")
+        write(session)
+        assertEquals(2, asked.size)
+        assertTrue("别的账号的事" !in asked.last())
+        assertEquals(setOf("one", null), session.briefs().map { it.origin }.toSet())
+    }
+
     @Test fun nothingNewCostsNothing() = runTest {
         val session = session()
         session.add("note", "一条随手记", "记下一句话。", category = "随手记", hoursAgo = 90)

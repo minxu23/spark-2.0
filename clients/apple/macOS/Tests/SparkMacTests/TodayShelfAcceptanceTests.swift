@@ -136,6 +136,20 @@ struct TodayShelfAcceptanceTests {
         #expect(iso.briefDate == expected)
     }
 
+    /// The phone writes the time below the sources. Its brief stands before the excerpts of this Mac, also when those came later.
+    @Test func theBriefOfThePhoneStandsOnTheFirstPage() throws {
+        let calendar = Calendar.current, begin = calendar.startOfDay(for: now), noon = begin.addingTimeInterval(12 * 3600)
+        func stamp(_ hour: Int) -> String {
+            let day = calendar.dateComponents([.year, .month, .day], from: begin)
+            return "生成时间：\(day.year!)年\(day.month!)月\(day.day!)日 \(String(format: "%02d", hour)):00"
+        }
+        let written = article("手机的", kind: "简报", date: now, text: String(repeating: "正文。", count: 400) + "\n\n## 出处\n\n1. 《甲》\n\n- \(stamp(9))（在手机上生成）\n- 看了 1 篇新内容", source: "今日简报")
+        let excerpts = article("摘录", kind: "简报", date: now, text: stamp(10) + "。本期共 1 篇", source: "本机摘录")
+        let library = LocalLibrary(location: try LibraryLocation(WorkflowTests().root()), articles: [excerpts, written], skipped: 0)
+        #expect(written.briefDate == begin.addingTimeInterval(9 * 3600))
+        #expect(TodayEdition(Workspace(local: library, defaults: nil), now: noon).brief?.id == written.id)
+    }
+
     @Test func categorySearchAndStagedFiltersKeepTheSelection() async throws {
         #expect(Article.shelfTabs == ["全部", "随手记", "剪藏", "论文", "信息", "报告", "简报"])
         #expect(Article.sidebarShelves == ["会议", "播客"])

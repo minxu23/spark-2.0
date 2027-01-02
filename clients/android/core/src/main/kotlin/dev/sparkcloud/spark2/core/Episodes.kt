@@ -802,13 +802,17 @@ class Episodes internal constructor(
         // What came after it was begun belongs to the next one.
         val end = briefed ?: session.now()
         val news = library.news(since, states, there).filter { it.moment <= end }
-        val items = withContext(session.background) { PhoneBrief.choose(news, interests).mapNotNull { one -> one.words()?.let { one to it } } }
+        val items = withContext(session.background) { 
+            val read = PhoneBrief.choose(news, interests).mapNotNull { one -> one.words()?.let { one to it } }
+            read.zip(PhoneBrief.share(read.map { it.second })) { (one), words -> one to words }
+        }
         if (items.isEmpty()) throw ReviewDesk.Nothing("没有新的内容，今天不写简报。")
         // Now, because an article or the service may be gone when the answer comes.
         var accounts = interests.accounts + library.accounts(items.filter { !it.first.key.isAway }.map { it.first.key.id }, states)
         val service = local.guests?.service
         if (service != null && items.any { it.first.key.isAway }) accounts = accounts + service.store.identity.file
-        return BriefDraft(PhoneBrief.prompt(items, interests), items.map { (one) -> BriefSource(PhoneBrief.line(one), one.key.id.takeIf { !one.key.isAway }) }, accounts, news.size)
+        val earlier = library.earlierBriefs(PhoneBrief.day(end), items.filter { !it.first.key.isAway }.map { it.first.key.id }, accounts)
+        return BriefDraft(PhoneBrief.prompt(items, interests, earlier), items.map { (one) -> BriefSource(PhoneBrief.line(one), one.key.id.takeIf { !one.key.isAway }) }, accounts, news.size)
     }
 
     private suspend fun write(job: Job, briefSince: Long): Outcome {
