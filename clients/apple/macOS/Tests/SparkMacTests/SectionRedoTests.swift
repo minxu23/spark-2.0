@@ -55,11 +55,12 @@ enum SectionRedo {
             let wanted = max(1,min(3,chunk.count/5000))
             let prompt = """
                 下面是一期中文播客的一部分带时间的文字记录（语音识别稿，没有标点，可能有同音错字），「###」行是说话人。
-                按话题切成 \(wanted) 节左右，要覆盖到这部分的结尾。只返回 JSON：
+                按话题归并，整个这部分一共只写 \(wanted) 节，不要更多；每节覆盖很长一段，合起来要覆盖到这部分的结尾。不要提到记录在哪里开始或被截断。只返回 JSON：
                 {"sections":[{"time":"这一节开始处的时间，照抄记录里某一行方括号中的时间","title":"具体的小节标题","points":["要点"]}]}
                 每节 1 到 3 条简体中文要点，写主张、理由、案例和关键数字，需要时写明是谁说的。只写记录里有的内容。
 
                 \(chunk.text)
+                记录到此结束。记住：sections 数组里只放 \(wanted) 项（最多 \(wanted+1) 项），把相邻的小话题并进同一节。
                 """
             var accepted: [(Int,Part)]?
             for _ in 0..<2 {
@@ -68,7 +69,7 @@ enum SectionRedo {
                       let found = try? JSONDecoder().decode(Reply.self,from:Data(reply[open...close].utf8)).sections else { continue }
                 var previous = last
                 let checked = found.compactMap { part -> (Int,Part)? in
-                    guard let at = seconds(part.time[...]), chunk.times.contains(at), at > previous,
+                    guard let at = seconds(part.time.trimmingCharacters(in:.init(charactersIn:"[] "))[...]), chunk.times.contains(at), at > previous,
                           !part.title.isEmpty, !part.points.isEmpty else { return nil }
                     previous = at
                     return (at,part)
@@ -94,7 +95,7 @@ struct SectionRedoTests {
     @Test func replacesOnlyTheSections() async throws {
         let article = "# 示例\n\n## 分段\n### [0:10](https://example.com/v?a=1&t=10s) 旧\n- 旧要点\n\n## 观点与分歧\n- 保留\n"
         let transcript = "### 🗣️ 甲\n[0:10] 开头\n\n[1:02:00] 后面\n"
-        let reply = #"{"sections":[{"time":"0:10","title":"开场","points":["一"]},{"time":"1:02:00","title":"后半","points":["二"]}]}"#
+        let reply = #"{"sections":[{"time":"0:10","title":"开场","points":["一"]},{"time":"[1:02:00]","title":"后半","points":["二"]}]}"#
         let result = try await SectionRedo.redone(article:article,transcript:transcript) { _ in reply }
         #expect(result == "# 示例\n\n## 分段\n### [0:10](https://example.com/v?a=1&t=10s) 开场\n- 一\n\n"
             + "### [1:02:00](https://example.com/v?a=1&t=3720s) 后半\n- 二\n\n## 观点与分歧\n- 保留\n")
