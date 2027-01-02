@@ -3,6 +3,9 @@ import Darwin
 import SwiftUI
 
 enum ModelUsage {
+    /// Set around the work on one episode, so that its requests are counted for it and for nothing else.
+    @TaskLocal static var meter: CostMeter?
+
     struct Rate: Codable, Sendable {
         let input, output: Decimal // USD per million tokens
         var label: String { "输入 $\(input) · 输出 $\(output) / 百万 token" }
@@ -86,6 +89,7 @@ enum ModelUsage {
                      send: (URLRequest) async throws -> (Data, Int)) async throws -> (Data, Int) {
             try Task.checkCancellation()
             if target.provider == .local {
+                ModelUsage.meter?.add(0)
                 try local(target.model, date: date)
                 return try await send(request)
             }
@@ -116,6 +120,8 @@ enum ModelUsage {
                                           amount: reserve, source: "预留"))
                 return price
             }
+            // Whatever comes back, what the ledger says for this request counts for the episode in hand.
+            defer { if let meter = ModelUsage.meter { meter.add((try? read())?.entries.last { $0.id == id }?.amount) } }
             // No lock across await. Interrupted processes leave the reservation intact.
             let response: (Data, Int)
             do { response = try await send(request) }

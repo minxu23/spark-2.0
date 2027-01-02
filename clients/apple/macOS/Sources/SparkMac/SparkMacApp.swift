@@ -77,6 +77,7 @@ struct MacLibraryWindow: View {
                         }
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if !browsingExample, let jobs = workspace.jobs { TaskBar(board: jobs.board, jobs: jobs, workspace: workspace) }
                     if browsingExample {
                         HStack {
                             Label(workspace.services.isEmpty ? "内置示例资料" : "书架是内置示例，远端资料从「我的」打开", systemImage: "books.vertical").foregroundStyle(Theme.muted)
