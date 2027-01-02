@@ -7761,7 +7761,7 @@ test("服务没有总结能力时节目页不出现入口；拒绝原因用中�
   const app = await open(true);
   await app.click("digests");
   await app.click("digest-plan", JSON.stringify(["show", false]));
-  assert.match(app.document.body.textContent, /划线、批注或改过的内容/);
+  assert.match(app.document.body.textContent, /您划过线、批注、改过/);
   assert.equal(callsFor(app, "digest_start").length, 0);
 });
 
