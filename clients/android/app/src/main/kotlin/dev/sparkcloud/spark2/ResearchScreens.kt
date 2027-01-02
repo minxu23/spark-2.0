@@ -103,7 +103,7 @@ private fun dueText(date: String, today: String) = if (date <= today) "今天复
 internal fun ReviewRow(project: String, due: ResearchDue, count: Int, open: () -> Unit) = LineRow("研究，$project", if (count > 1) "${count}项待复核" else "今天复核", due.label, open = open)
 
 @Composable
-private fun LineRow(kind: String, state: String, title: String, isWarm: Boolean = false, about: String = "", quoted: Boolean = false, open: (() -> Unit)?) =
+internal fun LineRow(kind: String, state: String, title: String, isWarm: Boolean = false, about: String = "", quoted: Boolean = false, open: (() -> Unit)?) =
     Column(Modifier.widthIn(max = 708.dp).fillMaxWidth().then(if (open == null) Modifier else Modifier.clickable(role = Role.Button, onClick = open)).padding(horizontal = LocalRowSurface.current.inset)) {
         Column(Modifier.padding(vertical = 14.dp), Arrangement.spacedBy(7.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {

@@ -22,6 +22,9 @@ class TrialService : Transport {
     private val square = Square()
     var hasResearch = false
     var takesResearch = false
+    var cloudResearch = false
+    var duringStart: (suspend () -> Unit)? = null
+    val cloudTasks = mutableMapOf<String, JSONObject>()
     private val research = Research()
     fun revokeTestMaterial() { research.revoked = true }
     private val articles = java.util.Collections.synchronizedMap(sortedMapOf<String, Article>())
@@ -48,8 +51,29 @@ class TrialService : Transport {
             "pair_leave" -> reply("revoked" to true)
             "capabilities" -> reply("version" to 1, "workspace" to "synthetic", "service" to "team", "member" to "owner", "role" to "owner", "paired" to true, "reading" to true,
                                     *listOf("publicSources", "publicMarks", "publicationHistory", "publicationPictures", "publicationLayout").map { it to isCloud }.toTypedArray(),
+                                    "research" to if (cloudResearch) JSONObject("""{"version":2,"topic":true,"tracking":true,"materials":50}""") else null,
                                     "investment" to JSONObject().put("available", false).put("phone", hasResearch).put("upload", takesResearch),
                                     "library" to JSONObject("""{"version":1,"labels":true,"filters":true,"lists":true,"brief":false,"visits":true,"sizes":true}"""), "continuity" to JSONObject("""{"version":1,"personal":true,"exactMarks":true}"""))
+            "research_list" -> reply("items" to JSONArray(cloudTasks.values))
+            "research_prepare" -> {
+                val materials = input.getJSONArray("materials")
+                val offered = JSONArray()
+                for (i in 0 until materials.length()) offered.put(JSONObject().put("material", materials.getString(i))
+                    .put("revision", "r1").put("usable", true))
+                reply("materials" to offered, "most" to 420000, "parts" to 1, "skipped" to 0, "left" to 3000000,
+                    "model" to JSONObject("""{"provider":"synthetic","name":"合成模型"}"""))
+            }
+            "research_start" -> {
+                val task = input.getJSONObject("task")
+                val key = task.getString("id")
+                val row = JSONObject("""{"number":1,"state":"waiting","done":0,"all":0,"spent":0,"at":1}""")
+                    .put("task", key).put("kind", task.getString("kind")).put("question", task.getString("question"))
+                    .put("materials", task.getJSONObject("scope").getJSONArray("materials").length())
+                    .put("limit", task.getJSONObject("consent").getLong("limit"))
+                cloudTasks[key] = row
+                duringStart?.invoke()
+                Transport.Reply(200, row.toString())
+            }
             "shelf" -> reply("items" to JSONArray(articles.filter { !it.value.isArchived && (input.optString("owned") != "mine" || it.value.owner == "owner") && input.optString("query") in it.value.body }.map { row(it.key, it.value) }), "next" to null)
             "shelf_facets" -> reply("total" to articles.size, "mine" to articles.size, "categories" to JSONArray(), "sources" to JSONArray(), "lists" to JSONObject("""{"starred":0,"later":0,"unread":1,"notes":0}"""))
             "visit" -> reply("since" to visited, "count" to 0)

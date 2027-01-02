@@ -1914,6 +1914,89 @@ let x = 1
         shot("a8-own")
     }
 
+    private fun openCloudResearch() {
+        click("复盘")
+        screen.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText("云端研究"))
+        click("云端研究")
+    }
+
+    @Test fun cloudResearchExplainsTheMissingConnection() {
+        start()
+        openCloudResearch()
+        waitFor("还没有连接Spark Cloud或Spark Team。在“我的”里连接后，就能在这里发起研究，关上这台设备也会继续。")
+        shot("phone/cloud-unpaired")
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("研究档案")
+    }
+
+    private fun prepareCloudResearch(): TrialService {
+        val service = (app as TrialApp).service
+        service.cloudResearch = true
+        service.put("sample", "云端合成样本", "样本甲")
+        service.put("shared", "共享合成样本", "样本乙", isShared = true, owner = "other")
+        start()
+        collect("本机合成样本", "样本丙")
+        pair()
+        openCloudResearch()
+        waitFor("发起研究")
+        click("发起研究")
+        screen.onNodeWithContentDescription("想弄清什么问题？").performTextInput("样本发生了什么变化？")
+        click("选择资料")
+        waitFor("云端合成样本")
+        screen.onAllNodesWithText("本机合成样本").assertCountEquals(0)
+        screen.onAllNodesWithText("共享合成样本").assertCountEquals(0)
+        click("云端合成样本")
+        waitFor("已选1/10篇")
+        shot("phone/cloud-picker")
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        screen.onNodeWithText("核对资料和费用").performScrollTo().performClick()
+        waitFor("同意并开始")
+        screen.onNodeWithText("同意并开始").performScrollTo()
+        screen.onNodeWithText("合成模型").assertExists()
+        screen.onNodeWithText("0.42美元").assertExists()
+        screen.onNodeWithText("3美元").assertExists()
+        assertTrue(service.cloudTasks.isEmpty())
+        shot("phone/cloud-price")
+        return service
+    }
+
+    @Test fun cloudResearchStartsOnlyAfterConsent() {
+        prepareCloudResearch()
+        click("同意并开始")
+        waitFor("等待开始")
+        screen.onNodeWithText("样本发生了什么变化？").assertExists()
+        shot("phone/cloud-list")
+    }
+
+    @Test fun cloudResearchKeepsTheUnansweredStartAcrossRecreation() {
+        val service = prepareCloudResearch()
+        val reply = kotlinx.coroutines.CompletableDeferred<Unit>()
+        service.duringStart = {
+            reply.await()
+            throw dev.sparkcloud.spark2.core.ReadingProblem(dev.sparkcloud.spark2.core.ReadingProblem.Kind.LOST)
+        }
+        click("同意并开始")
+        wait { service.cloudTasks.isNotEmpty() }
+        val id = service.cloudTasks.keys.single()
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("请稍候…")
+        screen.activityRule.scenario.recreate()
+        reply.complete(Unit)
+        waitFor("继续刚才的发起")
+        click("继续刚才的发起")
+        waitFor("没有收到答复，不知道有没有开始。")
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("继续刚才的发起")
+        click("继续刚才的发起")
+        screen.onNodeWithText("再试一次").performScrollTo()
+        shot("phone/cloud-retry")
+        service.duringStart = null
+        screen.onNodeWithText("再试一次").performScrollTo().performClick()
+        waitFor("再试一次", gone = true)
+        waitFor("等待开始")
+        assertEquals(listOf(id), service.cloudTasks.keys.toList())
+    }
+
     @Test fun researchIsReviewedAndFedFromAnArticle() {
         val service = (app as TrialApp).service
         service.hasResearch = true
@@ -2447,7 +2530,7 @@ let x = 1
         screen.onNodeWithContentDescription("返回").performClick()
         waitFor("向整个资料库提问，回答注明出处")
         screen.onNodeWithText("向 Spark 提问").assertDoesNotExist()
-        screen.onNodeWithText("讨论").performScrollTo().performClick()
+        screen.onNodeWithText("讨论").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         waitFor("几篇都说要留白")
         shot("62-discussion")
         screen.onNodeWithText("怎样过早晨").performClick()

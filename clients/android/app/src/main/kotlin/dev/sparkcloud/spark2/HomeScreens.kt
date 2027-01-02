@@ -736,8 +736,9 @@ fun ReviewOverview(connection: Connection, place: Place, covered: Boolean) {
                         place.over = Place.Over.Materials()
                     }
                 }
-                BrainBlock {
+                Recent("研究档案") {
                     RecentRow("读书笔记", back?.noted?.let { "${it}篇" }.orEmpty(), "") { place.look(Side.Notes) }
+                    RecentRow("云端研究", "", "") { place.look(Side.Cloud) }
                     RecentRow("复盘报告", back?.reports?.let { "${it}篇" }.orEmpty(), "") { place.look(Side.Reports) }
                     RecentRow("阅读回顾与批注", "", "") { place.look(Side.Overview) }
                 }
