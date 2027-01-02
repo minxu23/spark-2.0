@@ -210,6 +210,47 @@ class Research(Shelf):
         for op in ("model_settings", "model_remove"):
             self.refused("primary_only", phone, op)
 
+    def test_what_the_member_is_told_before_agreeing(self):
+        contract = json.loads((FORMATS / "research-task.json").read_text())
+        self.put(self.bob, "foreign", "别人的。")
+        self.put(self.alice, "long", "一二三四。" * 2000 + "\n\n" + "五六七八。" * 2000)
+        said = self.call(self.alice, "research_prepare", materials=["a", "long", "foreign"], question="单价怎么变？")
+        self.assertEqual([set(one) for one in said["materials"]], [set(contract["prepared"]["materials"][0])] * 3)
+        self.assertEqual(set(said), set(contract["prepared"]))
+        self.assertEqual([(one["revision"] != "", one["usable"]) for one in said["materials"]], [(True, True), (True, True), (False, False)])
+        # With exactly this limit the whole task runs, and it never costs more.
+        task = self.task("a", "long", consent=dict(usesCloudModel=True, limit=said["most"], until=int(time.time()) + 86400))
+        self.assertEqual([one["revision"] for one in task["scope"]["materials"]], [one["revision"] for one in said["materials"][:2]])
+        del self.reply["usage"]
+        self.call(self.alice, "research_start", task=task)
+        self.run_all()
+        state = self.state(task)
+        self.assertEqual((state["state"], state["all"]), ("finished", said["parts"]))
+        self.assertLessEqual(state["spent"], said["most"])
+        listed = self.call(self.alice, "research_list")["items"][0]
+        self.assertEqual((listed["question"], listed["materials"], listed["limit"]), ("单价怎么变？", 2, said["most"]))
+        self.assertLessEqual(set(contract["listed"]), set(listed))
+        self.assertEqual(self.call(self.alice, "research_prepare", materials=["a"], question="问")["left"], 20 * DOLLAR - state["spent"])
+        self.assertEqual(self.call(self.alice, "research_prepare", materials=["foreign"], question="问")["most"], 0)
+        for bad in (dict(materials=[], question="问"), dict(materials=["a", "a"], question="问"), dict(materials=["a"], question=""), dict(materials=[1], question="问")):
+            self.refused("invalid_request", self.alice, "research_prepare", **bad)
+        self.refused("model_unavailable", self.bob, "research_prepare", materials=["foreign"], question="问")
+
+    def test_the_entrance_says_why_it_is_closed(self):
+        contract = json.loads((FORMATS / "research-task.json").read_text())["entry"]
+
+        def reason(token=None):
+            said = self.call(token or self.alice, "capabilities")["research"]
+            self.assertEqual((said["version"], said["topic"]), (2, said["reason"] == ""))
+            self.assertIn(said["reason"], [*contract["reasons"], ""])
+            return said["reason"]
+        guest = self.space.call("join", self.space.call("invite", OWNER, {"role": "guest"})["invitation"], {})["token"]
+        self.assertEqual((reason(), reason(self.bob), reason(guest)), ("", "model", "role"))
+        with patch.object(research_tasks, "price_of", lambda *_: None):
+            self.assertEqual(reason(), "price")
+        self.space.research = None
+        self.assertEqual(reason(), "off")
+
     def test_nothing_starts_without_the_switch_or_the_rights(self):
         self.refused("model_unavailable", self.bob, "research_start", task=self.task(token=self.bob, **{"scope": dict(
             space=self.life, member=self.call(self.bob, "capabilities")["member"], materials=self.own(self.bob))}))

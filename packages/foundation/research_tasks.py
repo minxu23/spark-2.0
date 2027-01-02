@@ -12,7 +12,7 @@ from . import materials, reading, reports, storage, tracking_model
 from .member_models import chosen, name
 from .workspace import Problem, emit, fingerprint, require, string
 
-OPERATIONS = ("research_start", "research_list", "research_progress", "research_stop", "research_findings")
+OPERATIONS = ("research_prepare", "research_start", "research_list", "research_progress", "research_stop", "research_findings")
 KINDS = ("topic", "tracking")
 MOST = 50          # materials of one task
 OPEN = 20          # tasks of one member that are not at their end
@@ -87,12 +87,16 @@ def price_of(space, choice):
 
 
 def capabilities(space, available, role, db, me):
-    on = bool(available and space.research and role in ("owner", "member"))
+    """What a client needs for its entrance. `reason` says why no topic can be started, so that the entrance explains itself."""
+    own = bool(available and role in ("owner", "member"))
+    on = bool(own and space.research)
     choice = chosen(space, db, me) if on else None
     price = price_of(space, choice) if choice else None
-    return dict(version=1, topic=bool(on and space.own_models), tracking=on,
+    reason = ("role" if role not in ("owner", "member") else "account" if not available else "off" if not space.research or not space.own_models
+              else "model" if not choice else "price" if not price else "")
+    return dict(version=2, topic=not reason, tracking=on, reason=reason,
                 # Without a small model on the server tracking goes by names alone, and the client says that this may miss things.
-                trackingModel=space.tracker["model"] if on and space.tracker else "", daily=space.research["daily"] if on else 0,
+                trackingModel=space.tracker["model"] if on and space.tracker else "", daily=space.research["daily"] if on else 0, materials=MOST,
                 # A smaller limit than this cannot pay for a report.
                 least=worst(price, REPORT * 3, reports.SOURCES, "report") if price else 0,
                 # Dollars for a million tokens of the chosen model, in and out, at most. Empty when it is not known, and then no topic starts.
@@ -145,6 +149,42 @@ def refusal(db, mode, me, task, now, found=None):
     return None
 
 
+def _weight(sources, question):
+    return sum(len((one["quote"] + one["title"]).encode()) for one in sources) + len(question.encode())
+
+
+def _ready(space, db, me, data, now):
+    """Before the member agrees: the present revisions of what they chose, and what the research can cost at most. It reads, and starts nothing."""
+    require(set(data) == {"materials", "question"} and type(data["materials"]) is list and 0 < len(data["materials"]) <= MOST)
+    names, question = data["materials"], string(data, "question", 2000)
+    require(all(type(one) is str and 0 < len(one) <= 160 for one in names) and len(set(names)) == len(names))
+    choice = chosen(space, db, me)
+    require(choice, 409, "model_unavailable")
+    price = price_of(space, choice)
+    require(price, 409, "price_unknown")
+    found = materials.library(db, me, now)
+    items = [dict(material=one, revision=found[one][0] if one in found else "", usable=one in found and found[one][1]) for one in names]
+    usable = [dict(material=one["material"], revision=one["revision"]) for one in items if one["usable"]]
+    most = parts = skipped = 0
+    if usable:
+        try:
+            steps, skipped = _plan(db, dict(member=me), dict(scope=dict(materials=usable)), now)
+        except Refused:
+            steps = []  # None of them has a paragraph that fits into a request.
+        flat = [one for part in steps for one in part]
+        if flat:
+            # The report quotes at most so many paragraphs and characters of all of them.
+            heaviest = min(_weight(flat, question), REPORT * 4 + _weight([], question) + reports.SOURCES * 400)
+            most = sum(worst(price, _weight(part, question), len(part), "research") for part in steps) + worst(price, heaviest, min(len(flat), reports.SOURCES), "report")
+            parts = len(steps) + 1
+    return dict(materials=items, most=most, parts=parts, skipped=skipped, left=max(0, space.research["daily"] - _today(db, me, now)),
+                model=dict(provider=choice["provider"], name=choice["model"]))
+
+
+def _today(db, me, now):
+    return db.execute("SELECT coalesce(sum(spent),0) FROM research_costs WHERE member=? AND at>?", (me, now - DAY)).fetchone()[0]
+
+
 def _own(db, me, key):
     row = db.execute("SELECT * FROM research_tasks WHERE member=? AND id=?", (me, key)).fetchone()
     require(row, 404, "not_found")
@@ -191,14 +231,21 @@ def call(space, db, op, user, data, now):
     require(user["role"] in ("owner", "member"), 403, "read_only")
     db.create_function("doc_hash", 1, reading.doc_hash)
     db.create_function("has_text", 1, reading.has_text)
+    if op == "research_prepare":
+        require(space.research, 503, "research_disabled")
+        return _ready(space, db, me, data, now)
     if op == "research_start":
         # A paired phone may start one as well. It names material and a limit, and neither sees nor changes the key.
         require(space.research, 503, "research_disabled")
         return _start(space, db, me, data, now)
     if op == "research_list":
         require(not data)
-        return dict(items=[dict(_view(row), kind=row["kind"]) for row in
-                           db.execute("SELECT * FROM research_tasks WHERE member=? ORDER BY num DESC LIMIT 200", (me,))])
+        items = []
+        for row in db.execute("SELECT * FROM research_tasks WHERE member=? ORDER BY num DESC LIMIT 200", (me,)):
+            task = json.loads(row["task"])
+            items.append(dict(_view(row), kind=row["kind"], question=task["question"], materials=len(task["scope"]["materials"]),
+                              limit=(task.get("consent") or {}).get("limit", 0)))
+        return dict(items=items)
     if op == "research_findings":
         require(set(data) == {"id", "after"} and type(data["after"]) is int and data["after"] >= 0)
         row = _own(db, me, string(data, "id").upper())
@@ -344,10 +391,10 @@ def _prepare(space, db, row, task, now):
                     sources.append(places[place])
         if not sources:
             return _nothing(db, row, now)
-    cost = worst(price, sum(len((one["quote"] + one["title"]).encode()) for one in sources) + len(task["question"].encode()), len(sources), kind)
+    cost = worst(price, _weight(sources, task["question"]), len(sources), kind)
     if row["spent"] + cost > task["consent"]["limit"]:
         raise Refused("consent")
-    today = db.execute("SELECT coalesce(sum(spent),0) FROM research_costs WHERE member=? AND at>?", (row["member"], now - DAY)).fetchone()[0]
+    today = _today(db, row["member"], now)
     if today + cost > space.research["daily"]:
         # Goes on when the day has passed. The state says that it waits.
         require(cost <= space.research["daily"], 409, "daily_limit")
