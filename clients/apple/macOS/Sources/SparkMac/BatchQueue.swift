@@ -169,3 +169,29 @@ extension LibraryJobs {
         if run.state == .paused || run.state == .stopped { board.holdAll("上一批暂停或停止了，点继续再开始。") }
     }
 }
+
+/// What a task that is one thing from the person's side says about how it went.
+@MainActor final class Noted { var failure: String? }
+
+extension LibraryJobs {
+    /// A task on its own shows on the page of tasks like the others: what it is at, how long, what it cost.
+    func tracked(_ title: String, _ item: String, @_implicitSelfCapture _ work: @escaping @MainActor (Noted) async -> Void) -> Task<Void, Never> {
+        let board = board, run = board.begin(title: title, canPause: false, items: [("one", item)]), meter = CostMeter()
+        board.start("one", of: run, meter: meter)
+        live = (run, "one")
+        if !importProgress.isEmpty { board.step(importProgress, "one", of: run) }
+        // Made inside, so that the task counts its requests here.
+        return ModelUsage.$meter.withValue(meter) {
+            Task {
+                let noted = Noted()
+                await work(noted)
+                live = nil
+                if Task.isCancelled { board.finish(run, .stopped) }
+                else {
+                    board.end("one", of: run, noted.failure == nil ? .done : .failed, reason: noted.failure)
+                    board.finish(run, .done)
+                }
+            }
+        }
+    }
+}

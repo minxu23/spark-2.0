@@ -164,4 +164,32 @@ import SparkMobile
         ledger.pause(request, false)
         #expect(ledger.next(library: "L1", now: Date(), videos: true) != nil)
     }
+
+    @Test func aTaskOnItsOwnShowsItsStepCostAndFailure() async throws {
+        let (_, jobs, _, _) = try await setUp()
+        jobs.task = jobs.tracked("节目总结", "合成节目") { note in
+            jobs.importProgress = "正在写节目总结"
+            ModelUsage.meter?.add(1)
+            note.failure = "没有写成"
+        }
+        #expect(jobs.board.runs[0].state == .running)
+        await jobs.task?.value
+        let run = jobs.board.runs[0]
+        #expect(run.state == .done && run.failed == 1 && run.cost == 1 && run.items[0].reason == "没有写成")
+        #expect(run.items[0].steps.map(\.name) == ["正在写节目总结"])
+        jobs.importProgress = "别的任务"
+        #expect(jobs.board.runs[0].items[0].steps.count == 1)
+    }
+
+    /// Between two episodes gone on with, a batch of the queue does not slip in beside them.
+    @Test func theQueueStaysOutWhileSeveralAreGoneOnWith() async throws {
+        let (workspace, jobs, rows, _) = try await setUp()
+        jobs.chain = true
+        jobs.enqueue(plan(jobs, [rows[0]], .link), workspace: workspace)
+        #expect(!jobs.busy && jobs.task == nil && jobs.board.runs.first?.state == .queued)
+        jobs.chain = false
+        jobs.pump()
+        try await wait { jobs.board.queue.isEmpty && !jobs.busy && !jobs.chain }
+        #expect(jobs.results[feed.id]?.first?.status == .link)
+    }
 }
