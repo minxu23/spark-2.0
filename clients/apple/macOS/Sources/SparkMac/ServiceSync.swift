@@ -383,7 +383,7 @@ import SparkCore
         let folder = (saved.path as NSString).deletingLastPathComponent
         guard fresh.articles.contains(where: { $0.isShowSummary && $0.documents.contains { $0.path == saved.path } })
         else { return (saved.path, []) }
-        var kept: [String] = []
+        var kept: [String] = [], removed = false
         let older = fresh.articles.filter(\.isShowSummary).flatMap { page in page.documents.map { (page, $0.path) } }
             .filter { $0.1 != saved.path && ($0.1 as NSString).deletingLastPathComponent == folder }
         for (page, path) in older.sorted(by: { $0.1 < $1.1 }) {
@@ -408,13 +408,18 @@ import SparkCore
                 kept.append(name + "（没能移到废纸篓）"); continue
             }
             defer { try? directory.close() }
+            removed = true
             // Its records go with it, so that another download may have its name.
             unlinkat(directory.fileDescriptor, ".spark2-sync-" + digest([account,"download",receipt.remote]), 0)
             book[fileKey] = nil
             book[digest([sender,"local:" + path])] = nil
         }
         // A name that cannot be changed stays as it is; what was kept is still to be told.
-        return ((try? takePlainName(saved.path, of: plan)) ?? saved.path, kept)
+        // Renamed only after an older one left, and not while something links to it under the name that it has.
+        let linked = fresh.articles.contains { other in
+            other.documents.contains { $0.path != saved.path && ShowSummary.links(other.originals[$0.path] ?? $0.markdown, from: $0.path, to: saved.path) }
+        }
+        return (removed && !linked ? (try? takePlainName(saved.path, of: plan)) ?? saved.path : saved.path, kept)
     }
 
     /// The new copy takes the name without anything that told it apart, once no other file has that name.

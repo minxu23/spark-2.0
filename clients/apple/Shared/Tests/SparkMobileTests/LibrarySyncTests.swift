@@ -27,6 +27,10 @@ actor ArticleService {
     var restored: String?
     /// Reading these fails.
     var corrupt = Set<String>()
+    /// What the service says a summary is about.
+    var digests = [String: [String: String]]()
+    /// Put away and written anew after the list was read, while the numbers are asked for.
+    var replacing: (old: String, new: String, article: Article)?
     /// Replies of these operations get lost once.
     var losing = Set<String>()
     /// After such a loss nothing answers any more.
@@ -89,12 +93,19 @@ actor ArticleService {
             }])
         case "visit": return try reply(200, ["since": since as Any? ?? NSNull(), "count": 0])
         case "versions":
+            if let change = replacing {
+                replacing = nil
+                articles[change.old]?.archived = true
+                articles[change.old]?.rev += 1
+                articles[change.new] = change.article
+            }
             return try reply(200, Dictionary(uniqueKeysWithValues: (input["ids"] as! [String]).compactMap { id in
                 articles[id].flatMap { $0.archived ? nil : (id, $0.rev as Any) }
             }))
         case "pull":
             return try reply(200, ["items": articles.sorted { $0.key < $1.key }.map { id, article in
-                ["id": id, "title": article.title, "rev": article.rev, "owner": "owner", "archived": article.archived] as [String: Any]
+                ["id": id, "title": article.title, "rev": article.rev, "owner": "owner", "archived": article.archived]
+                    .merging(digests[id].map { ["digest": $0] } ?? [:]) { $1 } as [String: Any]
             }])
         case "read":
             if let reading { await reading() }
@@ -343,6 +354,91 @@ actor ArticleService {
         await sync.run(whole: true)
         #expect(try await library.entry("old")?.archived == true)
         #expect(try await library.entry("new")?.archived == false)
+    }
+
+    // A summary with something of the person in it stays, whatever has not reached the service yet.
+    @Test(arguments: ["star", "highlight", "reflection", "online star", "edited", "linked", "nothing"])
+    func aReplacedSummaryWithSomethingInItStays(_ what: String) async throws {
+        await service.set {
+            $0.articles["old"] = .init(title: "示例节目", body: "旧总结", source: "示例节目", overview: true)
+            $0.articles["other"] = .init(title: "另一篇", body: what == "linked" ? "见[[示例节目]]" : "无关")
+        }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        let item = ShelfItem(kind: .doc, id: "old", title: "示例节目", rev: 1, updated: 0)
+        let local = try #require(session.local).store
+        switch what {
+        case "star": local.set(.starred, true, of: item)
+        case "highlight": local.change(item.key) { $0.highlights = [Highlight(id: UUID(), section: .body, paragraph: 0, leaf: 0, start: 0,
+            seal: PassageSeal(Substring("旧总结").unicodeScalars[...]), quote: "旧总结", note: "", created: .now, updated: .now)] }
+        case "reflection": local.change(item.key) { $0.reflection = "读后感" }
+        case "online star": try #require(session.connection).store.set(.starred, true, of: item)
+        case "edited": try await edit(session, "old", "手机改的")
+        default: break
+        }
+        await service.set {
+            $0.articles["old"]?.archived = true
+            $0.articles["old"]?.rev = 2
+            $0.articles["new"] = .init(title: "示例节目", body: "新总结", source: "示例节目", overview: true)
+        }
+        await sync.run(whole: true)
+        await sync.run(whole: true)
+        let stays = what != "nothing"
+        #expect(try await library.entry("old")?.archived == !stays)
+        #expect(try await library.entry("new")?.archived == false)
+        #expect(sync.held.filter { $0.id == "old" }.count == (stays ? 1 : 0))
+        #expect(await service.articles["old"]?.archived == true)
+    }
+
+    // The summary of a meeting is not named like the meeting, and a new one may be written in the middle of a round.
+    @Test(arguments: ["meeting", "in the middle"]) func theOldSummaryNeverLeavesBeforeTheNewOneIsHere(_ what: String) async throws {
+        let title = what == "meeting" ? "大会总结：示例大会" : "示例大会"
+        let next = ArticleService.Article(title: title, body: "新总结", source: "示例大会", overview: true)
+        await service.set { $0.articles["old"] = .init(title: title, body: "旧总结", source: "示例大会", overview: true) }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        await service.set {
+            $0.corrupt = ["new"]
+            if what == "meeting" {
+                $0.articles["old"]?.archived = true
+                $0.articles["old"]?.rev = 2
+                $0.articles["new"] = next
+            } else {
+                $0.replacing = ("old", "new", next)
+            }
+        }
+        await sync.run(whole: true)
+        #expect(try await library.entry("old")?.archived == false)
+        await service.set { $0.corrupt = [] }
+        await sync.run(whole: true)
+        #expect(try await library.entry("old")?.archived == true)
+        #expect(try await library.entry("new")?.archived == false)
+    }
+
+    // A summary that an earlier Spark synced says nothing of what it is, and the service has already replaced it.
+    // Also an edit here, on a short round: it stays under its own name and nothing of it is sent.
+    @Test(arguments: ["saved without kind", "edited, short round"]) func aMarkedSummaryOfAnEarlierSparkStays(_ what: String) async throws {
+        await service.set { $0.articles["old"] = .init(title: "示例节目", body: "旧总结", source: "示例节目", overview: what != "saved without kind") }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        if what == "saved without kind" {
+            try #require(session.local).store.set(.starred, true, of: ShelfItem(kind: .doc, id: "old", title: "示例节目", rev: 1, updated: 0))
+        } else {
+            try await edit(session, "old", "手机改的")
+        }
+        await service.set {
+            $0.digests["old"] = ["kind": "show", "category": "播客", "source": "示例节目"]
+            $0.articles["old"]?.archived = true
+            $0.articles["old"]?.rev = 2
+            $0.articles["new"] = .init(title: "示例节目", body: "新总结", source: "示例节目", overview: true)
+        }
+        await sync.run(whole: what == "saved without kind")
+        await sync.run(whole: true)
+        #expect(try await library.entry("old")?.archived == false)
+        #expect(sync.held.filter { $0.id == "old" }.count == 1)
+        #expect(try await library.all().filter { !$0.archived }.map(\.id).sorted() == ["new", "old"])
+        #expect(await service.articles.count == 2)
+        #expect(await service.articles["old"]?.body == "旧总结")
     }
 
     @Test func aLostReplyDoesNotStoreTwice() async throws {

@@ -129,6 +129,7 @@ extension LibraryJobs {
         if !state.reflection.isEmpty || page.hasNotes { reasons.append("有读后感或笔记") }
         if state.starred { reasons.append("加了星标") }
         if state.later { reasons.append("在稍后读里") }
+        if !state.tags.isEmpty { reasons.append("加了标签") }
         if ShowSummary.changed(text) { reasons.append("你改过正文") }
         if library.articles.contains(where: { other in
             other.id != page.id && other.documents.contains {
