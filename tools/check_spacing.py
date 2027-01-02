@@ -75,7 +75,7 @@ def code_end(l):
     return len(l)
 
 # 已发出的服务端只认带空格的图片占位；另两处用来识别旧内容。
-KEPT = ("［图片 ", "/\\(day) 信息简报.md", "篇，每类列出最近 30 篇", r'result == "新增 \(rows.count) 篇"')
+KEPT = ("覆盖首尾，限 600 字", "［图片 ", "/\\(day) 信息简报.md", "篇，每类列出最近 30 篇", r'result == "新增 \(rows.count) 篇"')
 
 
 def check(fix=False):

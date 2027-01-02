@@ -218,7 +218,7 @@ struct PodcastEdition {
         let revisions = repair.isEmpty ? "" : #""revisions":[{"id":0,"shortTitle":"目录短标题","anchors":["关键词一","关键词二"]}],"#
         let data = try await EpisodeService.summarize(material,progress:progress) { part, final in
             if !final {
-                let condensed = try await generate("用中文合并各段的主要论点、数字、人物，覆盖首尾，限600字。返回 JSON 对象，唯一字段为字符串 brief。",part)
+                let condensed = try await generate("用中文合并各段的主要论点、数字、人物，覆盖首尾，限 600 字。返回 JSON 对象，唯一字段为字符串 brief。",part)
                 guard let value = try JSONDecoder().decode([String:String].self,from:Data(condensed.utf8))["brief"],
                       Self.chinese(value) else { throw LibraryIssue.noReadableFiles }
                 return value
