@@ -1,5 +1,6 @@
 import Foundation
 import SparkIngestion
+import SparkMobile
 
 extension EpisodeWriter {
     static func pendingSummary(_ original:String) -> Bool {
@@ -22,6 +23,7 @@ extension EpisodeWriter {
         progress:@escaping @MainActor @Sendable (String)->Void = {_ in},
         translationRoot:URL? = nil, approvedCloud:ModelConnection? = nil,
         podcastPrompt:(@Sendable (String,String) async throws -> String)? = nil,
+        manuscriptAsk: EpisodeEdition.Ask? = nil,
         checkPodcastWrite: @MainActor @Sendable () throws -> Void = {},
         generate:@Sendable (EpisodeNotes,String,@MainActor @Sendable (String)->Void) async throws -> String? = {
             try await $0.localSummary(model:$1,progress:$2)
@@ -46,6 +48,28 @@ extension EpisodeWriter {
                     throw LibraryWriter.Failure("请检查节目整理模型。")
                 }
                 try draft.requireUnchangedTranscript()
+            }
+            // A podcast with its saved captions is written up as the phone does it. The captions stay in
+            // their file, so the text in the article can be edited. Local models keep the shorter steps.
+            let podcast = draft.header.contains("kind: \"播客\"") || library.records[path]?.article.kind == "播客"
+            if podcast, manuscriptAsk != nil || (approvedCloud != nil && podcastPrompt == nil),
+               let paragraphs = EpisodeManuscript.paragraphs(draft,original:original,path:path,library:library) {
+                let updated = try await EpisodeManuscript.write(draft,paragraphs:paragraphs,
+                    cache:translationRoot.map { EpisodeManuscript.Answers(root:$0,path:path,model:approvedCloud?.description ?? model) },
+                    progress:progress,check:{
+                        try checkPodcastWrite()
+                        guard try LibraryWriter.latest(library.location,path:path).utf8.elementsEqual(original.utf8)
+                        else { throw LibraryWriter.Conflict() }
+                    },ask:manuscriptAsk ?? { prompt,limit,timeout in
+                        guard let approvedCloud else { throw LibraryIssue.changed }
+                        return try await approvedCloud.manuscriptText(prompt,maxTokens:limit,timeout:timeout)
+                    })
+                try await MainActor.run {
+                    try Task.checkCancellation()
+                    try checkPodcastWrite()
+                    try LibraryWriter.write(library.location,path:path,text:updated,expected:original)
+                }
+                return
             }
             // Edited titles are not covered by the consent check for sending caption text.
             let localTitle = approvedCloud == nil && podcastPrompt == nil ? draft.titleHint : ""

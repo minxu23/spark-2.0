@@ -30,22 +30,20 @@ struct EpisodeSampleTests {
         let lines = original.components(separatedBy:"\n")
         let title = lines.first(where:{ $0.hasPrefix("# ") }).map { String($0.dropFirst(2)) } ?? field("title")
         // The saved captions carry the times; the manuscript in the file is their fallback.
-        var cues = [(Double,String)]()
         let attachment = field("spark_transcript")
+        var paragraphs = [(Double,String)]()
         if !attachment.isEmpty,
            let data = try? Data(contentsOf:source.deletingLastPathComponent().appendingPathComponent(attachment)),
            let timeline = OfflineCapture.parseCaptionData(data,format:(attachment as NSString).pathExtension) {
-            cues = zip(timeline.seconds,timeline.lines).map { (Double($0.0),$0.1) }
+            var text = "", start = 0.0
+            for (at,line) in zip(timeline.seconds,timeline.lines) {
+                if text.isEmpty { start = Double(at) } else { text += " " }
+                text += line
+                let ended = [".","?","!","。","？"].contains { line.hasSuffix($0) }
+                if (text.count >= 300 && ended) || text.count >= 700 { paragraphs.append((start,text)); text = "" }
+            }
+            if !text.isEmpty { paragraphs.append((start,text)) }
         }
-        var paragraphs = [(Double,String)]()
-        var text = "", start = 0.0
-        for (at,line) in cues {
-            if text.isEmpty { start = at } else { text += " " }
-            text += line
-            let ended = line.hasSuffix(".") || line.hasSuffix("?") || line.hasSuffix("!") || line.hasSuffix("。") || line.hasSuffix("？")
-            if (text.count >= 300 && ended) || text.count >= 700 { paragraphs.append((start,text)); text = "" }
-        }
-        if !text.isEmpty { paragraphs.append((start,text)) }
         if paragraphs.isEmpty {
             paragraphs = transcript.map { (0,$0) }
         }

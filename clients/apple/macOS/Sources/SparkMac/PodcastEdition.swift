@@ -388,28 +388,24 @@ struct EpisodeDraft {
     }
 }
 
-extension PodcastEdition {
-    func document(original:String, overview:Overview, sections:[Section], translations:[String]) throws -> String {
-        let draft = try EpisodeDraft(original).withoutTranslations
-        let keys = draft.header.map { $0.prefix(while: { $0 != ":" }).trimmingCharacters(in:.whitespaces) }
-        guard !keys.contains("spark_edition"),
-              !source.contains(where: { $0.hasPrefix("## ") }),
-              Data(draft.transcript.trimmingCharacters(in:.newlines).utf8) == Data(source.joined(separator:"\n\n").utf8)
-        else { throw LibraryIssue.changed }
-        let tldr = String(decoding:try JSONEncoder().encode(Self.line(overview.tldr)),as:UTF8.self)
-        let topics = String(decoding:try JSONEncoder().encode(overview.displayTopics),as:UTF8.self)
+extension EpisodeDraft {
+    /// The header of a finished episode. Fields that someone edited stay as they are.
+    func editionHeader(tldr lead:String, topics list:[String], labels:[ChapterLabel] = []) throws -> String {
+        let keys = header.map { $0.prefix(while: { $0 != ":" }).trimmingCharacters(in:.whitespaces) }
+        guard !keys.contains("spark_edition") else { throw LibraryIssue.changed }
+        let tldr = String(decoding:try JSONEncoder().encode(PodcastEdition.line(lead)),as:UTF8.self)
+        let topics = String(decoding:try JSONEncoder().encode(list),as:UTF8.self)
         // Collection seeds the shelf summary from the first extract. Preserve edited metadata.
         var generatedSummary: String?
-        if let first = draft.extracts.split(separator:"\n").first, first.hasPrefix("- "),
+        if let first = extracts.split(separator:"\n").first, first.hasPrefix("- "),
            keys.filter({ $0 == "tldr" }).count == 1 {
             let seed = String(first.dropFirst(2).prefix(280))
             generatedSummary = "tldr: " + String(decoding:try JSONEncoder().encode(seed),as:UTF8.self)
         }
-        let labels = sections.compactMap(\.label)
         let labelsJSON = String(decoding: try JSONEncoder().encode(labels), as: UTF8.self)
-        let header = draft.header.map { line in
+        return header.map { line in
             if line == "spark_summary: pending" {
-                var fields = "spark_summary: complete\n" + Self.versionLine
+                var fields = "spark_summary: complete\n" + PodcastEdition.versionLine
                 if !labels.isEmpty && !keys.contains("spark_chapter_labels") {
                     fields += "\nspark_chapter_labels: " + labelsJSON
                 }
@@ -420,6 +416,18 @@ extension PodcastEdition {
             if let generatedSummary, line.utf8.elementsEqual(generatedSummary.utf8) { return "tldr: " + tldr }
             return line
         }.joined(separator:"\n")
+    }
+}
+
+extension PodcastEdition {
+    func document(original:String, overview:Overview, sections:[Section], translations:[String]) throws -> String {
+        let draft = try EpisodeDraft(original).withoutTranslations
+        let keys = draft.header.map { $0.prefix(while: { $0 != ":" }).trimmingCharacters(in:.whitespaces) }
+        guard !keys.contains("spark_edition"),
+              !source.contains(where: { $0.hasPrefix("## ") }),
+              Data(draft.transcript.trimmingCharacters(in:.newlines).utf8) == Data(source.joined(separator:"\n\n").utf8)
+        else { throw LibraryIssue.changed }
+        let header = try draft.editionHeader(tldr:overview.tldr,topics:overview.displayTopics,labels:sections.compactMap(\.label))
         return try header + draft.preface + "\n"
             + render(draft,overview:overview,sections:sections,translations:translations)
     }

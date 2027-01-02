@@ -261,7 +261,7 @@ extension ModelConnection {
     }
     var disclosure:String {
         "将所选播客或会议的完整字幕或转写正文分批发送至 " + description +
-        "，生成中英对照稿和单集小结。长节目会多次调用，可能产生费用。不会发送音视频或其他资料。"
+        "，生成中英对照稿和单集小结，播客会同时发送节目标题和简介。长节目会多次调用，可能产生费用。不会发送音视频或其他资料。"
     }
 
     func generateJSON(_ instruction:String, _ part:String) async throws -> String {
