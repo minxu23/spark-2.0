@@ -187,7 +187,7 @@ internal class ModelClient(val choice: ModelChoice, internal val key: String, /*
 
     private suspend fun compatible(prompt: String, limit: Int, seconds: Long): String {
         val isRouter = choice.provider == ModelChoice.Provider.OPEN_ROUTER
-        val url = if (isRouter) "https://openrouter.ai/api/v1/chat/completions" else address(choice.base)?.toString() ?: throw Failure("接口地址不对。请填以 https:// 开头的地址，到 /v1 为止。")
+        val url = if (isRouter) "https://openrouter.ai/api/v1/chat/completions" else address(choice.base)?.toString() ?: throw Failure("接口地址不对。请填以 https:// 开头的地址，到 /v1为止。")
         var name = "max_tokens"
         suspend fun send(limit: Int, effort: String?) = post(url, mapOf("Authorization" to "Bearer $key", "Accept" to "application/json"), seconds) {
             question(prompt)

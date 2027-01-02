@@ -60,7 +60,7 @@ internal fun ColumnScope.InformationSources(connection: Connection, place: Place
         Column(Modifier.fillMaxSize().padding(end = if (wide) detailRailWidth else 0.dp)) {
             BrainBlock {
                 if (showSearch) SourceSearch(place)
-                if (!wide) BrainLine("${shown.size} 个来源", if (pinnedOnly) "已固定" else active.ifEmpty { "来源分类" }) { choosing = true }
+                if (!wide) BrainLine("${shown.size}个来源", if (pinnedOnly) "已固定" else active.ifEmpty { "来源分类" }) { choosing = true }
             }
             LazyColumn(Modifier.weight(1f), place.gatheredRows("信息 来源"), contentPadding = PaddingValues(bottom = LocalRoom.current)) {
                 when {
@@ -72,7 +72,7 @@ internal fun ColumnScope.InformationSources(connection: Connection, place: Place
                     BrainBlock {
                         Row(Modifier.fillMaxWidth()) {
                             Box(Modifier.weight(1f)) {
-                                SideLine(source.name, "${source.count} 篇 · ${source.unread ?: 0} 篇未读") {
+                                SideLine(source.name, "${source.count}篇 · ${source.unread ?: 0}篇未读") {
                                     open(source.name)
                                 }
                             }

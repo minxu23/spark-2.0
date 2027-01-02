@@ -69,7 +69,7 @@ data class Review(
         internal fun stamp(now: Long, model: String): String {
             // LocalTime.ofInstant is missing before Android 12.
             val time = Instant.ofEpochSecond(now).atZone(ZoneId.systemDefault())
-            return "${ReviewLead.date(day(now))} ${"%02d:%02d".format(java.util.Locale.ROOT, time.hour, time.minute)}（在手机上生成，$model）"
+            return "${ReviewLead.date(day(now))}${"%02d:%02d".format(java.util.Locale.ROOT, time.hour, time.minute)}（在手机上生成，$model）"
         }
     }
 }
@@ -106,6 +106,7 @@ internal class ReviewDesk(private val review: Review, private val begun: Long, p
     private val since = begun - review.days * DAY
     private val first = day(since)
     private val period = ReviewLead.period(first, today, review.days)
+    private val promptPeriod = ReviewLead.period(first, today, review.days, gap = " ")
     private val written = ReviewLead.date(today)
     /** The day that divides the claims from what came later. */
     private val cutoff: LocalDate = day(begun - review.months * 30 * DAY)
@@ -145,7 +146,7 @@ internal class ReviewDesk(private val review: Review, private val begun: Long, p
     // Writing
 
     private suspend fun items(texts: List<LibraryText>, withText: Boolean = false) = texts.mapNotNull { currentCoroutineContext().ensureActive(); it.item(states[it.id], withText) }
-    private fun span(items: List<ReviewPrompt.Item>) = listOf(items.minOf { it.day }, items.maxOf { it.day }).joinToString(" 至 ") { ReviewLead.date(LocalDate.parse(it)) }
+    private fun span(items: List<ReviewPrompt.Item>) = listOf(items.minOf { it.day }, items.maxOf { it.day }).joinToString("至") { ReviewLead.date(LocalDate.parse(it)) }
     private fun used(count: Int, all: Int) = if (count < all) "，用了其中${count}篇" else ""
 
     private fun draft(prompt: String, items: List<ReviewPrompt.Item>, prefix: String, title: String, titled: String?, facts: List<String>, lead: String, seen: List<String> = emptyList()) =
@@ -161,7 +162,7 @@ internal class ReviewDesk(private val review: Review, private val begun: Long, p
                 val items = items(all.takeLast(ReviewPrompt.MOST_READ))
                 val known = all.map { it.id }.toSet()
                 val unread = texts.count { it.collected >= first.toString() && it.id !in known }
-                draft(ReviewPrompt.reading(items, all.size, period), items, "阅读复盘：", "阅读复盘：$period", "时间范围：$period",
+                draft(ReviewPrompt.reading(items, all.size, promptPeriod), items, "阅读复盘：", "阅读复盘：$period", "时间范围：$period",
                       listOf("读了${all.size}篇${used(items.size, all.size)}；这段时间新进来但没读的${unread}篇"), ReviewLead.reading(period, all.size, unread))
             }
             Review.Kind.CLIPS -> {
@@ -173,7 +174,7 @@ internal class ReviewDesk(private val review: Review, private val begun: Long, p
                 val tags = all.flatMap { states[it.id]?.tags.orEmpty() }.toSet().filter { it.length >= 2 }
                 val near = Topics.newest(texts.filter { text -> text.id !in known && text.collected >= first.toString() && tags.any { text.title.contains(it, true) || text.tldr.contains(it, true) } })
                 val related = items(near.take(ReviewPrompt.MOST_RELATED))
-                draft(ReviewPrompt.clips(items, period, Topics.ranked(old.map { states[it.id]?.tags.orEmpty() }), related), items, "剪藏复盘：", "剪藏复盘：$period", "时间范围：$period",
+                draft(ReviewPrompt.clips(items, promptPeriod, Topics.ranked(old.map { states[it.id]?.tags.orEmpty() }), related), items, "剪藏复盘：", "剪藏复盘：$period", "时间范围：$period",
                       listOf("这段时间存了${all.size}篇${used(items.size, all.size)}，更早的${old.size}篇；资料库里相关的新内容${related.size}篇"), ReviewLead.clips(period, all.size), (related.map { it.id } + old.map { it.id }))
             }
             Review.Kind.PICKED -> {
@@ -186,7 +187,7 @@ internal class ReviewDesk(private val review: Review, private val begun: Long, p
                 val items = items(all.take(ReviewPrompt.MOST_WITH_TAG))
                 if (items.size < ArticleTags.LEAST) throw Nothing(TOO_FEW_TAGGED)
                 draft(ReviewPrompt.tag(topic, items, all.associate { it.id to it.kind }, all.size), items, "主题综述：", review.title, null,
-                      listOf("主题：$topic", "读了${items.size}篇" + if (all.size > items.size) "（${ReviewPrompt.limit(all.size)}）" else ""), ReviewLead.tag(topic, items.size, span(items), written))
+                      listOf("主题：$topic", "读了${items.size}篇" + if (all.size > items.size) "（${ReviewPrompt.limit(all.size).replace(" ", "")}）" else ""), ReviewLead.tag(topic, items.size, span(items), written))
             }
             Review.Kind.TOPIC -> {
                 val (found, sought) = search(texts, ask, keep, tell)
@@ -194,7 +195,7 @@ internal class ReviewDesk(private val review: Review, private val begun: Long, p
                 if (items.size < 3) throw Nothing(if (items.isEmpty()) "资料库里没有找到跟「$topic」相关的内容。" else "资料库里跟「$topic」相关的内容只有${items.size}篇，不够复盘。")
                 tell("正在用${items.size}篇写来龙去脉")
                 val span = span(items)
-                draft(ReviewPrompt.topic(topic, items), items, "来龙去脉：", review.title, "检索的主题：$topic", listOf("材料${items.size}篇，时间跨度 $span", sought.remark),
+                draft(ReviewPrompt.topic(topic, items), items, "来龙去脉：", review.title, "检索的主题：$topic", listOf("材料${items.size}篇，时间跨度$span", sought.remark),
                       ReviewLead.topic(topic, items.size, span, written), sought.sampled)
             }
             Review.Kind.CLAIMS -> {
@@ -214,7 +215,7 @@ internal class ReviewDesk(private val review: Review, private val begun: Long, p
                 tell("正在对照之后的${sides.new.size}篇检验${claims.size}条判断")
                 val day = ReviewLead.date(cutoff)
                 draft(ReviewPrompt.verdict(claims, sides.new, topic), items, "", review.title, null,
-                      listOf("判断取自 $day 以前的${sides.old.size}篇，对照之后的${sides.new.size}篇，共${claims.size}条", sides.remark),
+                      listOf("判断取自${day}以前的${sides.old.size}篇，对照之后的${sides.new.size}篇，共${claims.size}条", sides.remark),
                       ReviewLead.claims(topic, day, sides.old.size, sides.new.size, claims.size, written), sides.seen)
             }
         }

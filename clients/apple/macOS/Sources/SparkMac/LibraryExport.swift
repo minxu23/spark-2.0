@@ -459,15 +459,12 @@ struct LibraryExportPanel: View {
     }
   }
 
-  /// 「Spark资料_20261226.zip」, with _2 and so on beside one of the same day.
+  /// 「Spark资料_20261226.zip」, with the time of day behind it beside one of the same day.
   private static func archiveName(_ folder: LibraryLocation?) -> String {
-    let stem = "Spark资料_" + LibraryWriter.dayStamp(.now)
-    var name = stem + ".zip", number = 1
-    while let folder, LibraryWriter.occupied(folder, name) {
-      number += 1
-      name = stem + "_\(number).zip"
-    }
-    return name
+    let names = DistinctName.candidates("Spark资料_" + LibraryWriter.dayStamp(.now), end: ".zip", time: .now,
+                                        identity: UUID().uuidString)
+    // The last one carries a mark of its own, so it is free.
+    return names.first { name in folder.map { !LibraryWriter.occupied($0, name) } ?? true } ?? names[names.count - 1]
   }
 
   private func export() {

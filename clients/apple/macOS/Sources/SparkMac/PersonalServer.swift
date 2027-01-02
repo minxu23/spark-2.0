@@ -42,6 +42,9 @@ final class PersonalServer: @unchecked Sendable {
         (tcp.enableKeepalive, tcp.connectionTimeout) = (true, 10)
         let parameters = NWParameters(tls: tls, tcp: tcp)
         parameters.allowLocalEndpointReuse = true
+        // Listening for both versions, connections to the address of Tailscale arrive but never complete (tried on macOS, 2027-01-02).
+        // Every address that a device is given is IPv4, and a `.local` name has one too.
+        (parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = .v4
         listener = try NWListener(using: parameters, on: port == 0 ? .any : NWEndpoint.Port(rawValue: port)!)
         self.answer = answer
         listener.stateUpdateHandler = { [listener] state in

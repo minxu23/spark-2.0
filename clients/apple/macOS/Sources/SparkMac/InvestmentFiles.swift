@@ -198,10 +198,10 @@ struct InvestmentFiles: Sendable {
         while name.hasPrefix(".") { name.removeFirst() }
         name = String(name.prefix(40)).trimmingCharacters(in: .whitespaces)
         let base = name.isEmpty ? "项目" : name
-        var id = base, number = 1
-        while LibraryWriter.occupied(location, prefix + Self.folder + "/" + id) {
-            number += 1
-            id = base + "_\(number)"
+        let names = DistinctName.candidates(base, end: "", time: Date(timeIntervalSince1970: TimeInterval(now)),
+                                            identity: UUID().uuidString)
+        guard let id = names.first(where: { !LibraryWriter.occupied(location, prefix + Self.folder + "/" + $0) }) else {
+            throw DistinctName.taken()
         }
         let directory = try open(id, create: true)
         defer { try? directory.close() }

@@ -68,7 +68,7 @@ import Testing
         let (sync,note,_) = try await interrupted()
         let other = ServiceConnection.Document(id:"other",owner:"owner",title:"标题",rev:1,body:"另一篇",archived:false)
         let second = try sync.accept(other)
-        #expect((second.path as NSString).lastPathComponent == "标题（服务副本）_2.md")
+        #expect((second.path as NSString).lastPathComponent.hasPrefix("标题（服务副本）（"))
         #expect(try sync.accept(document()).path.hasSuffix(note.lastPathComponent))
     }
 }

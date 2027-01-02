@@ -244,7 +244,7 @@ internal fun HalfSheet(title: String, close: () -> Unit, content: @Composable ()
 internal fun Contents(state: ReaderPage.State, language: Bilingual.Language, hasRelated: Boolean, go: (Goal) -> Unit, show: (ReadingSection, Int, Int) -> Unit, notes: (() -> Unit)?) = Column(Modifier.padding(horizontal = 21.dp)) {
     var marks by rememberSaveable { mutableStateOf(false) }
     val joined = state.joined
-    if (notes != null) Segments(listOf(false, true), marks, { if (it) "划线 ${joined.size}" else "章节" }) { marks = it }
+    if (notes != null) Segments(listOf(false, true), marks, { if (it) "划线${joined.size}" else "章节" }) { marks = it }
     @Composable
     fun line(title: String, detail: String? = null, indent: Int = 0, run: () -> Unit) = Column(Modifier.clickable(role = Role.Button, onClick = run)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 14.dp * indent, top = 8.dp, bottom = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {

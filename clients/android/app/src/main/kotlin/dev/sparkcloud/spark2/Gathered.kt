@@ -186,7 +186,7 @@ internal fun GatheredPages(connection: Connection, place: Place, category: Strin
                                             }
                                             items(related, key = { "related:" + it.name }) { other ->
                                                 BrainBlock {
-                                                    SideLine(other.media.title.ifBlank { other.title }, "${other.talks.size + other.shorts.size} 期") {
+                                                    SideLine(other.media.title.ifBlank { other.title }, "${other.talks.size + other.shorts.size}期") {
                                                         place.gathering = other.name
                                                         place.shown = PAGE
                                                     }
@@ -456,7 +456,7 @@ private fun EditionList(place: Place, group: Gathering, editions: List<Gathering
         SideTitle("历届") { PlainLink("收起") { place.picks.remove("editions"); place.picks["hideEditions"] = group.name } }
         Meta(group.media.series)
         editions.forEach { other ->
-            SideLine(other.media.year + " 年", other.talks.size.toString() + " 篇", isNow = other.name == group.name) {
+            SideLine(other.media.year + "年", other.talks.size.toString() + "篇", isNow = other.name == group.name) {
                 place.picks.remove("editions")
                 place.gathering = other.name
             }
@@ -477,7 +477,7 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
         item("card") {
             if (Spark.colors.isCloudPalette) {
                 MediaTitle(group, true, { openMedia(connection, place, it) }) {
-                    if (editions.size > 1 && place.choice.picked == null) PlainLink(group.media.year + " 年") {
+                    if (editions.size > 1 && place.choice.picked == null) PlainLink(group.media.year + "年") {
                         if (place.shape == Shape.OPEN) {
                             place.picks.remove("hideEditions")
                             place.railShelf.remove(RailScope(place.tab, RailKind.EDITIONS, group.name))
@@ -485,14 +485,14 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
                         }
                         else if (place.picks["editions"] == group.name) place.picks.remove("editions")
                         else place.picks["editions"] = group.name
-                    } else if (group.media.year.isNotBlank()) Meta(group.media.year + " 年")
+                    } else if (group.media.year.isNotBlank()) Meta(group.media.year + "年")
                 }
                 if (!wide && place.shape != Shape.OPEN && editions.size > 1 && place.picks["editions"] == group.name && place.choice.picked == null)
                     EditionList(place, group, editions)
             } else if (editions.size < 2) MediaHeader(group, true) { openMedia(connection, place, it) }
             else {
                 BrainBlock {
-                    BrainLine(group.media.series, if (place.choice.picked == null) group.media.year + " 年" else null) {
+                    BrainLine(group.media.series, if (place.choice.picked == null) group.media.year + "年" else null) {
                         if (place.picks["editions"] == group.name) place.picks.remove("editions")
                         else place.picks["editions"] = group.name
                     }
@@ -531,7 +531,7 @@ private fun ColumnScope.MeetingPage(connection: Connection, place: Place, group:
             }
             brainAgenda && tracks.isNotEmpty() && place.choice.picked == null && place.picks["agenda " + group.name] == null -> {
                 item("agenda") { BrainBlock {
-                    BrainLine("本届议题 · ${group.talks.size} 篇", "分会与日期") { place.picks["agenda " + group.name] = "tracks" }
+                    BrainLine("本届议题 · ${group.talks.size}篇", "分会与日期") { place.picks["agenda " + group.name] = "tracks" }
                 } }
                 numbered(connection, place, group.talks, place.choice)
             }
