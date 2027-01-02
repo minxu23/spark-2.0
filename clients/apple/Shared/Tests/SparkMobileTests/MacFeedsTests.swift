@@ -50,6 +50,28 @@ import Testing
         #expect(sync.contents.syncsFeeds != true)
     }
 
+    @Test func theMacSaysWhichSourcesAreNotCheckedOnTheirOwn() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var quiet = Self.feed("https://a.example/feed"); quiet.manual = true
+        var automatic = Self.feed("https://b.example/feed"); automatic.manual = false
+        let rows = [quiet, automatic]
+        await mac.set { $0.feeds = rows }
+        let phone = session()
+        let sync = try await turnOn(phone)
+        let own = try #require(phone.subscriptions)
+        func manual(_ address: String) -> Bool? { own.feeds.first { $0.address == address }?.manual }
+        #expect(manual("https://a.example/feed") == true && manual("https://b.example/feed") == false)
+        // A choice made here stays while the Mac says the same.
+        own.setManual(try #require(own.feeds.first { $0.address == "https://a.example/feed" }).id, false)
+        await sync.run()
+        #expect(manual("https://a.example/feed") == false)
+        automatic.manual = true
+        let changed = [quiet, automatic]
+        await mac.set { $0.feeds = changed }
+        await sync.run()
+        #expect(manual("https://b.example/feed") == true && manual("https://a.example/feed") == false)
+    }
+
     private func session(_ name: String = "phone") -> MobileSession {
         let route = try! ServiceRoute(addresses: [URL(string: "https://synthetic.local:18764")!], certificate: FakeService.certificate)
         let session = MobileSession(store: MemoryStore(), library: LocalLibrary(root.appending(path: name)), mac: MemoryStore(.init(service: .personal, route: route, token: "phone")),

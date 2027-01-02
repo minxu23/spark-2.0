@@ -91,6 +91,7 @@ extension MacSync {
             let new = own.feeds.filter { feed in
                 !feed.paused && contents.feeds?[feed.id.uuidString] == nil && (feed.feed != nil || feed.failure != nil) && !Self.isSecret(feed) && !isThere(known(feed))
             }
+            let offered = Set(new.map(\.id))
             if !remove.isEmpty || !new.isEmpty {
                 answer = try await ask(.init(add: new.map { feed in
                     .init(addresses: [feed.feed, feed.address].compactMap { $0 }, title: feed.title, kind: feed.kind, group: feed.group, skipsShorts: feed.skipsShorts)
@@ -112,6 +113,7 @@ extension MacSync {
             for row in answer.feeds where !row.addresses.contains(where: PrivateAddress.looks) {
                 let keys = Set(row.addresses.map(FeedKey.of))
                 if let feed = keys.lazy.compactMap({ places[$0] }).first {
+                    own.follow(feed.id, macManual: row.manual, offered: offered.contains(feed.id))
                     agree(feed, keys)
                 } else if contents.feedsLeft?.contains(where: { !$0.isDisjoint(with: keys) }) != true, let feed = own.bring(row) {
                     agree(feed, keys)

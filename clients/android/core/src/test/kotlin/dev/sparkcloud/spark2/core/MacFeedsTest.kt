@@ -55,6 +55,25 @@ class MacFeedsTest {
         }
     }
 
+    @Test fun theMacSaysWhichSourcesAreNotCheckedOnTheirOwn() = runTest {
+        val quiet = feed("https://a.example/feed").copy(manual = true)
+        val automatic = feed("https://b.example/feed").copy(manual = false)
+        mac.feeds = mutableListOf(quiet, automatic)
+        val session = phone()
+        val sync = turnOn(session)
+        fun manual(address: String) = session.feeds.first { it.address == address }.manual
+        assertEquals(true to false, manual("https://a.example/feed") to manual("https://b.example/feed"))
+        // A choice made here stays while the Mac says the same.
+        val own = session.subscriptions!!
+        val first = session.feeds.first { it.address == "https://a.example/feed" }
+        own.change(first.id, first.title, first.kind, first.group, first.skipsShorts, manual = false)
+        sync(session)
+        assertEquals(false, manual("https://a.example/feed"))
+        mac.feeds = mutableListOf(quiet, automatic.copy(manual = true))
+        sync(session)
+        assertEquals(false to true, manual("https://a.example/feed") to manual("https://b.example/feed"))
+    }
+
     @Test fun nothingIsAskedUntilThePersonWantsIt() = runTest {
         mac.feeds = mutableListOf(feed("https://a.example/feed"))
         subscribe("https://b.example/feed" to "https://b.example/feed")

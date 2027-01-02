@@ -401,8 +401,16 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     /** Takes over a subscription of the person's own Mac. What its source shows already is old, because the Mac hands its own articles over. */
     internal suspend fun bring(row: MacShare.Feed): Feed? {
         val address = row.addresses.firstOrNull()?.let(FeedSource::address) ?: return null
-        val feed = new(row.title, if (row.kind in Feed.KINDS) row.kind else Feed.KINDS.first(), row.group, address, 0).copy(skipsShorts = row.skipsShorts)
+        val feed = new(row.title, if (row.kind in Feed.KINDS) row.kind else Feed.KINDS.first(), row.group, address, 0)
+            .copy(skipsShorts = row.skipsShorts, manual = row.manual == true, macManual = row.manual)
         return if (save(feed)) feed else null
+    }
+
+    /** What the Mac says about checking this one. With [offered] this device has just given it to the Mac, whose first word is not a choice. */
+    internal suspend fun follow(id: String, macManual: Boolean?, offered: Boolean = false) {
+        val old = feed(id) ?: return
+        if (macManual == null || old.macManual == macManual) return
+        save(old.copy(macManual = macManual, manual = if (offered) old.manual else macManual))
     }
 
     /** The articles stay in the library. [tells] is false for what the Mac said itself. */

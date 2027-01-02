@@ -258,6 +258,7 @@ extension Connection {
         var feed = Feed(title: String((title.isEmpty ? address.host() ?? "" : title).prefix(200)), kind: Feed.kinds.contains(new.kind) ? new.kind : "信息",
                         group: new.group.trimmingCharacters(in: .whitespacesAndNewlines), address: address.absoluteString, start: 0)
         feed.skipsShorts = new.skipsShorts
+        (feed.isManual, feed.macManual) = (new.manual == true ? true : nil, new.manual)
         return save(feed) ? feed : nil
     }
 
@@ -318,6 +319,14 @@ extension Connection {
     public func setManual(_ id: UUID, _ value: Bool) {
         guard var feed = feeds.first(where: { $0.id == id }), value != feed.manual else { return }
         feed.isManual = value ? true : nil
+        save(feed)
+    }
+
+    /// What the Mac says about checking this one. With `offered` this device has just given it to the Mac, whose first word is not a choice.
+    func follow(_ id: UUID, macManual: Bool?, offered: Bool = false) {
+        guard let macManual, var feed = feeds.first(where: { $0.id == id }), feed.macManual != macManual else { return }
+        feed.macManual = macManual
+        if !offered { feed.isManual = macManual ? true : nil }
         save(feed)
     }
 
