@@ -24,7 +24,7 @@ public struct CapturePolicy {
 
     /// A publication of Medium under its own name sends a reader without cookies to medium.com once, which sends the reader
     /// straight back. Only this step is let through, and only when it names the site it came from.
-    static func isMediumIdentity(_ url: URL, from origin: URL) -> Bool {
+    @MainActor static func isMediumIdentity(_ url: URL, from origin: URL) -> Bool {
         guard WebCapture.valid(url), ["medium.com", "www.medium.com"].contains(url.host?.lowercased() ?? ""), url.port == nil || url.port == 443,
               url.path.hasPrefix("/m/global-identity"),
               let back = URLComponents(url: url, resolvingAgainstBaseURL: true)?.queryItems?.first(where: { $0.name == "redirectUrl" })?.value,
