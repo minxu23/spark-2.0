@@ -98,6 +98,8 @@ import dev.sparkcloud.spark2.core.usedTags
 /** A page behind 「复盘」. */
 sealed interface Side {
     data object Overview : Side
+    data object Cloud : Side
+    data class Findings(val id: String) : Side
     data object Notes : Side
     data object RecentReads : Side
     data object Reports : Side
@@ -125,11 +127,13 @@ sealed interface Side {
     /** A topic of 「最近关注」, or what the followed institutions changed where [name] is [ORGS]. It needs no service. */
     data class Focus(val name: String) : Side { companion object { const val ORGS = "机构观点" } }
     /** It shows what only the connected service has. */
-    val isRemote get() = this is Public || this is Project && !Research.isOnPhone(id) || this is Judgement && !Research.isOnPhone(project)
+    val isRemote get() = this is Findings || this is Public || this is Project && !Research.isOnPhone(id) || this is Judgement && !Research.isOnPhone(project)
 
     val saved: String
         get() = when (this) {
             Overview -> "overview"
+            Cloud -> "cloud"
+            is Findings -> ""
             Notes -> "notes"
             RecentReads -> "recent reads"
             Reports -> "reports"
@@ -153,6 +157,7 @@ sealed interface Side {
             val name = saved.substringAfter(' ', "")
             return when (saved.substringBefore(' ')) {
                 "overview" -> Overview
+                "cloud" -> Cloud
                 "notes" -> Notes
                 "recent" -> if (name == "reads") RecentReads else null
                 "reports" -> Reports
@@ -247,6 +252,7 @@ fun SidePage(connection: Connection, place: Place, look: Side, covered: Boolean)
                 }
             }
             Side.RecentReads -> RecentReads(connection, place) { SubTop("最近阅读", back) }
+            Side.Cloud, is Side.Findings -> CloudResearchPage(connection, place, look, covered, back)
             Side.Notes -> Noted(connection, place) { SubTop("读书笔记", back, beside) { PictureButton(R.drawable.search, "搜索") { place.search(ShelfFilter(list = ShelfFilter.Collected.NOTES)) } } }
             Side.Reports -> Reports(connection, place, covered) { SubTop("复盘报告", back, beside) { PictureButton(R.drawable.search, "搜索") { place.search(ShelfFilter(category = "报告")) } } }
             Side.Topics -> AllTopics(connection, place) { SubTop("主题", back) { PictureButton(R.drawable.search, "搜索") { place.searchTopics() } } }

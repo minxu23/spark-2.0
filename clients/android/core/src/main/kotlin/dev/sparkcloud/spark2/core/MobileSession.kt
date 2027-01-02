@@ -48,6 +48,15 @@ class Connection internal constructor(
     private val known = mutableMapOf<ShelfItem.Key, ShelfItem>()
     internal val pages = mutableMapOf<ShelfItem.Key, ReaderPage>()
     internal var ended = false
+    private var researchModel: CloudResearch? = null
+
+    fun cloudResearch(isPhone: Boolean): CloudResearch? {
+        if (isLocal || ended || !info.paired || service !in listOf(ServiceMode.TEAM, ServiceMode.CLOUD)) return null
+        val model = researchModel ?: CloudResearch(client, writer, session.scope, isPhone, session.now).also { researchModel = it }
+        model.isPhone = isPhone
+        return model
+    }
+
     private val _changes = MutableStateFlow(0)
     /** Counts what came, went or got new words in the library. */
     val changes: StateFlow<Int> = _changes.asStateFlow()
@@ -582,6 +591,8 @@ class MobileSession(
     internal val studies = Research(this)
     /** Research projects: those of this phone, and those of a service that opens them to phones. */
     val research: Research? get() = studies.takeIf { library != null || it.service != null }
+
+    fun cloudResearch(isPhone: Boolean): CloudResearch? = connection.value?.cloudResearch(isPhone)
 
     /** Keeps the library of this phone and that of the person's own Mac alike. */
     val mac: MacSync? = if (standalone == null || macStore == null) null else MacSync(this, standalone.library, macStore, personalTransport)

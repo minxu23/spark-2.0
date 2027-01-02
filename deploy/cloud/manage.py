@@ -42,7 +42,8 @@ DISK_RESERVE = 1024 * 1024 * 1024
 STATE_FILES = ("service.sqlite", "owner.token")
 DEFAULTS = {"SPARK_PORT": "18762", "SPARK_QUOTA": "100"}
 # Off unless the administrator writes them. An upgrade keeps them.
-OPTIONAL = {"SPARK_RESEARCH": r"[01]", "SPARK_RESEARCH_DAILY_USD": r"[0-9]{1,4}(\.[0-9]{1,2})?", "SPARK_RESEARCH_PRICE_USD": r"[0-9]{1,4}(\.[0-9]{1,2})?,[0-9]{1,4}(\.[0-9]{1,2})?"}
+OPTIONAL = {"SPARK_RESEARCH": r"[01]", "SPARK_RESEARCH_DAILY_USD": r"[0-9]{1,4}(\.[0-9]{1,2})?", "SPARK_RESEARCH_PRICE_USD": r"[0-9]{1,4}(\.[0-9]{1,2})?,[0-9]{1,4}(\.[0-9]{1,2})?",
+            "SPARK_TRACKING_URL": r"http://[0-9A-Za-z.:\[\]]{1,60}(/[0-9A-Za-z._/-]*)?", "SPARK_TRACKING_MODEL": r"[!-~]{1,200}"}
 
 # Open models that recognize speech on this server. The checksums make sure that nobody exchanged them.
 MODELS_FROM = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"

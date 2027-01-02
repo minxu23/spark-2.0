@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import SparkCore
 
-private func contract<Value: Decodable>(_ type: Value.Type, _ name: String) throws -> Value {
+func contract<Value: Decodable>(_ type: Value.Type, _ name: String) throws -> Value {
     let repository = URL(filePath: #filePath).pathComponents.dropLast(6).joined(separator: "/")
     return try JSONDecoder().decode(type, from: Data(contentsOf: URL(filePath: repository + "/contracts/formats/" + name)))
 }

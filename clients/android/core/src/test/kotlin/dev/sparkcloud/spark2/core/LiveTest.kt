@@ -95,6 +95,65 @@ class LiveTest {
         }
     }
 
+    // The commands go to stdin, so this test needs its own instance of the disposable Team.
+    @Test fun cloudResearchWithTheStandInModel() = runBlocking {
+        assumeTrue("needs SPARK_PAIRING_LIVE", System.getProperty("spark.live") != null)
+        val root = File(System.getProperty("spark.samples")).canonicalFile.parentFile.parentFile.parentFile
+        val folder = Files.createTempDirectory("spark-research").toFile()
+        val file = File(folder, "pairing.json")
+        val process = ProcessBuilder("python3", "-B", root.resolve("tools/pairing-live.py").path, file.path)
+            .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        val output = process.inputStream.bufferedReader()
+        val input = process.outputStream.bufferedWriter()
+        fun command(name: String) {
+            input.write(name + "\n")
+            input.flush()
+            assertEquals(name, output.readLine()?.substringBefore(' '))
+        }
+        try {
+            assertEquals("ready", output.readLine()?.substringBefore(' '))
+            val link = json.parseToJsonElement(file.readText()).jsonObject.getValue("link").jsonPrimitive.content
+            val transport = HttpsTransport()
+            val paired = ReadingClient.pair(PairingLink.parse(link), "合成手机", DeviceCredential.make(), transport)
+            command("allow")
+            val reader = paired.client
+            assertEquals(PairingStatus.State.ALLOWED, reader.status().state)
+            val writer = WritingClient(reader.route, paired.token, transport, Dispatchers.IO)
+            command("research")
+            val info = reader.researchState()
+            assertEquals(CloudResearchEntry.ready, CloudResearchEntry.from(info.research))
+            val article = reader.researchShelf("怎样认出", after = "").items.single()
+            val question = "怎样确认配对的设备？"
+            val offer = reader.prepareResearch(listOf(article.materialName), question)
+            assertTrue(offer.canStart)
+            val task = ResearchTask(java.util.UUID.randomUUID().toString().uppercase(), ResearchTask.Kind.topic,
+                question, ResearchTask.Place.team, ResearchTask.Scope(info.workspace, info.member, offer.usable),
+                ResearchTask.Consent(true, offer.most, System.currentTimeMillis() / 1000 + 86_400))
+            repeat(2) { assertEquals(task.id, writer.startResearch(task, offer.model).task) }
+            assertEquals(task.id, reader.researchTasks().single().id)
+            val report = withTimeout(60_000) {
+                var row = reader.researchTasks().single()
+                while (row.isOpen) {
+                    delay(500)
+                    row = reader.researchTasks().single()
+                }
+                assertEquals(ResearchProgress.State.finished, row.progress.state)
+                requireNotNull(row.progress.result)
+            }
+            assertTrue(reader.reader(ShelfItem.Key(ResourceKind.DOC, report)).body.isNotEmpty())
+            val other = task.copy(id = java.util.UUID.randomUUID().toString().uppercase())
+            writer.startResearch(other, offer.model)
+            assertEquals(ResearchProgress.State.finished, writer.stopResearch(other.id).state)
+            assertEquals("已停止", reader.researchTasks().single { it.id == other.id }.words)
+            command("research-off")
+            assertEquals(CloudResearchEntry.off, CloudResearchEntry.from(reader.researchState().research))
+        } finally {
+            input.close()
+            process.waitFor()
+            folder.deleteRecursively()
+        }
+    }
+
     /** A project of the phone is put on the service with all it holds, and only once. */
     private suspend fun upload(session: MobileSession) {
         val research = session.research!!

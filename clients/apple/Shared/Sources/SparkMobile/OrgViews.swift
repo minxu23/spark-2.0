@@ -221,9 +221,10 @@ public struct Org: Codable, Sendable, Equatable, Identifiable {
                         // Stopped by the limit after a search was paid: tomorrow, as the words say, and not in a week.
                         if error is Spending.Stopped { $0.tried = isPaid ? Calendar.current.startOfDay(for: now).addingTimeInterval(-Self.week + 86_400) : org.tried }
                         if let broken, !broken.isBroken, !isPaid { $0.tried = org.tried }
+                        if error is Spending.Unsent, !isPaid { $0.tried = org.tried }
                     }
                     // What refuses one refuses the next as well.
-                    if broken != nil || error is Spending.Stopped || (error as? ModelClient.Failure)?.isRefusal == true { break }
+                    if broken != nil || error is Spending.Stopped || error is Spending.Unsent || (error as? ModelClient.Failure)?.isRefusal == true { break }
                 }
             }
             guard let self, self.round == mine else { return }

@@ -5,7 +5,8 @@ Commands on standard input: `allow` and `deny` answer the waiting phone, `link` 
 `state` prints a digest of everything a phone could have changed, `docs` and `jobs` what is there.
 `lose`, `cut` and `away` act on the next writes until `normal`: the reply is dropped, the request is dropped, or nobody
 answers at all. `terms` offers episodes that cost money. `other` makes a link for another member. Two research projects are
-there, one of them empty. No episode is ever processed.
+there, one of them empty. No episode is ever processed. `research` turns on research that the service does by itself, with a
+stand-in for the model that costs nothing and takes two seconds for a step, and `research-off` turns it off again.
 """
 import base64
 import hashlib
@@ -15,12 +16,13 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from packages.foundation import assets, tasks  # noqa: E402
+from packages.foundation import assets, research_tasks, tasks  # noqa: E402
 from servers import service  # noqa: E402
 
 
@@ -225,9 +227,34 @@ def fingerprint(session):
         # Pairing itself writes these.
         for table in sorted(set(tables) - {"pair_requests", "pairing", "devices", "retired_tokens", "audit"}):
             digest.update(table.encode())
-            for row in c.execute(f"SELECT * FROM {table} ORDER BY rowid"):
-                digest.update(repr(tuple(row)).encode())
+            # Some tables have no rowid.
+            for row in sorted(repr(tuple(row)) for row in c.execute(f"SELECT * FROM {table}")):
+                digest.update(row.encode())
     return digest.hexdigest()
+
+
+class Model:
+    """Stands in for the process that asks a model. Nothing leaves this computer."""
+    def run(self, task, cancelled, note=lambda line: None):
+        for _ in range(4):
+            time.sleep(.5)
+            if cancelled():
+                return dict(error="cancelled")
+        return dict(text="合成回答：资料里提到了这个问题。[1]", sourceIndices=[0], usage=[1000, 200])
+
+
+def research(session, stop):
+    """As the administrator and the member would set it up."""
+    space = session.workspace
+    space.own_models, space.worker = True, Model()
+    space.research = dict(daily=3_000_000, price=(5, 25), stated=True)
+    session("model_save", provider="openrouter", model="synthetic/model", base="", automatic=False, key="sk-synthetic-key-0001")
+
+    def work():
+        while not stop.wait(.2):
+            while research_tasks.tick(space, stop=stop):
+                pass
+    threading.Thread(target=work, daemon=True).start()
 
 
 class Phones(service.Handler):
@@ -257,6 +284,7 @@ def main():
             study(session, guest)
             # Tasks can be started and stopped, but nothing here takes them on.
             session.workspace.enabled = True
+            studying = threading.Event()
             phones.RequestHandlerClass, usual = Phones, tasks.episode_terms
             threading.Thread(target=local.serve_forever, daemon=True).start()
 
@@ -313,8 +341,17 @@ def main():
                                 label = c.execute("SELECT category,source FROM material_labels WHERE kind='doc' AND id=?", (item["id"],)).fetchone()
                                 item["label"] = tuple(label) if label else None
                     print(json.dumps(found, ensure_ascii=False), flush=True)
+                elif command == "research":
+                    research(session, studying)
+                    print("research", flush=True)
+                elif command == "research-off":
+                    session.workspace.research = None
+                    print("research-off", flush=True)
                 elif command == "stop":
                     break
+            studying.set()
+            # There is no process of a real model to end.
+            session.workspace.own_models = False
             local.shutdown()
 
 

@@ -157,6 +157,21 @@ import Testing
         #expect(await mac.feedChanges.count == 1)
     }
 
+    @Test func aSourceThatIsNotUpdatedHereIsNotHandedToTheMac() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        await mac.set { $0.feeds = [] }
+        let session = session()
+        try subscribe(session, "https://a.example/feed")
+        let own = try #require(session.subscriptions)
+        own.setPaused(own.feeds[0].id, true)
+        let sync = try await turnOn(session)
+        await sync.run()
+        #expect(await mac.feedChanges.allSatisfy { $0.add.isEmpty })
+        own.setPaused(own.feeds[0].id, false)
+        await sync.run()
+        #expect(await mac.feedChanges.contains { !$0.add.isEmpty })
+    }
+
     @Test func turnedOffBothSidesKeepWhatTheyHave() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         await mac.set { $0.feeds = [Self.feed("https://a.example/feed"), Self.feed("https://b.example/feed")] }

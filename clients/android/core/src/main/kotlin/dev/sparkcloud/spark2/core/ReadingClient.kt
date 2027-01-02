@@ -21,6 +21,7 @@ class ReadingClient(val route: ServiceRoute, private val token: String, internal
         EARLIER("reading_earlier"), PERSONAL("personal_get"), RECENT("continuity_list"), REVIEW("review_get"), JOBS("jobs"), REPORT("report_get"), VERSIONS("versions"), PULL("pull"), RELATED("related"),
         PUBLIC_SOURCES("public_sources"), PUBLIC_LATEST("public_latest"), PUBLICATIONS("publication_list"), PUBLISHED("publication_history"),
         PUBLIC_COPY("publication_prepare"), PUBLIC_PICTURE("publication_picture"), PUBLIC_MARKS("public_marks"),
+        PREPARE("research_prepare"), TASKS("research_list"), FINDINGS("research_findings"),
         RESEARCH_LIST("investment_list"), RESEARCH("investment_get"), RESEARCH_TODAY("investment_today"), RESEARCH_TEXT("investment_material_read")
     }
 
@@ -85,6 +86,20 @@ class ReadingClient(val route: ServiceRoute, private val token: String, internal
              // Only the library of this phone knows another order.
              *(if (order == ShelfOrder.NEWEST) emptyArray() else arrayOf("order" to JsonPrimitive(order.key))),
              *(if (also.isEmpty()) emptyArray() else arrayOf("also" to JsonArray(also.map(::JsonPrimitive)))))
+
+    internal suspend fun researchState(): CloudResearchState = call(Operation.CAPABILITIES)
+
+    @Serializable private class Tasks(val items: List<CloudResearchTask>)
+    internal suspend fun researchTasks() = call<Tasks>(Operation.TASKS).items
+
+    internal suspend fun prepareResearch(materials: List<String>, question: String): CloudResearchOffer =
+        call(Operation.PREPARE, "materials" to JsonArray(materials.map(::JsonPrimitive)), "question" to JsonPrimitive(question))
+
+    internal suspend fun researchFindings(id: String, after: Int): CloudResearchFindings =
+        call(Operation.FINDINGS, "id" to JsonPrimitive(id), "after" to JsonPrimitive(after))
+
+    internal suspend fun researchShelf(query: String, after: String) =
+        shelf(query = query, after = after, filter = ShelfFilter(isMine = true))
 
     @Serializable
     private class Projects(val items: List<ResearchProject>, val next: String? = null)

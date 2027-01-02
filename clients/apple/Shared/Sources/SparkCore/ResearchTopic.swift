@@ -90,8 +90,12 @@ extension ResearchPipeline {
         }
     }
 
+    /// `held` turns the edition into a partly signed one: those judgements
+    /// leave the body and are printed after it as assumptions, each with its
+    /// note. They stay in `sections`, so traces and comparisons still see them.
     static func assemble(_ sections:[Part], front:Front, status:Journal.Status,
-                         pending:[String], previous:Journal.Version?) -> Journal.Version {
+                         pending:[String], previous:Journal.Version?, limits:[String] = [],
+                         held:[String:String]? = nil, unwritten:[String] = []) -> Journal.Version {
         var lead = [Unit]()
         let rows = sections.flatMap(\.items)
         func line(_ value:Front.Line, _ id:String) -> String {
@@ -103,10 +107,17 @@ extension ResearchPipeline {
             lead.append(item)
             return item.line
         }
-        let prefix = status == .published ? "" : status.rawValue+" · "
+        let tally = held.map { notes in Journal.Tally(signed: rows.filter { notes[$0.id] == nil }.count,
+                                             total: rows.count + unwritten.count) }
+        let prefix = tally.map { "部分签发 \($0.signed)/\($0.total) · " }
+            ?? (status == .published ? "" : status.rawValue+" · ")
         var blocks = ["# "+prefix+front.title]
         if status == .draft { blocks.append("> 研究草稿 · 未通过全部审查，不作为决策结论。") }
-        if !pending.isEmpty { blocks.append("> 本期未核定　"+pending.joined(separator:"、")) }
+        if let tally {
+            blocks.append("> 部分签发：\(tally.total) 条判断中签发 \(tally.signed) 条。其余没有核实，列在「待核（假设）」一节，只能当作假设，不是结论。")
+        } else if !pending.isEmpty {
+            blocks.append("> 本期未核定（没有核实，按假设对待）　"+pending.joined(separator:"、"))
+        }
         if !front.summary.isEmpty { blocks.append("## 摘要") }
         for (i,s) in front.summary.enumerated() { blocks.append(line(s,"S\(i+1)")) }
         if !front.insights.isEmpty { blocks.append("## 洞见") }
@@ -114,9 +125,19 @@ extension ResearchPipeline {
         blocks.append("## 全文")
         for (i,section) in sections.enumerated() {
             blocks.append("### \(i+1). "+section.title)
-            blocks += section.items.map(\.line)
+            blocks += section.items.filter { held?[$0.id] == nil }.map(\.line)
         }
-        return Journal.Version(status:status,markdown:blocks.joined(separator:"\n\n"),sections:sections,lead:lead,pending:pending)
+        if let held {
+            blocks.append("## 待核（假设）")
+            blocks += rows.compactMap { row in
+                held[row.id].map { "【假设】" + row.text + " " + row.evidence.map { "[E\($0)]" }.joined() + "\n（" + row.id + "：" + $0 + "）" }
+            }
+            blocks += unwritten.map { "（" + $0 + "）" }
+        }
+        if !limits.isEmpty {
+            blocks += ["## 局限", "以下适用条件正文未写全，阅读对应判断时须一并考虑。", limits.map { "- "+$0 }.joined(separator:"\n")]
+        }
+        return Journal.Version(status:status,markdown:blocks.joined(separator:"\n\n"),sections:sections,lead:lead,pending:pending,tally:tally)
     }
 
     /// Split a long list of objections. Each pass receives complete passages for

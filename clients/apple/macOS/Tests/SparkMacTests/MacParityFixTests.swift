@@ -63,4 +63,73 @@ import Testing
         #expect(saved == text.replacingOccurrences(of: "](" + address + ")", with: "](<" + name + ">)"))
         #expect(FileManager.default.fileExists(atPath: location.folder.appendingPathComponent("Spark/剪藏/" + name).path))
     }
+
+    @Test func onlyOnePageOfASiteThatAsksCanBeProved() {
+        let note = "https://www.xiaohongshu.com/explore/0123456789abcdef01234567"
+        #expect(CollectLinks.provable(LinkIntake(note))?.absoluteString == note)
+        #expect(CollectLinks.provable(LinkIntake("https://mp.weixin.qq.com/s/abc123")) != nil)
+        #expect(CollectLinks.provable(LinkIntake("https://example.com/a")) == nil)
+        #expect(CollectLinks.provable(LinkIntake(note + "\nhttps://example.com/a")) == nil)
+    }
+
+    @Test func aWrongTopicRestsAWeekAndAPairCanBeKeptApart() throws {
+        var state = Organization()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        state.callWrong("样例主题", now: now)
+        #expect(state.isWrong("样例主题", now: now) && !state.isWrong("样例主题", now: now.addingTimeInterval(8 * 86_400)))
+        #expect(state.wrongNow(now: now) == ["样例主题"])
+        state.allowAgain("样例主题")
+        #expect(!state.isWrong("样例主题", now: now) && state.wrongTopics == nil)
+        state.setApart("甲", "乙", true)
+        #expect(state.isApart("乙", "甲"))
+        let kept = try JSONDecoder().decode(Organization.self, from: JSONEncoder().encode(state))
+        #expect(kept.isApart("甲", "乙"))
+        state.setApart("乙", "甲", false)
+        #expect(state.apart == nil)
+        // What an earlier version stored still reads.
+        _ = try JSONDecoder().decode(Organization.self, from: Data(#"{"entries":{},"history":[]}"#.utf8))
+    }
+
+    @Test func aFoldedSourceIsRememberedAndAMonthReadsAsWritten() throws {
+        var state = Organization()
+        state.setFolded("样例来源", true)
+        let kept = try JSONDecoder().decode(Organization.self, from: JSONEncoder().encode(state))
+        #expect(kept.foldedSources == ["样例来源"])
+        state.setFolded("样例来源", false)
+        #expect(state.foldedSources == nil)
+        #expect(ShelfTimeline.title("2026-03") == "2026年3月")
+    }
+
+    @Test func aWordToTheModelOnlyFillsInWhatCanBeDone() throws {
+        let read = try #require(OrganizeRequest.read("```json\n{\"action\":\"稍后再读\",\"source\":\"样例来源\"}\n```"))
+        #expect(read.action == "稍后再读" && read.source == "样例来源" && read.tag.isEmpty)
+        #expect(OrganizeRequest.read(#"{"action":"删除","words":"甲"}"#) == nil)
+        #expect(OrganizeRequest.read(#"{"action":"加标签","tag":""}"#) == nil)
+        #expect(OrganizeRequest.read(#"{"action":"改标签名","words":"甲","tag":"甲"}"#) == nil)
+        #expect(OrganizeRequest.read("做不了") == nil)
+    }
+
+    @Test func laterInABatchIsTakenBackAndAHandChoiceStays() async throws {
+        let location = try LibraryLocation(WorkflowTests().root())
+        try LibraryWriter.write(location, path: "Spark/信息/甲.md", text: "# 样例甲\n\n内容")
+        try LibraryWriter.write(location, path: "Spark/信息/乙.md", text: "# 样例乙\n\n内容")
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+        let workspace = Workspace(local: library, defaults: UserDefaults(suiteName: testSuite("organize-later-" + UUID().uuidString))!)
+        let ids = Set(workspace.articles.map(\.id))
+        workspace.applyOrganization(ids, action: "稍后再读", tag: "")
+        #expect(workspace.later == ids)
+        // One that the person then sets by hand is theirs.
+        let one = try #require(workspace.articles.first)
+        workspace.toggleFlag(one, star: false)
+        workspace.toggleFlag(one, star: false)
+        workspace.undoOrganization()
+        #expect(workspace.later == [one.id])
+    }
+
+    @Test func aPartOfANameMeansOneSourceOrNone() {
+        #expect(OrganizeRequest.resolve("ai", among: ["AI", "OpenAI Blog"]) == "AI")
+        #expect(OrganizeRequest.resolve("Blog", among: ["AI", "OpenAI Blog"]) == "OpenAI Blog")
+        #expect(OrganizeRequest.resolve("a", among: ["AI", "OpenAI Blog"]) == nil)
+        #expect(OrganizeRequest.resolve("", among: ["AI"]) == "")
+    }
 }

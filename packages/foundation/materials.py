@@ -132,6 +132,15 @@ def opened(db, me, material, now):
     return reading.material(db, dict(me=me, guest=False, now=now), dict(kind=kind, id=key), now=now)
 
 
+def title(db, material):
+    """For a list of names. Whoever asks has made sure that the member may open it."""
+    if material.startswith("job:"):
+        row = db.execute(f"SELECT {reading._TITLE} FROM jobs j LEFT JOIN job_titles t ON t.job=j.id WHERE j.id=?", (material[4:],)).fetchone()
+    else:
+        row = db.execute("SELECT title FROM docs WHERE id=?", (material,)).fetchone()
+    return row[0] if row else ""
+
+
 def text(db, me, material, revision, now):
     """The paragraphs of exactly this version, or None."""
     try:

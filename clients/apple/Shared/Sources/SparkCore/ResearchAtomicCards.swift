@@ -140,6 +140,9 @@ extension ResearchPipeline {
             let cleaned = text.replacing(/⟦[^⟧]*⟧/, with: "")
                 .replacingOccurrences(of: ",", with: "")
                 .replacingOccurrences(of: "，", with: "")
+                // "资料8作者" and "假设H1" number a source or a hypothesis, not a quantity.
+                .replacing(/资料\s*[0-9]+(?=\s*的?(?:作者|《|称|主张|认为|指出|提出))/, with: "资料")
+                .replacing(/(假设|猜想)\s*H[0-9](?![0-9])/, with: "假设")
             var values = Set<String>()
             for m in cleaned.matches(of: /[0-9]+(?:\.[0-9]+)?%?/) {
                 let raw = String(m.0)
@@ -168,7 +171,14 @@ extension ResearchPipeline {
         public static func ungroundedNumbers(in statement: String, against sources: [String]) -> [String] {
             let claimed = numericTokens(in: statement)
             guard !claimed.isEmpty else { return [] }
-            let available = numericTokens(in: sources.joined(separator: " "))
+            let original = sources.joined(separator: " ")
+            var available = numericTokens(in: original)
+            // A source may spell a count out: "four out of 11". "One" is left
+            // out because it rarely states a quantity.
+            let words = ["two","three","four","five","six","seven","eight","nine","ten","eleven","twelve"]
+            for word in original.lowercased().split(whereSeparator: { !($0.isASCII && ($0.isLetter || $0 == "-")) }) {
+                if let i = words.firstIndex(of: String(word)) { available.insert(String(i+2)) }
+            }
             let strippedAvailable = Set(available.map { $0.hasSuffix("%") ? String($0.dropLast()) : $0 })
             return claimed.filter { token in
                 if available.contains(token) { return false }
@@ -232,7 +242,7 @@ extension ResearchPipeline {
         {"type":"object","properties":{"chapter":{"type":"integer"},"title":{"type":"string"},"paragraphs":{"type":"array","items":{"type":"object","properties":{"observations":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"cardIDs":{"type":"array","items":{"type":"string"}}},"required":["text","cardIDs"],"additionalProperties":false}},"analysis":{"type":["string","null"]},"dependsOn":{"type":"array","items":{"type":"integer"}},"analysisKind":{"type":"string","enum":["无","观点","假设"]}},"required":["analysisKind","observations","analysis","dependsOn"],"additionalProperties":false}}},"required":["chapter","title","paragraphs"],"additionalProperties":false}
         """
         static let review = """
-        {"type":"object","properties":{"reviews":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"observationsSupported":{"type":"boolean"},"reason":{"type":"string"},"counterStatus":{"type":"array","items":{"type":"object","properties":{"cardID":{"type":"string"},"status":{"type":"string","enum":["addressed","unclosed","irrelevant"]},"reason":{"type":"string"}},"required":["cardID","status","reason"],"additionalProperties":false}},"irrelevant":{"type":"array","items":{"type":"string"}},"irrelevantReason":{"type":"string"}},"required":["id","observationsSupported","reason","counterStatus","irrelevant","irrelevantReason"],"additionalProperties":false}}},"required":["reviews"],"additionalProperties":false}
+        {"type":"object","properties":{"reviews":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"observationsSupported":{"type":"boolean"},"parts":{"type":"array","items":{"type":"object","properties":{"part":{"type":"string"},"supported":{"type":"boolean"},"problem":{"type":"string","enum":["none","unsupported","wording"]},"reason":{"type":"string"}},"required":["part","supported","problem","reason"],"additionalProperties":false}},"reason":{"type":"string"},"counterStatus":{"type":"array","items":{"type":"object","properties":{"cardID":{"type":"string"},"status":{"type":"string","enum":["addressed","unclosed","irrelevant"]},"relation":{"type":"string","enum":["contradicts","bounds","sameOrigin"]},"reason":{"type":"string"}},"required":["cardID","status","relation","reason"],"additionalProperties":false}},"irrelevant":{"type":"array","items":{"type":"string"}},"irrelevantReason":{"type":"string"}},"required":["id","observationsSupported","parts","reason","counterStatus","irrelevant","irrelevantReason"],"additionalProperties":false}}},"required":["reviews"],"additionalProperties":false}
         """
         static let repair = """
         {"type":"object","properties":{"edits":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"observations":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"cardIDs":{"type":"array","items":{"type":"string"}}},"required":["text","cardIDs"],"additionalProperties":false}},"analysis":{"type":["string","null"]},"analysisKind":{"type":"string","enum":["无","观点","假设"]}},"required":["id","analysisKind","observations","analysis"],"additionalProperties":false}}},"required":["edits"],"additionalProperties":false}

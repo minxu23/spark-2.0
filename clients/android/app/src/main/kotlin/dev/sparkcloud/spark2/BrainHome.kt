@@ -334,6 +334,7 @@ internal fun BrainRail(place: Place, shelf: @Composable () -> Unit) {
     } else {
         SideTitle("研究档案")
         SideLine("读书笔记") { place.look(Side.Notes) }
+        SideLine("云端研究") { place.look(Side.Cloud) }
         SideLine("复盘报告") { place.look(Side.Reports) }
         SideLine("最近阅读") { place.look(Side.RecentReads) }
         HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Spark.colors.rule)

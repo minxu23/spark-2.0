@@ -17,7 +17,8 @@ struct ResearchPages {
                 section = String(line.dropFirst(3))
                 continue
             }
-            if line.hasPrefix("## ") { section = "资料" }
+            // Limits belong with the text they qualify, not with the index.
+            if line.hasPrefix("## ") { section = ["## 局限","## 来源说明","## 待核（假设）"].contains(line) ? "全文" : "资料" }
             sections[section,default:[]].append(line)
         }
         if let notebook { sections["底稿"] = [notebook] }
@@ -25,7 +26,7 @@ struct ResearchPages {
         if draft || result["全文"] == nil {
             result = [draft ? "待核实草稿" : "报告":report]
             if let notebook { result["底稿"] = notebook }
-        } else if let status = lines.first(where:{ $0.hasPrefix("> 本期未核定") }) {
+        } else if let status = lines.first(where:{ $0.hasPrefix("> 本期未核定") || $0.hasPrefix("> 部分签发") }) {
             for name in ["摘要","洞见","全文"] {
                 if let body = result[name] { result[name] = String(status)+"\n\n"+body }
             }
@@ -67,7 +68,7 @@ struct ResearchReading: View {
         VStack(alignment:.leading,spacing:16) {
             HStack {
                 VStack(alignment:.leading) {
-                    if let status = versions?.current?.status { Text(status.rawValue).font(.caption).foregroundStyle(.secondary) }
+                    if let version = versions?.current { Text(version.label).font(.caption).foregroundStyle(.secondary) }
                     Text(document.title).font(.title2.bold()).lineLimit(2)
                 }
                 Spacer()
@@ -96,7 +97,12 @@ struct ResearchReading: View {
 
     @ViewBuilder private func block(_ text:String) -> some View {
         let refs = text.matches(of:/\[E([0-9]+)\]/).compactMap { document.sources[String($0.1)] }
-        if text.hasPrefix("### ") || text.hasPrefix("## ") {
+        if text == "# " + document.title {
+            // It stands above the text already.
+            EmptyView()
+        } else if text == "---" {
+            Divider()
+        } else if text.hasPrefix("### ") || text.hasPrefix("## ") {
             Text(verbatim:String(text.drop(while: { $0 == "#" || $0 == " " }))).font(.title3.bold()).padding(.top,6)
         } else if text.hasPrefix("|") {
             ScrollView(.horizontal) {

@@ -60,7 +60,7 @@ struct StudyTopics: View {
     var body: some View {
         ForEach(catalog.reports.prefix(all ? catalog.reports.count : 2)) { report in
             StudyLine(label: t("研究主题", "Research topic"), title: report.studyTitle,
-                      detail: t.status(report.versions?.current?.status) + " · " + report.created.formatted(date: .abbreviated, time: .omitted)) {
+                      detail: t.status(report.versions?.current) + " · " + report.created.formatted(date: .abbreviated, time: .omitted)) {
                 open(StudyDesk(archive: report.id, section: .overview))
             }
             StudyReadingMaterials(target: .report(report))
@@ -116,7 +116,7 @@ struct StudyPanel: View {
         StudyHeading(text: t("当前主题", "Current topic"))
         if let report {
             StudyLine(label: t("研究主题", "Research topic"), title: report.studyTitle,
-                      detail: t.status(report.versions?.current?.status), compact: true) { show(.overview) }
+                      detail: t.status(report.versions?.current), compact: true) { show(.overview) }
         } else if active?.archiveID != nil {
             FormWords(t("档案尚未通过核对。", "Archive not verified."))
         } else if let draft {
@@ -151,7 +151,7 @@ struct StudyPanel: View {
         }
         if let report {
             Button { show(.report) } label: {
-                StudyShortcut(title: t("研究报告", "Report"), value: t.status(report.versions?.current?.status))
+                StudyShortcut(title: t("研究报告", "Report"), value: t.status(report.versions?.current))
             }
             Button { show(.overview, detail: .history) } label: {
                 StudyShortcut(title: t("版本记录", "History"), value: String(report.versions?.versions.count ?? 0))

@@ -70,7 +70,9 @@ extension ResearchPipeline {
         }
         // A card that matched nothing anywhere is not closed by routing:
         // every claim gets it.
-        for card in cards where !matched.contains(card.id) { routes[card.id] = all }
+        // A contradiction is never left to the router: one wrong route would
+        // hide it from the claim it overturns.
+        for card in cards where !matched.contains(card.id) || card.relation == .contradicts { routes[card.id] = all }
         guard routes.count == cards.count, routes.values.allSatisfy({ !$0.isEmpty }) else {
             throw ResearchFailure("反证未全部分配，不能签发。")
         }

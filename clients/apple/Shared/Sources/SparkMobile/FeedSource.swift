@@ -33,6 +33,8 @@ public struct Feed: Codable, Sendable, Identifiable, Equatable {
     /// Local preferences and the review queue are never part of a shared subscription.
     var isPaused: Bool?
     var waiting: [FeedItem]?
+    /// When the rest of a long playlist was read. What turns up there after the first time is new.
+    var wholeAt: Date?
     public var paused: Bool { isPaused == true }
 
     init(id: UUID = UUID(), title: String, kind: String, group: String = "", address: String, feed: String? = nil, start: Int, added: Date = .now) {
@@ -59,6 +61,10 @@ struct FeedSource: Sendable {
         var items: [FeedItem]
         /// The videos of a channel, without dates, and reaching further back than its feed.
         var isNewestFirst = false
+        /// What a playlist holds beyond its feed, which names no more than fifteen videos. These have no dates.
+        var more = [FeedItem]()
+        /// The whole playlist is here, in `items` and `more` together.
+        var isAll = false
         var kind: String { items.contains(where: \.isEpisode) ? "播客" : "信息" }
     }
 
@@ -179,8 +185,8 @@ struct FeedSource: Sendable {
     // MARK: Finding
 
     /// Reads a feed from its own address or from a page that names it.
-    func find(_ url: URL, skipsShorts: Bool = false) async throws -> Found {
-        if let found = try await known(url, skipsShorts: skipsShorts) { return found }
+    func find(_ url: URL, skipsShorts: Bool = false, whole: Bool = true) async throws -> Found {
+        if let found = try await known(url, skipsShorts: skipsShorts, whole: whole) { return found }
         let answer = try await get(url)
         if let read = FeedReader.read(answer.data, from: answer.address) {
             return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, lasting: answer.lasting, address: answer.address, items: read.items)
@@ -193,13 +199,14 @@ struct FeedSource: Sendable {
         return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, lasting: feed.lasting, address: feed.address, items: read.items)
     }
 
-    /// Reads a subscription again.
-    func read(_ feed: Feed) async throws -> Found {
+    /// Reads a subscription again. The rest of a long playlist costs many requests, so it is asked for once a day.
+    func read(_ feed: Feed, whole: Bool? = nil) async throws -> Found {
+        let whole = whole ?? (feed.wholeAt.map { abs($0.timeIntervalSinceNow) >= 86_400 } ?? true)
         guard let url = URL(string: feed.feed ?? feed.address) else { throw Failure("地址不对。") }
-        do { return try await find(url, skipsShorts: feed.skipsShorts) } catch where Self.isGone(error) && feed.feed != nil && feed.feed != feed.address {
+        do { return try await find(url, skipsShorts: feed.skipsShorts, whole: whole) } catch where Self.isGone(error) && feed.feed != nil && feed.feed != feed.address {
             // The place that was found once is no longer right. What the person entered may lead to the new one.
             guard let first = URL(string: feed.address) else { throw error }
-            do { return try await find(first, skipsShorts: feed.skipsShorts) } catch let second {
+            do { return try await find(first, skipsShorts: feed.skipsShorts, whole: whole) } catch let second {
                 // Without a network nobody knows whether the source is gone.
                 throw second is CancellationError || (second as? URLError)?.code == .cancelled || Subscriptions.isOffline(second) ? second : error
             }
@@ -230,7 +237,7 @@ struct FeedSource: Sendable {
     }
 
     /// Places that do not name their feeds on the page. Nil for all others.
-    private func known(_ url: URL, skipsShorts: Bool) async throws -> Found? {
+    private func known(_ url: URL, skipsShorts: Bool, whole: Bool) async throws -> Found? {
         let host = url.host()?.lowercased() ?? "", parts = url.path().split(separator: "/").map(String.init)
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         if host == "podcasts.apple.com" {
@@ -248,7 +255,21 @@ struct FeedSource: Sendable {
             do {
                 let answer = try await get(url)
                 guard let read = FeedReader.read(answer.data, from: url) else { throw Failure("YouTube 没有给出这个频道的内容。") }
-                return Found(title: read.title, lasting: url, items: read.items)
+                var found = Found(title: read.title, lasting: url, items: read.items)
+                // A playlist may grow at its end, which its feed never shows. The uploads of a channel come newest first.
+                // A short feed is no sign of a short list, because it leaves out what is private or gone.
+                if whole, let list, !list.hasPrefix("UU") {
+                    let named = Set(read.items.map(\.video))
+                    do {
+                        let all = try await playlist(list, whole: true)
+                        found.more = all.items.filter { !named.contains($0.video) }
+                        found.isAll = !all.stalled
+                    }
+                    // The feed alone still counts. The next check asks for the rest again.
+                    catch is CancellationError { throw CancellationError() }
+                    catch {}
+                }
+                return found
             } catch let refused as Refused where (refused.status == 404 || refused.status >= 500) && list != nil {
                 // Some lists have no feed, as Spark 1.0 found out, and at times YouTube answers for none of them.
                 let found = try await playlist(list!)
@@ -256,7 +277,7 @@ struct FeedSource: Sendable {
             }
         }
         if let list = query.first(where: { $0.name == "list" })?.value, list.wholeMatch(of: /[A-Za-z0-9_-]{5,120}/) != nil {
-            return try await known(URL(string: "https://www.youtube.com/feeds/videos.xml?playlist_id=\(list)")!, skipsShorts: skipsShorts)
+            return try await known(URL(string: "https://www.youtube.com/feeds/videos.xml?playlist_id=\(list)")!, skipsShorts: skipsShorts, whole: whole)
         }
         var channel = parts.count >= 2 && parts[0] == "channel" ? parts[1] : ""
         if channel.isEmpty, let name = parts.first, name.hasPrefix("@") || ["c", "user"].contains(name) {
@@ -264,7 +285,7 @@ struct FeedSource: Sendable {
             channel = ((answer["endpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any])?["browseId"] as? String ?? ""
         }
         guard channel.wholeMatch(of: /UC[\w-]{22}/) != nil else { throw Failure("没有认出这个频道，请使用频道页或播放列表的地址。") }
-        return try await known(URL(string: "https://www.youtube.com/feeds/videos.xml?channel_id=\(channel)")!, skipsShorts: skipsShorts)
+        return try await known(URL(string: "https://www.youtube.com/feeds/videos.xml?channel_id=\(channel)")!, skipsShorts: skipsShorts, whole: whole)
     }
 
     /// The feed that a page names in its head. A feed of the articles goes before one of the comments.
@@ -292,24 +313,105 @@ struct FeedSource: Sendable {
         return value
     }
 
-    private func playlist(_ id: String) async throws -> (title: String, items: [FeedItem]) {
-        var items = [FeedItem]()
+    /// A playlist as its page shows it: the beginning, or the whole of it, page after page.
+    private func playlist(_ id: String, whole: Bool = false) async throws -> (title: String, items: [FeedItem], stalled: Bool, isCut: Bool) {
+        var items = [FeedItem](), videos = Set<String>(), rows = 0, next: String?, name = ""
+        func add(_ id: String, _ title: String) {
+            rows += 1
+            guard !["", "[Private video]", "[Deleted video]"].contains(title), videos.insert(id).inserted else { return }
+            items.append(FeedItem(title: title, link: "https://www.youtube.com/watch?v=\(id)", video: id))
+        }
+        func token(_ value: Any) -> String? {
+            if let row = value as? [String: Any] {
+                if let token = (row["continuationCommand"] as? [String: Any])?["token"] as? String { return token }
+                return row.values.lazy.compactMap { token($0) }.first
+            }
+            return (value as? [Any])?.lazy.compactMap { token($0) }.first
+        }
+        func isVideo(_ value: Any) -> Bool {
+            guard let row = value as? [String: Any] else { return false }
+            return row["lockupViewModel"] != nil || row["playlistVideoRenderer"] != nil
+        }
         func walk(_ value: Any) {
             if let row = value as? [String: Any] {
-                guard let video = row["lockupViewModel"] as? [String: Any], video["contentType"] as? String == "LOCKUP_CONTENT_TYPE_VIDEO",
-                      let id = video["contentId"] as? String else { return row.values.forEach(walk) }
-                let words = ((video["metadata"] as? [String: Any])?["lockupMetadataViewModel"] as? [String: Any])?["title"] as? [String: Any]
-                let title = words?["content"] as? String ?? ""
-                guard !["", "[Private video]", "[Deleted video]"].contains(title), !items.contains(where: { $0.video == id }) else { return }
-                items.append(FeedItem(title: title, link: "https://www.youtube.com/watch?v=\(id)", video: id))
-            } else { (value as? [Any])?.forEach(walk) }
+                if let video = row["lockupViewModel"] as? [String: Any], video["contentType"] as? String == "LOCKUP_CONTENT_TYPE_VIDEO",
+                          let id = video["contentId"] as? String {
+                    let words = ((video["metadata"] as? [String: Any])?["lockupMetadataViewModel"] as? [String: Any])?["title"] as? [String: Any]
+                    add(id, words?["content"] as? String ?? "")
+                } else if let video = row["playlistVideoRenderer"] as? [String: Any], let id = video["videoId"] as? String {
+                    let words = video["title"] as? [String: Any]
+                    add(id, (words?["runs"] as? [[String: Any]])?.first?["text"] as? String ?? words?["simpleText"] as? String ?? "")
+                } else {
+                    row.values.forEach(walk)
+                }
+            } else if let rows = value as? [Any] {
+                // The next page stands beside the videos. The page as a whole has a continuation of its own.
+                if rows.contains(where: isVideo) {
+                    for case let row as [String: Any] in rows {
+                        if let more = row["continuationItemRenderer"] ?? row["continuationItemViewModel"] { next = token(more) }
+                    }
+                }
+                rows.forEach(walk)
+            }
         }
-        let answer = try await ask("browse", ["browseId": "VL" + id])
-        walk(answer)
+        // A later page without a single row of a video means that the list broke off.
+        var body: [String: Any] = ["browseId": "VL" + id], pages = 0, stalled = false
+        repeat {
+            try Task.checkCancellation()
+            let answer = try await ask("browse", body), known = items.count, before = rows
+            if pages == 0 {
+                name = ((answer["metadata"] as? [String: Any])?["playlistMetadataRenderer"] as? [String: Any])?["title"] as? String ?? ""
+            }
+            next = nil
+            walk(answer)
+            pages += 1
+            stalled = pages > 1 && rows == before
+            guard whole, let more = next, items.count > known, items.count < Self.mostListed else { break }
+            body = ["continuation": more]
+        } while pages < Self.mostPages
         guard !items.isEmpty else { throw Failure("这个播放列表打不开，或者是空的。") }
-        let name = ((answer["metadata"] as? [String: Any])?["playlistMetadataRenderer"] as? [String: Any])?["title"] as? String ?? "", uploads = "Uploads from "
+        let uploads = "Uploads from "
         // Only the names that were given when the subscription was added count, and that list has a name of its own.
-        return (name.hasPrefix(uploads) ? String(name.dropFirst(uploads.count)) : name, Array(items.prefix(15)))
+        let isCut = stalled || whole && (next != nil || items.count > Self.mostListed)
+        return (name.hasPrefix(uploads) ? String(name.dropFirst(uploads.count)) : name, Array(items.prefix(whole ? Self.mostListed : Self.feedHolds)), stalled, isCut)
+    }
+
+    // MARK: Everything that a source has
+
+    /// How many videos a feed of YouTube names.
+    static let feedHolds = 15
+    static let mostListed = 2000, mostPages = 25
+
+    struct Whole: Sendable {
+        var items: [FeedItem]
+        /// The rest of a playlist could not be read, so only what its feed names is here.
+        var isPartial = false
+    }
+
+    /// All that can be listed of a subscription, also what is older than it.
+    func everything(_ feed: Feed) async throws -> Whole {
+        guard let url = URL(string: feed.feed ?? feed.address) else { throw Failure("地址不对。") }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let isVideos = url.host()?.lowercased().hasSuffix("youtube.com") == true && url.path() == "/feeds/videos.xml"
+        let list = !isVideos ? nil : query.first { $0.name == "playlist_id" }?.value
+            ?? query.first { $0.name == "channel_id" }?.value.map { (feed.skipsShorts ? "UULF" : "UU") + $0.dropFirst(2) }
+        guard let list else { return Whole(items: try await read(feed, whole: false).items) }
+        // The feed tells the dates and the words of the latest ones, the page of the list names all.
+        var named = [FeedItem]()
+        do { named = try await read(feed, whole: false).items.filter { !(feed.skipsShorts && $0.isShort) } }
+        catch is CancellationError { throw CancellationError() }
+        catch {}
+        do {
+            let listed = try await playlist(list, whole: true), all = listed.items
+            let dated = Dictionary(named.map { ($0.video, $0) }, uniquingKeysWith: { first, _ in first })
+            let there = Set(all.map(\.video))
+            return Whole(items: named.filter { !there.contains($0.video) } + all.map { dated[$0.video] ?? $0 }, isPartial: listed.isCut)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            guard !named.isEmpty else { throw error }
+            return Whole(items: named, isPartial: true)
+        }
     }
 
     // MARK: Lists from elsewhere

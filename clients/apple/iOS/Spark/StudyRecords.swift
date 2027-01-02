@@ -67,21 +67,23 @@ struct StudyOverview: View {
             if let claim = archive.leadClaim(after: desk.decisions) {
                 let revisions = desk.revisions(for: claim.id)
                 let number = revisions.count + 1
-                StudyQuote(label: t("当前判断 · 第 \(number) 版", "Current judgment · Version \(number)"),
+                // Nothing unverified is headlined as a judgement.
+                StudyQuote(label: claim.needsReview && revisions.isEmpty ? t("待核假设", "Unverified assumption")
+                               : t("当前判断 · 第 \(number) 版", "Current judgment · Version \(number)"),
                            text: revisions.last?.text ?? archive.studyText(claim))
                 StudyActions {
                     Button(t("复核新证据", "Review evidence")) { desk.openReview(claim: claim.id) }.buttonStyle(RoomyButton())
                     Button(t("历史版本", "History")) { desk.openReview(.history, claim: claim.id) }.buttonStyle(RoomyButton())
                 }.padding(.leading, 17)
             } else {
-                StudyQuote(label: t.status(archive.versions?.current?.status),
+                StudyQuote(label: t.status(archive.versions?.current),
                            text: archive.studyLead.isEmpty ? archive.question : archive.studyLead)
                 Button(t("历史版本", "History")) { desk.detail = .history }.buttonStyle(RoomyButton())
             }
             StudyHeading(text: t("研究进展", "Research progress"))
             VStack(alignment: .leading, spacing: 0) {
                 StudyLine(label: archive.created.formatted(date: .abbreviated, time: .shortened),
-                          title: t.status(archive.versions?.current?.status),
+                          title: t.status(archive.versions?.current),
                           detail: t("\(archive.claims.count) 项判断 · \(pending.count) 项待复核", "\(archive.claims.count) claims · \(pending.count) to review")) {
                     desk.show(.report)
                 }
@@ -134,9 +136,9 @@ struct StudyReport: View {
                     StudyQuote(label: t("本机判断 · 原报告未改写", "Local judgment · Original report preserved"),
                                text: revision.text, tone: .signal)
                 }
-                if archive.versions != nil { StudyLabel(text: t.status(archive.versions?.current?.status)) }
+                if archive.versions != nil { StudyLabel(text: t.status(archive.versions?.current)) }
             } else {
-                StudyLabel(text: t("研究报告", "Research report") + " · " + t.status(archive.versions?.current?.status))
+                StudyLabel(text: t("研究报告", "Research report") + " · " + t.status(archive.versions?.current))
             }
             if let time = archive.trace?.milestones { StudyMilestones(timing:time) }
             if let versions = archive.versions {
@@ -326,7 +328,7 @@ struct StudyRecord: View {
                 ForEach(Array(versions.indices.reversed()), id: \.self) { n in
                     let item = versions[n]
                     StudyLine(label: n == versions.count - 1 ? t("当前稿", "Current") : t("历史稿", "Earlier"),
-                              title: t("第 \(n + 1) 稿", "Revision \(n + 1)") + " · " + t.status(item.status),
+                              title: t("第 \(n + 1) 稿", "Revision \(n + 1)") + " · " + t.status(item),
                               detail: t("\(item.items.count) 项判断", "\(item.items.count) claims"),
                               icon: version == n ? "chevron.down" : "chevron.right") {
                         version = version == n ? nil : n

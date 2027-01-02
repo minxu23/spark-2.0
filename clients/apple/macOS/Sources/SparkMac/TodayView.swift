@@ -127,6 +127,9 @@ struct TodayView: View {
     }
 
     @ViewBuilder private var categories: some View {
+        if workspace.isLocal, let library = workspace.local {
+            FocusColumn(workspace: workspace, desk: FocusFolder.desk(for: library.location.folder)).id(library.location.folder)
+        }
         let unread = workspace.unreadByKind
         ColumnHeading("分类").padding(.top, 8)
         ForEach(Article.todayKinds, id: \.self) { kind in

@@ -150,7 +150,7 @@ struct ResearchHistory: View {
                                               original:{ topicCitation(item,$0) }).id(item.id).disabled(busy)
                             }
                             if let versions = item.versions, let version = versions.current {
-                                Text(version.status.rawValue+" · "+String(versions.versions.count)+" 个版本").font(.headline)
+                                Text(version.label+" · "+String(versions.versions.count)+" 个版本").font(.headline)
                                 if !item.affectedClaims.isEmpty {
                                     Text("新增证据影响 "+item.affectedClaims.sorted().joined(separator:"、")+"，请在新版中复核。").foregroundStyle(.orange)
                                 }
