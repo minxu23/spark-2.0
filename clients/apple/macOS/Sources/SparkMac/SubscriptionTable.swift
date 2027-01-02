@@ -22,6 +22,12 @@ struct SourceRow: Identifiable {
         default: "每天"
         }
     }
+    /// When an automatic one is looked at next.
+    var next: String {
+        guard feed.automatic else { return "" }
+        guard let date = feed.nextCheck, date > Date() else { return "等待下次唤醒" }
+        return "下次约" + date.dayAndClock
+    }
     var takes: String {
         if feed.captionsSince != nil { return "字幕" }
         if feed.download == true { return "音频" }
@@ -69,11 +75,12 @@ enum SourceState: String, CaseIterable, Identifiable {
 
 extension LibraryJobs {
     /// One write for any number of sources.
-    func changeSources(_ ids: Set<UUID>, _ body: (inout Subscription) -> Void) {
-        guard canEditSources, service.permits(service.location) else { return }
+    @discardableResult func changeSources(_ ids: Set<UUID>, _ body: (inout Subscription) -> Void) -> Bool {
+        guard canEditSources, service.permits(service.location) else { return false }
         var next = subscriptions
         for i in next.indices where ids.contains(next[i].id) { body(&next[i]) }
         if next != subscriptions { subscriptions = next }
+        return true
     }
 
     /// How often, which also makes a manual one automatic. Never turns on the collection of captions.
@@ -88,9 +95,10 @@ extension LibraryJobs {
         }
     }
 
-    func setGroup(_ ids: Set<UUID>, _ name: String) {
+    /// An empty name is kept as one: 「不分组」 then also clears what older notes say of themselves on the shelf.
+    @discardableResult func setGroup(_ ids: Set<UUID>, _ name: String) -> Bool {
         let group = SubscriptionDesk.normalizedGroup(name)
-        changeSources(ids) { $0.legacyGroup = group.isEmpty ? nil : group }
+        return changeSources(ids) { $0.legacyGroup = group }
     }
 
     /// Only channels and playlists have short videos.
@@ -103,9 +111,22 @@ extension LibraryJobs {
         }
     }
 
-    func unsubscribe(_ ids: Set<UUID>) {
-        guard canEditSources, service.permits(service.location) else { return }
+    @discardableResult func unsubscribe(_ ids: Set<UUID>) -> Bool {
+        guard canEditSources, service.permits(service.location) else { return false }
         subscriptions.removeAll { ids.contains($0.id) }
+        return true
+    }
+
+    /// Adds what is not subscribed by now, also among themselves. Returns the addresses that are there afterwards.
+    func addSources(_ feeds: [Subscription]) -> Set<String> {
+        guard canEditSources, service.permits(service.location) else { return [] }
+        var known = subscriptions.reduce(into: Set<String>()) { $0.formUnion($1.keys) }, new = [Subscription]()
+        for feed in feeds where known.isDisjoint(with: feed.keys) {
+            known.formUnion(feed.keys)
+            new.append(feed)
+        }
+        if !new.isEmpty { subscriptions.insert(contentsOf: new, at: 0) }
+        return Set(feeds.map(\.url.absoluteString))
     }
 }
 
@@ -131,6 +152,8 @@ struct SourceTable: View {
     @State private var groupDraft = ""
     @State private var removing = [Subscription]()
     @State private var listing = [Subscription]()
+    /// A task began while a question was open.
+    @State private var refused = false
 
     /// What is ticked and also shown. What a filter hides is left alone.
     private var chosen: [Subscription] { rows.filter { selection.contains($0.id) }.map(\.feed) }
@@ -146,7 +169,7 @@ struct SourceTable: View {
                 }.width(min: 110, ideal: 150)
                 TableColumn("类型") { row in Text(row.feed.kind).foregroundStyle(Theme.muted) }.width(34)
                 TableColumn("分组", value: \.group) { row in Text(row.group.isEmpty ? "—" : row.group).foregroundStyle(Theme.muted).lineLimit(1) }.width(min: 40, ideal: 50)
-                TableColumn("更新", value: \.minutes) { row in Text(row.every) }.width(54)
+                TableColumn("更新", value: \.minutes) { row in Text(row.every).help(row.next) }.width(54)
                 TableColumn("内容") { row in Text(row.takes) }.width(32)
                 TableColumn("短视频") { row in Text(row.shorts) }.width(44)
                 TableColumn("最近一期", value: \.newest) { row in Text(row.latest.map(Self.day) ?? "—") }.width(min: 70, ideal: 72)
@@ -171,14 +194,15 @@ struct SourceTable: View {
         .alert("移到分组", isPresented: $grouping) {
             TextField("分组名称，留空为不分组", text: $groupDraft)
             Button("取消", role: .cancel) {}
-            Button("保存") { jobs.setGroup(Set(chosen.map(\.id)), groupDraft) }
+            Button("保存") { if !jobs.setGroup(Set(chosen.map(\.id)), groupDraft) { refused = true } }
         } message: { Text("已选的 \(chosen.count) 个来源。") }
         .confirmationDialog("退订 \(removing.count) 个来源？", isPresented: .init(get: { !removing.isEmpty }, set: { if !$0 { removing = [] } }), titleVisibility: .visible) {
-            Button("退订 \(removing.count) 个", role: .destructive) { jobs.unsubscribe(Set(removing.map(\.id))); selection = [] }
+            Button("退订 \(removing.count) 个", role: .destructive) { if jobs.unsubscribe(Set(removing.map(\.id))) { selection = [] } else { refused = true } }
         } message: {
             Text(removing.prefix(5).map(\.title).joined(separator: "、") + (removing.count > 5 ? " 等" : "")
                  + "。打开了「同步订阅」的手机和平板也会退订。已收录文章都会保留。")
         }
+        .alert("这次没有改动", isPresented: $refused) {} message: { Text("有任务正在进行，结束后再试。勾选还在。") }
         .confirmationDialog("列出 \(listing.count) 个频道的全部往期？", isPresented: .init(get: { !listing.isEmpty }, set: { if !$0 { listing = [] } }), titleVisibility: .visible) {
             Button("开始列出") { list(listing) }
         } message: { Text("每个频道都要向 YouTube 读多页，次数多了可能被暂时限制。只列出清单，不收录。") }
@@ -270,6 +294,13 @@ struct PastedSource: Identifiable {
         return rows
     }
 
+    /// What stays in the box after adding: every line that is not there as a subscription now, checked or not.
+    static func left(_ text: String, checked: [PastedSource], added: Set<String>) -> String {
+        let done = Set(checked.filter { row in row.url.map { added.contains($0.absoluteString) } == true }.map(\.line))
+        return text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !done.contains($0) }.joined(separator: "\n")
+    }
+
     func subscription(kind: String?, minutes: Int, group: String) -> Subscription? {
         guard let url, let found else { return nil }
         let name = found.title.isEmpty ? url.host ?? "" : found.title
@@ -294,7 +325,11 @@ struct BulkAddSheet: View {
     @State private var minutes = 0
     @State private var group = ""
 
-    private var ready: [Subscription] { rows.compactMap { $0.subscription(kind: kind.isEmpty ? nil : kind, minutes: minutes, group: group) } }
+    /// A line that was taken out of the box after the check is not added.
+    private var ready: [Subscription] {
+        let lines = Set(text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) })
+        return rows.filter { lines.contains($0.line) }.compactMap { $0.subscription(kind: kind.isEmpty ? nil : kind, minutes: minutes, group: group) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -352,11 +387,11 @@ struct BulkAddSheet: View {
     }
 
     private func add() {
-        let feeds = ready
-        jobs.subscriptions.insert(contentsOf: feeds, at: 0)
-        // What could not be added stays, to be corrected.
-        text = rows.filter { !$0.problem.isEmpty }.map(\.line).joined(separator: "\n")
-        rows.removeAll { $0.problem.isEmpty }
+        let there = jobs.addSources(ready)
+        guard !there.isEmpty else { return }
+        // What is not in the list stays, to be checked or corrected.
+        text = PastedSource.left(text, checked: rows, added: there)
+        rows.removeAll { $0.url.map { there.contains($0.absoluteString) } == true }
         added()
         if text.isEmpty { dismiss() }
     }

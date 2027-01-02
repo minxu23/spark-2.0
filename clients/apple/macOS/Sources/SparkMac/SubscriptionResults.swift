@@ -78,7 +78,7 @@ struct SubscriptionResults:View {
     }
 
     private func matches(_ row:FeedResult,_ feed:Subscription)->Bool {
-        if let group,group != (feed.legacyGroup ?? "未分组") {return false}
+        if let group,group != feed.groupName {return false}
         let group = (scope=="已忽略" && row.ignored==true) || (scope=="失败" && row.error != nil) ||
             (scope=="待核对" && row.uncertain==true) || scope=="全部" || (scope=="往期" && row.isBacklog) || (scope=="待选" && row.waiting) ||
             (scope=="待转写" && row.isAwaiting) || (scope=="仅链接" && row.isLinkOnly) || (scope=="已收录" && row.isRecorded)
@@ -104,7 +104,7 @@ struct SubscriptionResults:View {
         let available=Set(sources.flatMap{feed in (unique[feed.id] ?? []).filter{$0.canCollect(mode)}.map{$0.choice(feed)}})
         let selection=selected.intersection(available).subtracting(changes)
         let choices=Set(visible.flatMap{feed,rows in rows.filter{$0.canCollect(mode) && $0.ignored != true && !changes.contains($0.choice(feed))}.map{$0.choice(feed)}})
-        let groups=Set(sources.map{$0.legacyGroup ?? "未分组"}).sorted()
+        let groups=Set(sources.map(\.groupName)).sorted()
         let pending=list.pendingIDs.count
         let awaiting=list.filter(\.isAwaiting).count
         let hasBacklog=list.contains(where:\.isBacklog)
