@@ -17,6 +17,8 @@ data class YouTubePause internal constructor(
     internal val isLimited: Boolean = false,
     /** The person wants no further try without being asked. */
     val isStopped: Boolean = false,
+    /** A change of network already brought one try within this pause. */
+    internal val usedEarly: Boolean = false,
 ) {
     internal fun holds(now: Long) = isStopped || now < until
 
@@ -31,7 +33,7 @@ data class YouTubePause internal constructor(
     }
 
     internal companion object {
-        val WAITS = listOf(900L, 1800L, 3600L, 7200L, 14400L)
+        val WAITS = listOf(120L, 300L, 900L, 1800L, 3600L, 7200L, 14400L)
 
         /** What follows a refusal. One that comes long after the last begins anew. */
         fun after(earlier: YouTubePause?, isLimited: Boolean, now: Long): YouTubePause {

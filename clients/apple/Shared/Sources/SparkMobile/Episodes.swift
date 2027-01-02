@@ -112,6 +112,8 @@ import SparkCore
     /// YouTube refused, and what needs it waits together.
     public private(set) var youtube: YouTubePause?
     public var isHeldByYouTube: Bool { youtube != nil && jobs.contains(where: \.awaitsYouTube) }
+    /// One try before the pause is over, because the network is another one.
+    @ObservationIgnored private var early = false
     /// Tries again when the pause is over, while Spark is running.
     @ObservationIgnored private var alarm: Task<Void, Never>?
     @ObservationIgnored private var lacking = Set<String>()
@@ -357,6 +359,7 @@ import SparkCore
         guard read(), youtube != nil else { return }
         youtube?.isStopped = false
         youtube?.until = .now
+        early = false
         alarm?.cancel()
         tellHeld()
         wish()
@@ -367,16 +370,30 @@ import SparkCore
     public func stopYouTube() {
         guard read(), youtube != nil else { return }
         youtube?.isStopped = true
+        early = false
         alarm?.cancel()
         tellHeld()
     }
 
-    private func holds(_ job: Job) -> Bool { job.youtube == true && job.listens == nil && youtube?.holds() == true }
+    private func holds(_ job: Job) -> Bool { job.youtube == true && job.listens == nil && youtube?.holds() == true && !early }
 
-    private func refused(_ blocked: Captions.Blocked) {
-        let stopped = youtube?.isStopped == true
-        youtube = YouTubePause.after(youtube, isLimited: blocked.isLimited)
-        youtube?.isStopped = stopped
+    /// Another network may be let in. One try for each pause, however often the network changes.
+    public func networkChanged() {
+        guard read(), let pause = youtube, !pause.isStopped, pause.holds(), !pause.usedEarly,
+              jobs.contains(where: { $0.awaitsYouTube && $0.listens == nil }) else { return }
+        youtube?.usedEarly = true
+        early = true
+        write()
+        resume()
+    }
+
+    private func refused(_ blocked: Captions.Blocked, wasEarly: Bool) {
+        // A try ahead of time that fails leaves the pause as it was.
+        if !wasEarly {
+            let stopped = youtube?.isStopped == true
+            youtube = YouTubePause.after(youtube, isLimited: blocked.isLimited)
+            youtube?.isStopped = stopped
+        }
         tellHeld()
         setAlarm()
     }
@@ -385,6 +402,7 @@ import SparkCore
     private func answeredYouTube() {
         guard youtube != nil else { return }
         youtube = nil
+        early = false
         alarm?.cancel()
         for index in jobs.indices where jobs[index].youtube == true {
             jobs[index].youtube = nil
@@ -732,17 +750,19 @@ import SparkCore
             }
         }
         if words == nil, job.listens == nil, let video = material.video {
-            if let youtube, youtube.holds() {
+            if let youtube, youtube.holds(), !early {
                 // Not one request until the pause is over.
                 refusal = Captions.Blocked(isLimited: youtube.isLimited)
             } else {
                 step(id, "正在取字幕")
+                let wasEarly = early && youtube?.holds() == true
+                early = false
                 do {
                     let (found, hasCaptions) = try await Captions(load: load).read(video)
                     answeredYouTube()
                     if hasCaptions { words = found }
                 } catch {
-                    if let blocked = error as? Captions.Blocked { refused(blocked) }
+                    if let blocked = error as? Captions.Blocked { refused(blocked, wasEarly: wasEarly) }
                     if Self.isPaused(error) { throw error }
                     refusal = error
                 }

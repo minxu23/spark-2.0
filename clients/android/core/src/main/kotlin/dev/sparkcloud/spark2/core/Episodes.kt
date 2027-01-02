@@ -399,10 +399,13 @@ class Episodes internal constructor(
 
     /** Tries again when the pause is over, while Spark is running. */
     private var alarm: Work? = null
+    /** One try before the pause is over, because the network is another one. */
+    private var early = false
 
     /** The person does not want to wait. Should YouTube refuse again, the next pause is still longer. */
     fun retryYouTube() {
         val pause = now.youtube ?: return
+        early = false
         alarm?.cancel()
         _state.update { it.copy(youtube = pause.copy(isStopped = false, until = session.now())) }
         tellHeld()
@@ -413,15 +416,28 @@ class Episodes internal constructor(
     /** No further try until the person asks. What waits stays on the list. */
     fun stopYouTube() {
         val pause = now.youtube ?: return
+        early = false
         alarm?.cancel()
         _state.update { it.copy(youtube = pause.copy(isStopped = true)) }
         tellHeld()
     }
 
-    private fun holds(job: Job) = job.youtube && job.listens == null && now.youtube?.holds(session.now()) == true
+    private fun holds(job: Job) = job.youtube && job.listens == null && now.youtube?.holds(session.now()) == true && !early
 
-    private fun refused(blocked: Captions.Blocked) {
-        _state.update { it.copy(youtube = YouTubePause.after(it.youtube, blocked.isLimited, session.now())) }
+    /** Another network may be let in. One try for each pause, however often the network changes. */
+    suspend fun networkChanged() {
+        if (!open()) return
+        val pause = now.youtube ?: return
+        if (pause.isStopped || !pause.holds(session.now()) || pause.usedEarly || now.jobs.none { it.awaitsYouTube && it.listens == null }) return
+        _state.update { it.copy(youtube = pause.copy(usedEarly = true)) }
+        early = true
+        write()
+        resume()
+    }
+
+    private fun refused(blocked: Captions.Blocked, wasEarly: Boolean) {
+        // A try ahead of time that fails leaves the pause as it was.
+        if (!wasEarly) _state.update { it.copy(youtube = YouTubePause.after(it.youtube, blocked.isLimited, session.now())) }
         tellHeld()
         setAlarm()
     }
@@ -429,6 +445,7 @@ class Episodes internal constructor(
     /** YouTube answers again. */
     private fun answeredYouTube() {
         if (now.youtube == null) return
+        early = false
         alarm?.cancel()
         _state.update { state -> state.copy(youtube = null, jobs = state.jobs.map { if (!it.youtube) it else it.copy(youtube = false, words = if (it.step == Job.Step.WAITING) QUEUED else it.words) }) }
         write()
@@ -684,17 +701,19 @@ class Episodes internal constructor(
         }
         if (material.video != null) {
             val pause = now.youtube
-            if (pause != null && pause.holds(session.now())) {
+            if (pause != null && pause.holds(session.now()) && !early) {
                 // Not one request until the pause is over.
                 refusal = Captions.Blocked(pause.isLimited)
             } else {
                 step(id, "正在取字幕")
+                val wasEarly = early && now.youtube?.holds(session.now()) == true
+                early = false
                 try {
                     val found = Captions(load).read(material.video)
                     answeredYouTube()
                     if (found.hasCaptions) return keep(found.words, id)
                 } catch (problem: Exception) {
-                    if (problem is Captions.Blocked) refused(problem)
+                    if (problem is Captions.Blocked) refused(problem, wasEarly)
                     if (interruption(problem) != null || problem is Gone) throw problem
                     refusal = problem
                 }
