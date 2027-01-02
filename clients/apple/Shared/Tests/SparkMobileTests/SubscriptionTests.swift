@@ -540,6 +540,31 @@ import Testing
         #expect(feeds.result == "没有新内容。")
     }
 
+    @Test func aShortPlaylistThatGrowsPastItsFeedBringsWhatIsNew() async throws {
+        let session = session()
+        session.showLibrary()
+        let feeds = try #require(session.subscriptions)
+        let address = "https://www.youtube.com/feeds/videos.xml?playlist_id=PLshort", browse = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
+        func feed(_ count: Int) -> String {
+            "<feed xmlns:yt=\"y\"><title>大会</title>" + (1...count).map {
+                "<entry><id>yt:video:v\($0)</id><yt:videoId>v\($0)</yt:videoId><title>v\($0)</title><link href=\"https://www.youtube.com/watch?v=v\($0)\"/><published>2026-12-01T08:00:00+00:00</published></entry>"
+            }.joined() + "</feed>"
+        }
+        web[address] = .success(feed(14))
+        let offer = try await feeds.look(address)
+        #expect(await feeds.add(offer, title: "大会", kind: "会议", group: "", start: 0))
+        // Grown to sixteen, of which the feed names fifteen. The sixteenth is found only on the page of the list.
+        web[address] = .success(feed(15))
+        web[browse] = .success("{\"contents\":[" + (1...16).map {
+            "{\"lockupViewModel\":{\"contentType\":\"LOCKUP_CONTENT_TYPE_VIDEO\",\"contentId\":\"v\($0)\",\"metadata\":{\"lockupMetadataViewModel\":{\"title\":{\"content\":\"v\($0)\"}}}}}"
+        }.joined(separator: ",") + "]}")
+        var old = try #require(feeds.feeds.first)
+        old.wholeAt = .distantPast
+        #expect(feeds.save(old))
+        await feeds.check()
+        #expect(try await titles(session) == ["v16"])
+    }
+
     @Test func aLongPlaylistIsListedWholeAndGrowsAtItsEnd() async throws {
         let session = session()
         session.showLibrary()
@@ -570,12 +595,30 @@ import Testing
         #expect(try await titles(session).isEmpty)
         // The whole list is not asked for twice a day.
         #expect(web.count(browse) == asked)
-        var old = try #require(feeds.feeds.first)
-        old.wholeAt = .distantPast
-        #expect(feeds.save(old))
+        func nextDay() throws {
+            var old = try #require(feeds.feeds.first)
+            old.wholeAt = .distantPast
+            #expect(feeds.save(old))
+        }
+        try nextDay()
         web[browse + "#later"] = .success(page(21...31, more: false))
         await feeds.check()
         #expect(try await titles(session) == ["v31"])
+        // A list that breaks off says so, and what it did not reach does not come back as new.
+        web[browse + "#later"] = .success(page(1...1, more: false))
+        #expect(try await feeds.catalogue(of: feed.id).isPartial)
+        try nextDay()
+        await feeds.check()
+        web[browse + "#later"] = .success(page(21...31, more: false))
+        try nextDay()
+        await feeds.check()
+        #expect(try await titles(session) == ["v31"])
+        // More than one check takes are all taken without waiting a day.
+        web[browse + "#later"] = .success(page(21...56, more: false))
+        try nextDay()
+        await feeds.check()
+        await feeds.check()
+        #expect(try await titles(session).count == 26)
         // Without the later pages the feed alone still counts.
         web[browse] = nil
         let short = try await feeds.catalogue(of: feed.id)
