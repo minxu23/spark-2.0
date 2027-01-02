@@ -5,6 +5,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.time.Instant
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -34,19 +35,24 @@ class SubscriptionTest {
     private val visits = mutableListOf<String>()
     /** How long every source takes to answer. */
     private var wait = 0L
-    private val load = FeedSource.Load { address, _, mark ->
+    private val load = FeedSource.Load { address, body, mark ->
+        val key = when {
+            body?.contains("\"continuation\":\"next\"") == true -> "$address#later"
+            body?.contains("\"continuation\"") == true -> throw WebLoader.Refused(404)
+            else -> address
+        }
         visits += address
         delay(wait)
-        broken[address]?.let { throw it }
-        WebLoader.Answer(web[address]?.toByteArray() ?: throw WebLoader.Refused(404), detours[address] ?: address, detours[address] ?: address, marks[address].also { if (it != null && it == mark) throw WebLoader.Refused(304) })
+        broken[key]?.let { throw it }
+        WebLoader.Answer(web[key]?.toByteArray() ?: throw WebLoader.Refused(404), detours[address] ?: address, detours[address] ?: address, marks[address].also { if (it != null && it == mark) throw WebLoader.Refused(304) })
     }
 
     @After fun clean() { root.deleteRecursively() }
 
-    private fun TestScope.session() = MobileSession(
+    private fun TestScope.session(source: FeedSource.Load = load, reader: PageReader = PageReader { throw PageReader.Offline() }) = MobileSession(
         MemoryStore(), FakeService(), backgroundScope, StandardTestDispatcher(testScheduler), File(root, "Reading"),
-        Standalone(LocalLibrary(File(root, "Local"), StandardTestDispatcher(testScheduler)) { time }, { throw PageReader.Offline() }, { _, _ -> throw IOException("gone") },
-                   { PictureFitter.Answer.Missing }, load)) { time }
+        Standalone(LocalLibrary(File(root, "Local"), StandardTestDispatcher(testScheduler)) { time }, reader, { _, _ -> throw IOException("gone") },
+                   { PictureFitter.Answer.Missing }, source)) { time }
 
     private fun TestScope.opened() = session().also { it.showLibrary() }
     private val MobileSession.feeds get() = subscriptions!!
@@ -209,6 +215,209 @@ class SubscriptionTest {
 
     private fun video(id: String, title: String) =
         """{"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_VIDEO","contentId":"$id","metadata":{"lockupMetadataViewModel":{"title":{"content":"$title"}}}}}"""
+
+    private fun videoFeed(count: Int) = """<feed xmlns:yt="y"><title>样例</title>""" + (1..count).joinToString("") {
+        """<entry><id>yt:video:v$it</id><yt:videoId>v$it</yt:videoId><title>v$it</title><link href="$FEED/v$it"/><published>2026-12-01T08:00:00Z</published></entry>"""
+    } + "</feed>"
+
+    private fun page(numbers: IntRange, more: Boolean = false): String {
+        val rows = numbers.map {
+            if (it % 2 == 0) video("v$it", "v$it")
+            else """{"playlistVideoRenderer":{"videoId":"v$it","title":{"runs":[{"text":"v$it"}]}}}"""
+        }.toMutableList()
+        if (more) rows += """{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"next"}}}}"""
+        val section = """{"continuationItemViewModel":{"continuationCommand":{"token":"section"}}}"""
+        return """{"contents":[{"contents":[${rows.joinToString(",")}]},$section]}"""
+    }
+
+    @Test fun aShortFeedCanLeaveOutTheEndOfALongerPlaylist() = runTest {
+        val session = opened()
+        web[LIST] = videoFeed(14)
+        web[BROWSE] = page(1..20)
+        session.feeds.take(LIST, kind = "会议", start = 0)
+        web[LIST] = videoFeed(15)
+        web[BROWSE] = page(1..21)
+        time += 86_400
+        session.feeds.check()
+        assertEquals(listOf("v21"), session.titles())
+    }
+
+    @Test fun aLongPlaylistResumesAfterAnEmptyPageAndAfterTwentyNewVideos() = runTest {
+        val session = opened()
+        val feeds = session.feeds
+        web[LIST] = videoFeed(15)
+        web[BROWSE] = page(1..20, more = true)
+        web["$BROWSE#later"] = page(21..30)
+        val offer = feeds.look(LIST)
+        assertTrue(feeds.add(offer, "样例", "会议", "", 5, updates = false))
+        val feed = feeds.feed(offer)!!
+        assertTrue(feed.paused)
+        assertEquals(time, feed.wholeAt)
+        assertTrue(session.titles().isEmpty())
+        val list = feeds.catalogue(feed.id)
+        assertFalse(list.isPartial)
+        assertEquals((1..30).map { "v$it" }, list.entries.map { it.title })
+        assertNotNull(list.entries.first().published)
+        feeds.change(feed.id, feed.title, feed.kind, "", false, paused = false)
+        val asked = visits.count { it == BROWSE }
+        feeds.check()
+        assertEquals(asked, visits.count { it == BROWSE })
+        time += 86_400
+        web["$BROWSE#later"] = page(21..31)
+        feeds.check()
+        assertEquals(listOf("v31"), session.titles())
+        val last = time
+        time += 86_400
+        web["$BROWSE#later"] = "{}"
+        assertTrue(feeds.catalogue(feed.id).isPartial)
+        feeds.check()
+        assertEquals(last, feeds.feed(offer)!!.wholeAt)
+        web["$BROWSE#later"] = page(21..31)
+        feeds.check()
+        assertEquals(time, feeds.feed(offer)!!.wholeAt)
+        assertEquals(listOf("v31"), session.titles())
+        time += 86_400
+        web["$BROWSE#later"] = page(21..56)
+        feeds.check()
+        assertEquals(21, session.titles().size)
+        feeds.check()
+        assertEquals((31..56).map { "v$it" }.toSet(), session.titles().toSet())
+        web.remove(BROWSE)
+        val partial = feeds.catalogue(feed.id)
+        assertTrue(partial.isPartial)
+        assertEquals(15, partial.entries.size)
+    }
+
+    @Test fun losingTheConnectionOnPageTwoKeepsTheFirstPlaylistPage() = runTest {
+        val feeds = opened().feeds
+        web[LIST] = videoFeed(15)
+        web[BROWSE] = page(1..20, more = true)
+        broken["$BROWSE#later"] = PageReader.Offline()
+        feeds.take(LIST, start = 0)
+
+        val list = feeds.catalogue(feeds.now.feeds.single().id)
+        assertTrue(list.isPartial)
+        assertEquals((1..20).map { "v$it" }, list.entries.map { it.title })
+    }
+
+    @Test fun theFirstWholeListAfterUpgradeDoesNotBringOldVideos() = runTest {
+        web[LIST] = videoFeed(15)
+        opened().feeds.take(LIST, start = 0)
+        val session = opened()
+        val feeds = session.feeds
+        assertTrue(feeds.open())
+        assertNull(feeds.now.feeds.single().wholeAt)
+        web[BROWSE] = page(1..320)
+        feeds.check()
+        assertEquals(time, feeds.now.feeds.single().wholeAt)
+        feeds.check() // A feed-only check must retain more than 400 older marks.
+        time += 86_400
+        web[BROWSE] = page(1..321)
+        feeds.check()
+        assertEquals(listOf("v321"), session.titles())
+    }
+
+    @Test fun checkingSerializesVideoSourcesWithoutBlockingOtherFeeds() = runTest {
+        var otherRanDuringVideo = false
+        var checking = false
+        var active = 0
+        var peak = 0
+        val source = FeedSource.Load { address, body, mark ->
+            if (checking && address.startsWith(VIDEOS)) {
+                active++
+                peak = maxOf(peak, active)
+                delay(1_000)
+                active--
+            }
+            if (checking && address == FEED) otherRanDuringVideo = active > 0
+            load.load(address, body, mark)
+        }
+        val feeds = session(source).also { it.showLibrary() }.feeds
+        repeat(6) {
+            val address = "${VIDEOS}?channel_id=UC" + it.toString().repeat(22)
+            web[address] = videoFeed(1)
+            feeds.take(address, "a$it", start = 0)
+        }
+        web[FEED] = rss(listOf("a" to 1))
+        feeds.take(FEED, "z", start = 0)
+        checking = true
+        feeds.check()
+        assertTrue(otherRanDuringVideo)
+        assertEquals(1, peak)
+        assertEquals(12, visits.count { it.startsWith(VIDEOS) })
+    }
+
+    @Test fun catalogueIgnoresTheMarkAndCollectReturnsExistingAndNewIdsButSkipsTrash() = runTest {
+        marks[FEED] = "tag"
+        val session = opened()
+        val feeds = session.subscribed()
+        val feed = feeds.now.feeds.single()
+        assertEquals("tag", feed.mark)
+        feeds.check()
+        val old = session.items().associateBy { it.title }
+        assertNull(session.current.value!!.setArchived(old.getValue("b").id, true))
+        val list = feeds.catalogue(feed.id)
+        assertEquals(listOf(true, true, false), list.entries.map { it.isCollected })
+        val result = feeds.collect(list.entries, feed.id)
+        assertEquals(1, result.left)
+        assertEquals(1, result.created)
+        val added = session.items().single { it.title == "a" }
+        assertEquals(listOf(old.getValue("c").id, added.id), result.articles)
+        assertEquals(list.entries.last().published, added.updated)
+        assertEquals(setOf(list.entries.first().id, list.entries.last().id), result.taken)
+        assertTrue(list.markCollected(result.taken).entries.all { it.isCollected })
+        assertEquals(0, feeds.collect(list.entries, feed.id).created)
+    }
+
+    @Test fun undatedSelectionsKeepListOrderBeforeLastWeekAndWaitForText() = runTest {
+        val ready = CompletableDeferred<Unit>()
+        val session = session(reader = PageReader {
+            ready.await()
+            PageReader.Page("", "合成正文")
+        }).also { it.showLibrary() }
+        web[FEED] = rss(listOf("a" to 1, "b" to 2), "短文").replace(Regex("<pubDate>.*?</pubDate>"), "")
+        val feeds = session.feeds
+        feeds.take(FEED, start = 0)
+        val id = feeds.now.feeds.single().id
+        val chosen = feeds.collect(feeds.catalogue(id).entries, id)
+        val reading = async { feeds.readPages(chosen.articles) }
+        delay(1000)
+        assertFalse(reading.isCompleted)
+        ready.complete(Unit)
+        reading.await()
+        assertEquals(listOf(time - 8 * 86_400, time - 8 * 86_400 - 1), session.items().map { it.updated })
+        for (article in chosen.articles) assertTrue("合成正文" in session.library!!.content(article).body)
+    }
+
+    @Test fun readingReturnsWhenTheNetworkFailsAndLeavesThePageWaiting() = runTest {
+        val offline = CompletableDeferred<Unit>()
+        val session = session(reader = PageReader {
+            offline.await()
+            throw PageReader.Offline()
+        }).also { it.showLibrary() }
+        web[FEED] = rss(listOf("offline" to 1), "短文")
+        session.feeds.take(FEED)
+        val id = session.items().single().id
+        val reading = async { session.feeds.readPages(listOf(id)) }
+        delay(1_000)
+        assertFalse(reading.isCompleted)
+        offline.complete(Unit)
+        val failedAt = testScheduler.currentTime
+        reading.await()
+        assertTrue(testScheduler.currentTime - failedAt <= 500)
+        assertEquals(listOf(id), session.library!!.waiting().map { it.id })
+    }
+
+    @Test fun readingStopsWaitingAfterOneMinuteWithoutProgress() = runTest {
+        val session = session(reader = PageReader { kotlinx.coroutines.awaitCancellation() }).also { it.showLibrary() }
+        web[FEED] = rss(listOf("slow" to 1), "短文")
+        session.feeds.take(FEED)
+        val id = session.items().single().id
+        val start = testScheduler.currentTime
+        session.feeds.readPages(listOf(id))
+        assertEquals(60_000L, testScheduler.currentTime - start)
+        assertNotNull(session.library!!.page(id))
+    }
 
     @Test fun aHugeOldListIsReadQuickly() = runTest(timeout = 2.minutes) {
         val session = opened()
@@ -722,6 +931,8 @@ class SubscriptionTest {
     private companion object {
         const val FEED = "https://example.com/feed"
         const val BROWSE = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
+        val VIDEOS = BROWSE.substringBefore("/youtubei/") + "/feeds/videos.xml"
+        val LIST = "$VIDEOS?playlist_id=PLsample"
         val LONG = "这是正文里的一句话。".repeat(100)
     }
 }

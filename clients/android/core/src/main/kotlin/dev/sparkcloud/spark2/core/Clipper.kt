@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -93,6 +94,28 @@ class Clipper internal constructor(
     internal suspend fun settled() {
         run()
         work?.join()
+    }
+
+    /** Prioritize the chosen pages, allowing a minute without progress. */
+    internal suspend fun readFirst(ids: List<String>) {
+        val asked = ids.toSet()
+        val waiting = try { library.waiting() } catch (_: LocalLibrary.Problem) { return }
+        val due = waiting.filter { it.id in asked && (!it.isFed || SitePages.notice(it.address) == null) }.map { it.id }
+        if (due.isEmpty()) return
+        due.forEach(::want)
+        run()
+        var left = due.size
+        var idle = 0
+        while (idle < 120) {
+            delay(500)
+            if (work?.isActive != true) return
+            val now = due.count { it in wanted }
+            if (now == 0) return
+            if (now < left) {
+                left = now
+                idle = 0
+            } else idle++
+        }
     }
 
     /** Goes on for as long as pages wait, whatever screen is open. */

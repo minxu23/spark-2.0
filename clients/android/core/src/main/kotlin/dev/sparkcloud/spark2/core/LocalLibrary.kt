@@ -403,10 +403,10 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     }
 
     internal suspend fun uncollected(items: List<FeedItem>, of: Feed): List<FeedItem> = work {
-        items.filterNot { alreadyCollected(it, of) }
+        items.filter { alreadyCollected(it, of) == null }
     }
 
-    private fun alreadyCollected(item: FeedItem, of: Feed): Boolean {
+    private fun alreadyCollected(item: FeedItem, of: Feed): String? {
         val id = "feed-" + FeedItem.stamp(of.id + "\n" + item.stamp)
         val link = item.link.ifEmpty { null }
         val title = item.title.firstPoints(TITLE_LIMIT)
@@ -414,21 +414,30 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         fun isFrom(old: Entry, site: String?) = old.feed == null || old.feed == of.id || old.from.isEmpty() || old.from.any { WebAddress.owner(it) == site }
         fun isTrue(old: Entry) = WebAddress.owner(link!!).let { WebAddress.owner(of.address) != it || isFrom(old, it) }
         // The person may have collected the page before, or had the same subscription. One that cannot be read is there too.
-        return  id in entries || folder(id).exists() || entries.values.any {
+        if (id in entries || folder(id).exists()) return id
+        return entries.values.firstOrNull {
             (item.uniqueEpisodePage && link != null && it.singleEpisode && it.link == link &&
                 it.source.trim().equals(of.title.trim(), ignoreCase = true)) ||
             item.hasOwnLink && link != null && it.link == link && isTrue(it) || item.audio.isNotEmpty() && it.audio == item.audio && isFrom(it, WebAddress.owner(of.address)) ||
                 // A show that moves gives its episodes new marks and new addresses.
                 item.isEpisode && item.published != null && it.feed == of.id && it.published == item.published && it.title == title
-        }
+        }?.id
     }
 
-    /** Takes in what a subscription brought. Null when it is there already. */
-    internal suspend fun take(item: FeedItem, of: Feed, at: Long): String? = work {
+    internal class Receipt(val id: String, val created: Boolean)
+
+    /** Automatic checks count only articles that were created. */
+    internal suspend fun take(item: FeedItem, of: Feed, at: Long): String? =
+        accept(item, of, at)?.takeIf { it.created }?.id
+
+    /** A missing or archived article stays out of the library. */
+    internal suspend fun accept(item: FeedItem, of: Feed, at: Long): Receipt? = work {
+        alreadyCollected(item, of)?.let { old ->
+            return@work if (entries[old]?.archived == false) Receipt(old, false) else null
+        }
         val id = "feed-" + FeedItem.stamp(of.id + "\n" + item.stamp)
         val link = item.link.ifEmpty { null }
         val title = item.title.firstPoints(TITLE_LIMIT)
-        if (alreadyCollected(item, of)) return@work null
         val page = link?.takeIf { !item.isWhole }
         // Many shows name themselves as the author.
         val facts = ArticleFacts(item.author.takeIf { it.isNotEmpty() && it != of.title }, item.published, item.seconds.takeIf { it > 0 })
@@ -439,7 +448,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         create(Entry(id = id, title = title, rev = 1, created = clock(), updated = at, category = of.kind, source = of.title, summary = excerpt(item.text),
                      page = page?.let { Entry.Page(it) }, link = link, author = facts.author, published = item.published, feed = of.id, seconds = facts.seconds,
                      audio = item.audio.ifEmpty { null }, video = item.video.ifEmpty { null }, transcript = item.transcript.ifEmpty { null },
-                     from = of.places, hasGiven = given != null), body, emptyList(), listOfNotNull(given?.let { GIVEN to it.toByteArray() }).toMap()).id
+                     from = of.places, hasGiven = given != null), body, emptyList(), listOfNotNull(given?.let { GIVEN to it.toByteArray() }).toMap())
+        Receipt(id, true)
     }
 
     /**

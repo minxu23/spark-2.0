@@ -85,7 +85,7 @@ internal suspend fun MacSync.feeds(client: MacClient) {
         val gives = left.filter { isThere(it) && !it.meets(here) }
         // In the words of the Mac, which may write a sign in an address in another way.
         val remove = answer.feeds.filter { row -> gives.any { it.meets(keys(row)) } }.map { it.addresses }
-        val new = own.state.value.feeds.filter { it.id !in contents.feeds && (it.feed != null || it.failure != null) && !isSecret(it) && !isThere(known(it)) }
+        val new = own.state.value.feeds.filter { !it.paused && it.id !in contents.feeds && (it.feed != null || it.failure != null) && !isSecret(it) && !isThere(known(it)) }
         if (remove.isNotEmpty() || new.isNotEmpty()) {
             answer = ask(MacShare.FeedChange(new.map { MacShare.Feed(listOfNotNull(it.feed, it.address), it.title, it.kind, it.group, it.skipsShorts) }, remove))
             // Turned off meanwhile.

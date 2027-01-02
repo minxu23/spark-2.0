@@ -36,7 +36,17 @@ internal class FeedDesk(resume: FeedReturn?, val rows: LazyListState = resume?.l
     val turned = mutableStateOf(resume?.list?.turned.orEmpty())
     fun snapshot() = FeedListPosition(kind.value, words.value, status.value, turned.value, rows, group.value)
     val changing = mutableStateOf<String?>(null)
+    var cataloguePage by mutableStateOf<CataloguePosition?>(null)
     var queue by mutableStateOf(resume?.let { QueuePosition(it) })
+}
+
+internal class CataloguePosition(val id: String) {
+    var catalogue by mutableStateOf<Subscriptions.Catalogue?>(null)
+    var words by mutableStateOf("")
+    var chosen by mutableStateOf(emptySet<String>())
+    var collecting by mutableStateOf(false)
+    var message by mutableStateOf<String?>(null)
+    val rows = LazyListState()
 }
 
 internal class QueuePosition(resume: FeedReturn? = null) {

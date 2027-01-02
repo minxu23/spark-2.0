@@ -59,6 +59,7 @@ import dev.sparkcloud.spark2.core.DeviceStore
 import dev.sparkcloud.spark2.core.ModelChoice
 import dev.sparkcloud.spark2.core.ModelKeys
 import dev.sparkcloud.spark2.core.NamedFile
+import dev.sparkcloud.spark2.core.PageReader
 import dev.sparkcloud.spark2.core.Palette
 import dev.sparkcloud.spark2.core.ReadingFlag
 import dev.sparkcloud.spark2.core.ReadingSection
@@ -70,6 +71,7 @@ import dev.sparkcloud.spark2.core.setTags
 import dev.sparkcloud.spark2.core.usedTags
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.json.JSONArray
@@ -92,6 +94,10 @@ class TrialApp : SparkApp() {
     override val transport = service
     var feedRound = 1
     override val feedReader = dev.sparkcloud.spark2.core.WebLoader { address, _ ->
+        if (address == "https://news.example.org/feed") return@WebLoader """
+            <rss version="2.0"><channel><title>测量周报</title>
+            <item><title>第一轮测量</title><link>https://news.example.org/1</link></item>
+            </channel></rss>""".toByteArray()
         val show = when (address) {
             "https://audio.example.org/feed" -> "试验手记"
             "https://audio.example.org/other" -> "另一节目"
@@ -986,6 +992,97 @@ let x = 1
         var done = false
         screen.runOnUiThread { app.session.work { app.session.openLibrary()!!.collect(Clip(title, "https://$host/${title.hashCode()}", text)); done = true } }
         wait { done }
+    }
+
+    private fun openSubscriptionDetail(address: String, title: String) {
+        val subs = app.session.subscriptions!!
+        screen.runOnUiThread { app.session.work {
+            val offer = subs.look(address)
+            subs.add(offer, offer.title, offer.kind, "", 0)
+        } }
+        wait { subs.state.value.feeds.size == 1 && subs.state.value.result != null }
+        screen.onNodeWithText("我的").performClick()
+        screen.onNodeWithText("订阅管理").performScrollTo().performClick()
+        waitFor(title)
+        screen.onNodeWithContentDescription("「$title」的设置").performClick()
+    }
+
+    @Test fun subscriptionCatalogueReloadsWithoutPicksAndMarksTheCollectedEpisode() {
+        start()
+        openSubscriptionDetail("https://audio.example.org/feed", "试验手记")
+        screen.onNodeWithText("全部单集").performScrollTo().performClick()
+        waitFor("共 2 项，已收 0 项")
+        screen.onNodeWithText("复测记录第1期").performClick()
+        screen.onNodeWithText("收进书架 · 1").assertIsDisplayed()
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        (app as TrialApp).feedRound = 2
+        screen.onNodeWithText("挑选收录").performScrollTo().performClick()
+        waitFor("共 3 项，已收 0 项")
+        screen.onNodeWithText("收进书架 · 1").assertDoesNotExist()
+        screen.onNodeWithText("复测记录第2期").performClick()
+        screen.onNodeWithText("收进书架 · 1").performClick()
+        waitFor("共 3 项，已收 1 项")
+        screen.onNodeWithText("已收").assertIsDisplayed()
+        screen.onNodeWithText("收进书架 1 项").assertIsDisplayed()
+        screen.onNodeWithText("收进书架 · 1").assertDoesNotExist()
+    }
+
+    @Test fun catalogueReadsThePageBeforeAskingToOrganizeIt() {
+        start()
+        val body = CompletableDeferred<String>()
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        claude { requests.incrementAndGet(); "合成小结" }
+        screen.runOnUiThread {
+            val clipper = app.session.openLibrary()!!.clipper!!
+            clipper.javaClass.getDeclaredField("reader").apply { isAccessible = true }
+                .set(clipper, PageReader { PageReader.Page("第一轮测量", body.await()) })
+            assertNull(app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.ANTHROPIC, "claude-sonnet-5-6"), "synthetic"))
+        }
+        openSubscriptionDetail("https://news.example.org/feed", "测量周报")
+        screen.onNodeWithText("挑选收录").performScrollTo().performClick()
+        waitFor("第一轮测量")
+        screen.onNodeWithText("第一轮测量").performClick()
+        screen.onNodeWithText("收录并整理").performClick()
+        waitFor("正在读取正文…")
+        screen.onNodeWithText("整理1篇？").assertDoesNotExist()
+        body.complete(long)
+        wait {
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+            screen.onAllNodesWithText("整理1篇？").fetchSemanticsNodes().isNotEmpty()
+        }
+        waitFor("文字会一篇一篇发给 claude-sonnet-5-6")
+        assertEquals(0, requests.get())
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w750dp-h832dp-xhdpi")
+    fun subscriptionDetailAndCatalogueOnTheInnerScreen() {
+        start()
+        openSubscriptionDetail("https://audio.example.org/feed", "试验手记")
+        screen.onNodeWithText("全部单集").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithText("挑选收录").assertIsDisplayed()
+        shot("s4-detail-wide")
+        screen.onNodeWithText("挑选收录").performClick()
+        waitFor("共 2 项，已收 0 项")
+        screen.onNodeWithText("复测记录第1期").assertIsDisplayed()
+        shot("s5-list-wide")
+    }
+
+    @Test fun pickingFromANewSubscriptionLeavesItPausedOnItsCatalogue() {
+        start()
+        screen.onNodeWithText("我的").performClick()
+        screen.onNodeWithText("订阅管理").performScrollTo().performClick()
+        screen.onNodeWithContentDescription("添加订阅").performClick()
+        screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("网址")).performTextInput("https://audio.example.org/feed")
+        screen.onNodeWithText("查找").performClick()
+        waitFor("确认新订阅")
+        screen.onNodeWithText("列出全部，只挑几项收").performScrollTo().performClick()
+        waitFor("共 2 项，已收 0 项")
+        assertTrue(app.session.subscriptions!!.state.value.feeds.single().paused)
+        screen.onNodeWithText("完成").assertIsDisplayed()
+        screen.onNodeWithContentDescription("返回").assertDoesNotExist()
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("订阅管理")
+        screen.onNodeWithText("确认新订阅").assertDoesNotExist()
     }
 
     @Test fun subscriptionsStandInGroupsAndOpenTheirArticles() {

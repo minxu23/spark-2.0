@@ -99,6 +99,22 @@ class MacFeedsTest {
         assertEquals(1, mac.feedChanges.size)
     }
 
+    @Test fun aSourceThatIsNotUpdatedHereIsNotHandedToTheMac() = runTest {
+        mac.feeds = mutableListOf()
+        subscribe("https://a.example/feed" to "https://a.example/feed")
+        val session = phone()
+        val own = session.subscriptions!!
+        own.open()
+        val feed = session.feeds.single()
+        own.change(feed.id, feed.title, feed.kind, feed.group, feed.skipsShorts, paused = true)
+        turnOn(session)
+        sync(session)
+        assertTrue(mac.feedChanges.all { it.add.isEmpty() })
+        own.change(feed.id, feed.title, feed.kind, feed.group, feed.skipsShorts, paused = false)
+        sync(session)
+        assertEquals(feed.address, mac.feedChanges.single().add.single().addresses.first())
+    }
+
     @Test fun leavingGoesBothWaysAndOnlyByName() = runTest {
         mac.feeds = listOf("a", "b", "c").map { feed("https://$it.example/feed") }.toMutableList()
         val session = phone()
