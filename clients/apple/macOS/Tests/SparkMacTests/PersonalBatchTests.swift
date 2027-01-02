@@ -313,3 +313,22 @@ extension PersonalBatchWorkTests {
         func add() { value += 1 }
     }
 }
+
+// A request that may have been billed is not repeated by itself; one that never left, or was only told to wait, is.
+@MainActor @Test func aModelRequestThatMayBeBilledIsNotRepeatedByItself() {
+    func again(_ error: any Error) -> Bool {
+        if case .again = PersonalBatchWork.paidOutcome(of: error, "一期") { return true }
+        return false
+    }
+    #expect(!again(URLError(.timedOut)) && !again(URLError(.networkConnectionLost)) && !again(ModelConnection.failure(503)))
+    #expect(again(URLError(.notConnectedToInternet)) && again(ModelConnection.failure(429)))
+}
+
+@Test func noMoreRequestsGoOutThanWereSaid() throws {
+    let budget = CallBudget(2)
+    try budget.take()
+    try budget.take()
+    #expect(throws: LibraryWriter.Failure.self) { try budget.take() }
+    let notice = CallBudget.notice(episodes: 3, target: ModelConnection(provider: .compatible, model: "no/price", base: "https://fixture.invalid/v1"))
+    #expect(notice.contains("约 90 次") && notice.contains("最多 720 次"))
+}

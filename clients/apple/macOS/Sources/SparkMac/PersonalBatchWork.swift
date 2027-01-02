@@ -78,6 +78,17 @@ import SparkMobile
         return .failed(note)
     }
 
+    /// A model that charges may have done the work although no answer came. Such a request is not repeated by itself:
+    /// the item is noted as not done, and can be asked for anew.
+    static func paidOutcome(of error: any Error, _ title: String) -> PersonalBatches.Outcome {
+        let unsent: [URLError.Code] = [.notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .secureConnectionFailed]
+        let unanswered = (error as? URLError).map { !unsent.contains($0.code) } ?? false
+        let broke = (error as? LibraryWriter.Failure).map { $0.isTransient && $0.errorDescription?.hasPrefix("HTTP 429") != true } ?? false
+        guard unanswered || broke else { return outcome(of: error, title) }
+        let reason = (error as? LibraryWriter.Failure)?.errorDescription ?? "模型没有回应。"
+        return .failed(title + "：" + reason + "可能已经计费，没有自动重发。")
+    }
+
     private struct Busy: Error {}
 
     /// The library is held only while something is written into it, never while a page, a caption or a model is waited for.
@@ -138,7 +149,8 @@ import SparkMobile
             // Only one that has its summary counts as done. Anything else is said, not passed over.
             return Self.hasSummary(original) ? .done : .failed(item.title + "：已在书架，但没有可续做的字幕稿，请在 Mac 上打开整理。")
         }
-        try await tools.finish(current, row.path, original, target, jobs.translationRoot)
+        do { try await tools.finish(current, row.path, original, target, jobs.translationRoot) }
+        catch { return Self.paidOutcome(of: error, item.title) }
         return .done
     }
 
@@ -220,7 +232,9 @@ import SparkMobile
             else { throw LibraryIssue.changed }
         }
         try check()
-        let summary = try await tools.summarize(input, document, current, selected, check)
+        let summary: String
+        do { summary = try await tools.summarize(input, document, current, selected, check) }
+        catch { return Self.paidOutcome(of: error, item.title) }
         try check()
         try LibraryWriter.write(current.location, path: document.path, text: document.updated(summary), expected: document.original,
                                 beforePublish: { try check() })

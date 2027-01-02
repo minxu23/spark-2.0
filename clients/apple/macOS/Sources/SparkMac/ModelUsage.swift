@@ -189,12 +189,16 @@ enum ModelUsage {
         return Decimal(result) == n ? result : nil
     }
 
+    /// The person's own price for a model, or the one that is known for it.
+    static func rate(_ target: ModelConnection) -> Rate? { (try? store.read())?.rates[key(target)] ?? reference(target) }
+
     static let store = Store(directory: URL.applicationSupportDirectory
         .appendingPathComponent("SparkMac/ModelUsage", isDirectory: true))
 
     /// `id` names the entry in the ledger, for a caller that wants to know what this one request cost.
     static func perform(_ target: ModelConnection, request: URLRequest, id: UUID = UUID(),
                         send: (URLRequest) async throws -> (Data, Int)) async throws -> (Data, Int) {
+        if target.provider != .local { try CallBudget.current?.take() }
         do { return try await store.perform(target, request: request, id: id, send: send) }
         catch let issue as Failure { throw LibraryWriter.Failure(issue.message) }
     }
