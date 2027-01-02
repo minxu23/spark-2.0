@@ -62,7 +62,8 @@ data class Feed internal constructor(
     /** Last completed playlist check, in Unix seconds. */
     internal val wholeAt: Long? = null,
 ) {
-    val skipsShorts get() = shortsChoice ?: macShorts ?: skipsShortsByDefault(kind)
+    val skipsShorts get() = skipsShortsAs(kind)
+    fun skipsShortsAs(kind: String) = shortsChoice ?: macShorts ?: skipsShortsByDefault(kind)
     internal val places get() = listOfNotNull(address, feed).distinct()
 
     companion object {
