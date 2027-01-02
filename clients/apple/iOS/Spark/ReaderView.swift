@@ -577,22 +577,24 @@ private struct ReadingScreen: View {
                     laterButton
                     moreButton
                 } else {
+                    // On the Duo the capsule is drawn lower than what can be touched, and its words are a size smaller.
+                    let small = form == .duo
                     HStack(spacing: 0) {
                         Button(action: toggleContents) {
                             HStack(spacing: 4) {
                                 Image(systemName: "list.bullet")
-                                if form != .phone || !label.english { Text(label("目录", "Contents")).font(.subheadline) }
-                            }.padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                                if form != .phone || !label.english { Text(label("目录", "Contents")).font(small ? .footnote : .subheadline) }
+                            }.font(small ? .footnote : .body).padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
                         }.accessibilityLabel(label("目录", "Contents"))
                         Button { styling = true } label: {
-                            Text(verbatim: "Aa").font(.system(size: 18, weight: .medium))
+                            Text(verbatim: "Aa").font(.system(size: small ? 15 : 18, weight: .medium))
                                 .frame(width: 44, height: 44).contentShape(.rect)
                         }.accessibilityLabel(label("阅读与外观", "Reading settings"))
                         moreButton
                     }
                     .padding(.horizontal, 4)
-                    .background(Color.tone(.ink).opacity(0.045), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.tone(.rule), lineWidth: 0.65))
+                    .background(Color.tone(.ink).opacity(0.045), in: Capsule().inset(by: small ? 5 : 0))
+                    .overlay(Capsule().inset(by: small ? 5 : 0).strokeBorder(Color.tone(.rule), lineWidth: 0.65))
                 }
             } else {
                 if versions.count > 1 { versionPicker }
