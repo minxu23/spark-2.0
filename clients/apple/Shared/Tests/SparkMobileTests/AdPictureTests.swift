@@ -31,7 +31,9 @@ struct AdPictureTests {
 
     @MainActor @Test func anArticleOfTheLibraryGoesToThePhoneAsItStands() async {
         let banner = blank(300, 250)
-        let article = PhoneCopy.Article(key: "k", title: "题", body: "正文。\n\n![](https://tpc.googlesyndication.com/x.png)", link: "https://news.example.com/a")
+        var article = PhoneCopy.Article()
+        (article.key, article.title, article.link) = ("k", "题", "https://news.example.com/a")
+        article.body = "正文。\n\n![](https://tpc.googlesyndication.com/x.png)"
         let done = await article.illustrated(load: { .init(banner, $0.url!) })
         #expect(done.stored == 1)
     }

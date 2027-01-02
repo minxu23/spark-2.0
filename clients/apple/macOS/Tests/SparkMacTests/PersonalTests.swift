@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SparkCore
 import Testing
@@ -535,7 +536,8 @@ struct PersonalServerTests {
         let body = try #require(try await library.whole(id)?.body)
         let shown = PictureRemoval.references(in: body)
         #expect(shown.count == 2)
-        _ = try #require(try await library.removePicture(id, try #require(shown.first).target, holding: .zero))
+        let ad = try #require(shown.first).target
+        _ = try #require(try await library.removePicture(id, ad, holding: .zero))
         await next()
         await next()
         let written = try String(contentsOf: folder.appendingPathComponent("剪藏/甲.md"), encoding: .utf8)
