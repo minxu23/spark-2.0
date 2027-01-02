@@ -53,6 +53,44 @@ class LocalLibraryTest {
         fail("not refused: $kind")
     }
 
+    @Test fun summariesAndRoundupsAreNotCountedAsUnread() = runTest {
+        val library = library()
+        val show = "示例节目"
+        suspend fun put(id: String, category: String, source: String, role: String?) {
+            library.receive(MacShare.Article(id, "t", "合成资料 $id", category, source, "", "正文",
+                created = 400, updated = if (role == null) 400 else 500, role = role), emptyMap(), null)
+        }
+        put("one", "播客", show, null)
+        put("round", "播客", show, "theme")
+        put("sum", "播客", show, "overview")
+        val host = connection(library)
+        library.rules = { listOf(FoldRule("group", "示例分组", Where(source = show))) }
+        val facets = host.client.facets()
+        assertEquals(1, facets.lists?.unread)
+        assertEquals(ShelfFacets.Count("播客", 3, 1), facets.categories.single())
+        assertEquals(ShelfFacets.Count(show, 3, 1), facets.sources.single())
+        assertEquals(ShelfFacets.Count("group", 3, 1), facets.groups.single())
+        val unread = ShelfFilter(list = ShelfFilter.Collected.UNREAD)
+        assertEquals(listOf("one"), host.ids(unread))
+        assertEquals(listOf("one"), host.ids())
+        assertEquals(1, library.tallies(emptyMap(), null)[show]?.unread)
+        assertEquals(listOf("one"), library.unread(setOf(show), emptyMap(), null))
+        val brief = host.client.brief(100)
+        assertEquals(1, brief.total)
+        assertEquals(1, brief.unread)
+        assertEquals(listOf("one"), brief.items.map { it.id })
+        assertEquals(listOf("one"), library.picks(emptyMap(), emptySet()).map { it.item.id })
+
+        // Meeting index and theme pages stay in All, but are not unread talks.
+        put("overview", "会议", "示例大会", "overview")
+        put("index", "会议", "示例大会", "index")
+        put("theme", "会议", "示例大会", "theme")
+        assertEquals(setOf("one", "index", "theme"), host.ids().toSet())
+        assertEquals(listOf("one"), host.ids(unread))
+        assertEquals(0, library.tallies(emptyMap(), null)["示例大会"]?.unread)
+        assertEquals(1, (library.arrivals(0, 40, emptyMap(), null).single() as Arrival.Batch).count)
+    }
+
     @Test fun allShelfLeavesSummaryOnlyLibraryAvailableToSearchAndCategories() = runTest {
         val library = library()
         library.bring(LocalLibrary.Brought("大会总结：论坛", "正文", "会议", "", 500, emptyList(), "me"), "a", null)

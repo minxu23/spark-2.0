@@ -99,6 +99,24 @@ class MeetingsTest {
         assertEquals(3, (news.single() as Arrival.Batch).count)
     }
 
+    @Test fun aSecondShowSummaryIsNoEpisode() {
+        fun piece(id: String, title: String, at: Long, role: MeetingRole? = null) = Gatherings.Piece(
+            ShelfItem(ResourceKind.DOC, id, title, 1, at, category = "播客", source = "示例节目"),
+            null, if (role == null) 600 else 0, null, at, null, null, isSummary = role == MeetingRole.OVERVIEW, role = role)
+        val group = Gatherings.make(listOf(
+            piece("talk", "第一期", 400),
+            piece("old", "示例节目", 1000, MeetingRole.OVERVIEW),
+            piece("new", "示例节目", 2000, MeetingRole.OVERVIEW),
+            piece("topic", "共同的问题", 3000, MeetingRole.THEME)
+        ), "播客").single()
+        assertEquals(listOf("talk"), group.talks.map { it.item.id })
+        assertEquals(true, group.shorts.isEmpty())
+        assertEquals("new", group.overview?.item?.id)
+        assertEquals(listOf("old"), group.pages.map { it.item.id })
+        assertEquals(listOf("topic"), group.roundups.map { it.item.id })
+        assertEquals("talk", group.latest?.item?.id)
+    }
+
     @Test fun whatTheMacSaysGoesBeforeNamesAndHeadings() = runTest {
         val library = library()
         suspend fun bring(id: String, title: String, category: String, source: String, track: String? = null, number: Int? = null, role: String? = null) =
