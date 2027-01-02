@@ -144,7 +144,7 @@ import SparkCore
     private static let recordBytes = 1023
 
     private static func isCopyName(_ name: String) -> Bool {
-        name.wholeMatch(of: /.+（服务副本）(_[0-9]{1,3})?\.md/) != nil
+        name.wholeMatch(of: /.+（服务副本）(（[^（）]*）|_[0-9]{1,3})?\.md/) != nil
     }
 
     private func pendingNames(_ folder: URL, in parent: Int32) throws -> Set<String> {
@@ -274,11 +274,9 @@ import SparkCore
             let stem = String(LibraryWriter.datedArchiveStem(plan.title,day:"00000000").dropFirst(9)) + "（服务副本）"
             // A download that has not finished holds its name too, though no file has it yet.
             let held = try pendingNames(root.folder.appendingPathComponent(prefix),in:parent)
-            var candidate = stem + ".md", number = 1
-            while try held.contains(candidate) || hasEntry(candidate,in:parent) {
-                number += 1
-                guard number <= 999 else { throw LibraryWriter.Conflict() }
-                candidate = stem + "_\(number).md"
+            let names = DistinctName.candidates(stem, time: Date(), identity: identity)
+            guard let candidate = try names.first(where: { try !held.contains($0) && !hasEntry($0,in:parent) }) else {
+                throw LibraryWriter.Conflict()
             }
             name = candidate
         }

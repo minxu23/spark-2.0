@@ -61,6 +61,14 @@ struct PersonalPanel: View {
     private func queue(_ batches: PersonalBatches) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("设备交来的批量任务").font(.headline)
+            if batches.youtubeRests > .now, let location = share.folder {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("YouTube 暂时拒绝访问，视频任务已暂停，\(batches.youtubeRests.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))) 再试。其他任务照常。")
+                        .font(.callout).foregroundStyle(Theme.gold).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("现在重试") { batches.retryYouTube(location) }
+                }
+            }
             ForEach(batches.ledger.tasks.filter { !$0.isOver }, id: \.submit.request) { task in
                 let progress = task.progress, device = share.active.first { $0.id == task.device }?.label ?? "已移除的设备"
                 HStack(alignment: .firstTextBaseline) {

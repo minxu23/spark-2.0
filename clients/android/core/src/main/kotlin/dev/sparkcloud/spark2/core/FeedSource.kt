@@ -53,6 +53,8 @@ data class Feed internal constructor(
     val paused: Boolean = false,
     /** Asked only when the person asks this one source, neither on opening nor with the others. */
     val manual: Boolean = false,
+    /** What the Mac said last. A choice made here stays until the Mac's changes. */
+    internal val macManual: Boolean? = null,
     internal val pending: List<FeedItem> = emptyList(),
     /** Last completed playlist check, in Unix seconds. */
     internal val wholeAt: Long? = null,

@@ -33,8 +33,10 @@ public enum MacShare {
         public var addresses: [String]
         public var title, kind, group: String
         public var skipsShorts: Bool
-        public init(addresses: [String], title: String, kind: String, group: String, skipsShorts: Bool) {
-            (self.addresses, self.title, self.kind, self.group, self.skipsShorts) = (addresses, title, kind, group, skipsShorts)
+        /// Only the Mac says this, and only of a source of 「信息」: it is not checked on its own there. A device follows when this changes.
+        public var manual: Bool?
+        public init(addresses: [String], title: String, kind: String, group: String, skipsShorts: Bool, manual: Bool? = nil) {
+            (self.addresses, self.title, self.kind, self.group, self.skipsShorts, self.manual) = (addresses, title, kind, group, skipsShorts, manual)
         }
     }
 

@@ -12,7 +12,7 @@ import kotlinx.serialization.json.putJsonObject
 /** The captions of a YouTube video. The rules are those of `Captions.swift`. */
 internal class Captions(private val load: FeedSource.Load) {
     /** YouTube asks for a sign-in, which this phone does not have. The video itself is fine, so it can be tried again later. */
-    class Blocked : Exception("YouTube 暂时要求登录验证，没有打开这个视频。下次打开 Spark 时再试。")
+    class Blocked(val isLimited: Boolean = false) : Exception(if (isLimited) "YouTube 暂时限流，没有打开这个视频。" else "YouTube 暂时要求登录验证，没有打开这个视频。")
 
     /** The programs that YouTube answers with captions, as yt-dlp names them. */
     private class Client(val number: Int, val agent: String, vararg val facts: Pair<String, String>)
@@ -25,7 +25,12 @@ internal class Captions(private val load: FeedSource.Load) {
     private fun JsonObject.word(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
 
     /** What YouTube says about the video, with its captions if it has some. */
-    suspend fun read(video: String): Found {
+    suspend fun read(video: String): Found = try { look(video) } catch (refused: WebLoader.Refused) {
+        if (refused.status == 429) throw Blocked(true)
+        throw refused
+    }
+
+    private suspend fun look(video: String): Found {
         var isBlocked = false
         CLIENTS.forEachIndexed { place, client ->
             val answer = try { ask(video, client) } catch (problem: Exception) {
@@ -79,6 +84,8 @@ internal class Captions(private val load: FeedSource.Load) {
 
         fun asksForSignIn(state: String?, reason: String): Boolean {
             val words = reason.lowercase()
+            // A question about the age is about this video, not about this device.
+            if ("your age" in words) return false
             return "not a bot" in words || "sign in to confirm" in words || state == "LOGIN_REQUIRED" && ("sign in" in words || "bot" in words)
         }
 

@@ -95,11 +95,16 @@ open class SparkApp : Application() {
     }
 
     private val network = object : ConnectivityManager.NetworkCallback() {
+        /** The network of the last time, also of before Spark left the screen. */
+        private var last: Network? = null
+
         override fun onLost(network: Network) { isOnline.value = false }
 
         // The system also tells of the network that was there all along, just after Spark has begun its work.
         override fun onAvailable(network: Network) {
             val returning = !isOnline.value
+            if (last != null && last != network) session.work { session.episodes?.networkChanged() }
+            last = network
             isOnline.value = true
             val changed = SystemClock.elapsedRealtime() - began > 5_000
             if (returning || changed) session.work { session.runServiceBatches() }

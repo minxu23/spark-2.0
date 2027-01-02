@@ -80,7 +80,7 @@ struct ReviewMarkdownExportTests {
         try Data("并发文件".utf8).write(to: first.url, options: .withoutOverwriting)
         #expect(throws: LibraryWriter.Failure.self) { try first.write() }
         let second = try ReviewMarkdownExport(article: article(), journal: nil, source: source, folder: folder)
-        #expect(second.url.lastPathComponent.hasSuffix("_2.md"))
+        #expect(second.url.lastPathComponent.hasSuffix("）.md"))
         try second.write()
         #expect(try String(contentsOf: first.url, encoding: .utf8) == "并发文件")
         #expect(try String(contentsOf: second.url, encoding: .utf8) == second.markdown)
