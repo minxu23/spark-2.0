@@ -141,7 +141,7 @@ extension ResearchPipeline {
                 .replacingOccurrences(of: ",", with: "")
                 .replacingOccurrences(of: "，", with: "")
                 // "资料8作者" and "假设H1" number a source or a hypothesis, not a quantity.
-                .replacing(/资料\s*[0-9]+(?=\s*的?(?:作者|《|称|主张))/, with: "资料")
+                .replacing(/资料\s*[0-9]+(?=\s*的?(?:作者|《|称|主张|认为|指出|提出))/, with: "资料")
                 .replacing(/(假设|猜想)\s*H[0-9](?![0-9])/, with: "假设")
             var values = Set<String>()
             for m in cleaned.matches(of: /[0-9]+(?:\.[0-9]+)?%?/) {

@@ -169,10 +169,10 @@ import Testing
         let joined = P.splice(old, paragraph(["记录限定冬季。二号机功耗上升。"]), failed:["A"], counterOpen:true)
         #expect(joined.observations.map(\.text) == old.observations.map(\.text))
         let partly = P.splice(old, paragraph(["记录限定冬季。二号机功耗上升。四号机未测。"]), failed:["A"], counterOpen:true)
-        #expect(partly.observations.map(\.text) == old.observations.map(\.text) + ["四号机未测。"])
-        let quoted = "值班员写道：“记录限定冬季。不可外推”。"
-        let kept = P.splice(old, paragraph([quoted]), failed:["A"], counterOpen:true)
-        #expect(kept.observations.last?.text == quoted)
+        // Anything new keeps the whole entry, qualifiers included.
+        #expect(partly.observations.last?.text == "记录限定冬季。二号机功耗上升。四号机未测。")
+        let negated = P.splice(paragraph(["没有证据显示功耗下降。"], "F1"), paragraph(["功耗下降。"]), failed:["A"], counterOpen:true)
+        #expect(negated.observations.count == 2)
     }
 
     /// A repair that returns nothing for a failed entry does not drop it, and
@@ -189,11 +189,11 @@ import Testing
         #expect(two.observations.map(\.text) == ["一号机功耗下降。","二号机功耗持平。","三号机功耗持平。"])
     }
 
-    @Test func sourceNumbersBecomeTitlesInReportText() {
+    @Test func aCardNamesItsSourceByTitle() {
         let titles = ["一号机运行记录：冬季？", "冷却复核"]
-        #expect(P.readerLabels("资料1作者认为功耗下降。", titles:titles) == "《一号机运行记录》作者认为功耗下降。")
-        #expect(P.readerLabels("据资料2《冷却复核》称停机。", titles:titles) == "据《冷却复核》称停机。")
-        #expect(P.readerLabels("训练资料8万条，资料9未列出。", titles:titles) == "训练资料8万条，资料9未列出。")
+        #expect(P.actorName("资料1作者", titles:titles) == "《一号机运行记录》作者")
+        #expect(P.actorName("资料2《冷却复核》", titles:titles) == "《冷却复核》")
+        #expect(P.actorName("资料9", titles:titles) == "资料9")
         #expect(P.wordingFaults(["审阅资料指出功耗下降。"]).map(\.index) == [0])
     }
 

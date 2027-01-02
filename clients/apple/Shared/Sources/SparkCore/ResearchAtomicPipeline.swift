@@ -203,10 +203,11 @@ extension ResearchPipeline {
         }
     }
 
-    /// "资料8" is how the packets number sources; a reader needs the title.
-    /// The label is cut before any full stop, which would split the clause.
-    static func readerLabels(_ text: String, titles: [String]) -> String {
-        text.replacing(/资料\s*([0-9]+)(?![0-9.%万亿条份篇个张段天次G-Za-z])(\s*《)?/) { match in
+    /// A card's actor names its source by title, not by the packet's number,
+    /// so that report text does not inherit "资料8". Report text itself is
+    /// never rewritten by the program.
+    static func actorName(_ actor: String, titles: [String]) -> String {
+        actor.replacing(/资料\s*([0-9]+)(\s*《)?/) { match in
             if match.2 != nil { return "《" }
             guard let n = Int(match.1), titles.indices.contains(n - 1) else { return String(match.0) }
             let short = titles[n - 1].prefix { !"。！？!?；;，,：:｜|\n《》".contains($0) }.prefix(24)
@@ -231,19 +232,14 @@ extension ResearchPipeline {
         // So is a piece of one: a rewrite that splits a passed entry into
         // sentences must not append them after it.
         // Sentence by sentence, against all passed entries together: a rewrite
-        // that joins two of them is still nothing new.
-        var candidates = new.observations.compactMap { entry -> AtomicObservationInput? in
-            let sentences = entry.text.split(omittingEmptySubsequences: true) { "。！？".contains($0) }
-                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-            let fresh = sentences.filter { sentence in
-                !passed.contains { substance($0.text).contains(substance(sentence)) }
-            }
-            if fresh.isEmpty { return nil }
-            // A full stop inside a quotation is not a place to cut.
-            let whole = fresh.count == sentences.count || sentences.contains {
-                $0.filter { $0 == "“" }.count != $0.filter { $0 == "”" }.count
-            }
-            return whole ? entry : .init(text: fresh.map { $0 + "。" }.joined(), cardIDs: entry.cardIDs)
+        // that joins two of them is still nothing new. Only whole sentences
+        // count, and an entry with anything new is kept as it was written.
+        func sentences(_ text: String) -> [String] {
+            text.split { "。！？".contains($0) }.map { substance(String($0)) }.filter { !$0.isEmpty }
+        }
+        let kept = Set(passed.flatMap { sentences($0.text) })
+        var candidates = new.observations.filter { entry in
+            !sentences(entry.text).allSatisfy(kept.contains)
         }
         let unmatched = passed.filter { keep in !new.observations.contains { substance($0.text) == substance(keep.text) } }
         for keep in unmatched where candidates.count > slots {
@@ -335,7 +331,7 @@ extension ResearchPipeline {
                     passage: c.passage,
                     sentences: Set(c.sentences).sorted(),
                     chapter: c.chapter,
-                    actor: c.actor,
+                    actor: Self.actorName(c.actor, titles: corpus.sources.map(\.title)),
                     metricOrScope: c.metricOrScope,
                     evidenceKind: c.evidenceKind
                 ))
@@ -396,7 +392,6 @@ extension ResearchPipeline {
                 Objection(evidence:$0.passage,issue:$0.summary,chapter:0,basis:bank.text(for:$0.anchors))
             })
         }
-        let titles = corpus.sources.map(\.title)
         func buildUnit(id: String, section: Int, revision: Int, allowed: Set<String>, dependencies: [String], input: (kind: String, observations: [AtomicObservationInput], analysis: String?)) -> (unit: Unit, ungrounded: [String], proof: [[ResearchVersions.SentenceAnchor]])? {
             let validObs = input.observations.compactMap { obs -> (text: String, cards: [AtomicFactCard])? in
                 let cleanText = obs.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -425,21 +420,19 @@ extension ResearchPipeline {
                 let bad = SentenceBank.ungroundedNumbers(in: entry.text, against: boundTexts)
                 ungrounded += bad
                 if SentenceBank.reversesDirection(entry.text, against: boundTexts) { ungrounded.append("方向相反") }
-                let shown = Self.readerLabels(entry.text, titles: titles)
-                obsTexts.append(shown)
-                appendProof(shown, entry.cards.flatMap(\.anchors))
+                obsTexts.append(entry.text)
+                appendProof(entry.text, entry.cards.flatMap(\.anchors))
                 for card in entry.cards {
                     allPassages.insert(card.passage)
                     for a in card.anchors where anchorSeen.insert(a).inserted { allAnchors.append(a) }
                 }
             }
             let cleanAnalysis = input.analysis?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let rawAnalysis = (cleanAnalysis?.isEmpty == false) ? cleanAnalysis : nil
-            let finalAnalysis = rawAnalysis.map { Self.readerLabels($0, titles: titles) }
-            if let rawAnalysis, let finalAnalysis {
+            let finalAnalysis = (cleanAnalysis?.isEmpty == false) ? cleanAnalysis : nil
+            if let finalAnalysis {
                 guard input.kind != "事实", !finalAnalysis.contains("[E") else { return nil }
                 appendProof(finalAnalysis, allAnchors)
-                ungrounded += SentenceBank.ungroundedNumbers(in: rawAnalysis, against: allSourceTexts)
+                ungrounded += SentenceBank.ungroundedNumbers(in: finalAnalysis, against: allSourceTexts)
             }
             let combined = (obsTexts + (finalAnalysis.map { [$0] } ?? [])).map { fragment in
                 fragment.last.map { "。；！？".contains($0) } == true ? fragment : fragment + "。"
