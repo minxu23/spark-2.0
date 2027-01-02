@@ -133,13 +133,15 @@ private extension Character {
     static let kinds = ["播客","会议","信息","论文","剪藏","简报","随手记","报告"]
     struct Browse {
         var reportState = "", mode = "首页", group = "", year = "", venue = "", status = "", family = "", source = ""
+        /// 「2026-03」: the list starts with this month.
+        var month = ""
         var limit = 24
         var meetingFormat = ""
         var orderByName = false, orderByYear = false
         var hidePodcastSummary = false
         var oldestPodcastFirst = false
         var anchor:String?
-        var filtered:Bool { ![reportState,group,year,venue,status,family,source].allSatisfy(\.isEmpty) }
+        var filtered:Bool { ![reportState,group,year,venue,status,family,source,month].allSatisfy(\.isEmpty) }
     }
     // Keep scroll events out of the full library filtering and grouping pass.
     @ObservationIgnored var scrollID:String?
@@ -392,6 +394,8 @@ private extension Character {
     }
     func accepts(_ a:Article,workspace:Workspace) -> Bool {
         if !view.group.isEmpty && a.archiveGroup != view.group { return false }
+        // One without a date cannot be placed before or after a month.
+        if !view.month.isEmpty && a.shelfMonth.map({ $0 <= view.month }) != true { return false }
         if !view.source.isEmpty {
             let name = a.kind == "会议" ? a.edition : a.kind == "播客" ? a.showName : a.source
             if name != view.source { return false }

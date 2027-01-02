@@ -5,7 +5,8 @@ extension ShelfPage {
     func news(_ items:[Article],_ all:[Article])->some View {
         let day = Calendar.current.startOfDay(for:catalog.now)
         let sorted = items.sorted { ($0.meta.published ?? $0.modified ?? .distantPast) > ($1.meta.published ?? $1.modified ?? .distantPast) }
-        let dates = Dictionary(grouping:sorted.prefix(view.limit)) { Calendar.current.startOfDay(for:$0.meta.published ?? $0.modified ?? .distantPast) }
+        let folding = ShelfTimeline.folded(sorted, sources:foldedHere)
+        let dates = Dictionary(grouping:folding.rows.prefix(view.limit)) { Calendar.current.startOfDay(for:$0.meta.published ?? $0.modified ?? .distantPast) }
         let remaining = all.filter { ws.countsAsUnread($0) }
         let groups = Dictionary(grouping:remaining,by:\.shelfSubject)
         let names = orderedUnique(all.map(\.source))
@@ -17,12 +18,15 @@ extension ShelfPage {
                         chip(view.source.isEmpty ? view.group:view.source){ change { $0.source=""; $0.group="" } }
                     }
                     if !view.status.isEmpty { chip(view.status){ change { $0.status="" } } }
+                    if !view.month.isEmpty { chip(ShelfTimeline.title(view.month)+"起"){ change { $0.month="" } } }
                     if width<770 { link("浏览来源"){ catalog.directory=true } }
                 }.padding(.bottom,14)
             }
+            HStack { Spacer(); monthMenu(all) }
             ForEach(dates.keys.sorted(by:>),id:\.self) { date in
                 let entries = dates[date] ?? []
-                let unseen = entries.filter { ws.countsAsUnread($0) }
+                // Also those that a folded row stands for.
+                let unseen = sorted.filter { Calendar.current.startOfDay(for:$0.meta.published ?? $0.modified ?? .distantPast) == date && ws.countsAsUnread($0) }
                 let yesterday = Calendar.current.date(byAdding:.day,value:-1,to:day)
                 let label = date == Calendar.current.startOfDay(for:.distantPast) ? "日期未知" : date == day ? "今天" : date == yesterday ? "昨天" : ""
                 let parts = Calendar.current.dateComponents([.year,.month,.day],from:date)
@@ -30,10 +34,13 @@ extension ShelfPage {
                 heading(label,label=="日期未知" ? "" : prefix+"\(parts.month ?? 0)月\(parts.day ?? 0)日") {
                     if !unseen.isEmpty { link("标为已读 · \(unseen.count)"){catalog.mark(unseen)} }
                 }
-                ForEach(entries){ x in details(x).id(x.id) }
+                ForEach(entries){ x in
+                    if let count = folding.counts[x.source] { foldedRow(x, count:count).id(x.id) }
+                    else { details(x).id(x.id) }
+                }
                 Color.clear.frame(height:28)
             }
-            more(items.count,"篇")
+            more(folding.rows.count,"篇")
         } rail:{
             heading("订阅来源"){link("查看全部 \(names.count)　›"){catalog.directory=true}}
             HStack { Text("分组"); Spacer(); Text("未读") }.font(.system(size:12)).foregroundStyle(Theme.muted)

@@ -58,6 +58,7 @@ struct ShelfLine:View {
             .contextMenu {
                 ShareArticleButton(ws: ws, x: item)
                 episodeMenu?.buttons(for: item, in: ws)
+                FoldMenu(ws: ws, x: item)
                 TrashArticleButton(ws: ws, x: item)
             }
     }

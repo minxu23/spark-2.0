@@ -66,20 +66,24 @@ import WebKit
         return try await page(site.page, values, address)
     }
 
+    /// Which article an address names, and in which form it says so. Nil for a page that names none.
+    private nonisolated static func named(_ url: URL) -> (form: String, name: String)? {
+        let parts = url.path().split(separator: "/").map(String.init), query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+        switch site(of: url) {
+        case .weChat:
+            if parts.count == 2 { return ("short", parts[1]) }
+            return value("mid").map { ("long", [value("__biz") ?? "", $0, value("idx") ?? "1"].joined(separator: "\n")) }
+        case .redNote: return parts.last.flatMap { $0.wholeMatch(of: /[0-9a-f]{24}/) == nil ? nil : ("note", $0) }
+        default: return nil
+        }
+    }
+
+    public nonisolated static func articleName(_ url: URL) -> String? { named(url).map { $0.form + "\n" + $0.name } }
+
     /// Both addresses name an article in the same way, and not the same one. One that was short may become a long one.
     nonisolated static func isAnother(_ one: URL, than other: URL) -> Bool {
-        func name(_ url: URL) -> (form: String, name: String)? {
-            let parts = url.path().split(separator: "/").map(String.init), query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
-            switch site(of: url) {
-            case .weChat:
-                if parts.count == 2 { return ("short", parts[1]) }
-                return value("mid").map { ("long", [value("__biz") ?? "", $0, value("idx") ?? "1"].joined(separator: "\n")) }
-            case .redNote: return parts.last.flatMap { $0.wholeMatch(of: /[0-9a-f]{24}/) == nil ? nil : ("note", $0) }
-            default: return nil
-            }
-        }
-        guard let one = name(one), let other = name(other) else { return false }
+        guard let one = named(one), let other = named(other) else { return false }
         return one.form == other.form && one.name != other.name
     }
 

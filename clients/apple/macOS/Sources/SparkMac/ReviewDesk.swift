@@ -96,9 +96,14 @@ private struct ReviewPages: View {
                 Text(jobs.review.pending && jobs.review.deepSession != nil ? jobs.review.step : "主题研究、关注的名称和长期项目").font(.system(size: 14.5)).foregroundStyle(Theme.muted).lineLimit(2)
             }
         } else { SampleAskBox(workspace: workspace).padding(.top, 14) }
-        if let topic = facts.marked.first {
+        if let topic = facts.marked.first(where: { workspace.jobs?.organization.isWrong($0.name) != true }) {
             PageHeading(text: topic.name) { PageLink("查看划线") { workspace.show(.marks(topic.name)) } }
-            Text("划线最多的主题，共 \(topic.count) 处").font(.system(size: 14.5)).foregroundStyle(Theme.muted)
+            HStack(spacing: 10) {
+                Text("划线最多的主题，共 \(topic.count) 处").font(.system(size: 14.5)).foregroundStyle(Theme.muted)
+                if let jobs = workspace.jobs {
+                    PageLink("不准确") { change(jobs) { $0.callWrong(topic.name) } }.accessibilityLabel("\(topic.name)这个主题不准确，先不显示")
+                }
+            }
         }
         if !facts.marks.isEmpty {
             let shown = facts.marks[abs(passage) % facts.marks.count]
@@ -266,8 +271,18 @@ private struct ReviewPages: View {
 
     @ViewBuilder private var marked: some View {
         ColumnHeading("划线最多的主题")
-        ForEach(facts.marked.prefix(6)) { topic in ColumnLine(title: topic.name, detail: "\(topic.count) 处") { workspace.show(.marks(topic.name)) } }
-        if facts.marked.isEmpty { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+        let shown = facts.marked.filter { workspace.jobs?.organization.isWrong($0.name) != true }
+        ForEach(shown.prefix(6)) { topic in ColumnLine(title: topic.name, detail: "\(topic.count) 处") { workspace.show(.marks(topic.name)) } }
+        if shown.isEmpty { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+        if let jobs = workspace.jobs {
+            ForEach(jobs.organization.wrongNow(), id: \.self) { name in
+                HStack(spacing: 8) {
+                    Text("\(name)，暂不显示").font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
+                    Spacer(minLength: 0)
+                    PageLink("撤销") { change(jobs) { $0.allowAgain(name) } }.accessibilityLabel("重新显示\(name)")
+                }.frame(minHeight: 34)
+            }
+        }
     }
 
     @ViewBuilder private var alike: some View {
@@ -275,7 +290,8 @@ private struct ReviewPages: View {
             TopicMerge(jobs: jobs, names: facts.topics.map(\.name))
         }
         ColumnHeading("相近主题")
-        ForEach(facts.alike.prefix(12), id: \.other) { pair in
+        let listed = facts.alike.filter { workspace.jobs?.organization.isApart($0.name, $0.other) != true }
+        ForEach(listed.prefix(12), id: \.other) { pair in
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(pair.name).font(.system(size: 14)).lineLimit(1)
@@ -284,10 +300,25 @@ private struct ReviewPages: View {
                 Spacer(minLength: 0)
                 if let jobs = workspace.jobs {
                     PageLink("合并") { change(jobs) { $0.merge(pair.other, into: pair.name) } }.accessibilityLabel("把\(pair.other)合并到\(pair.name)")
+                    PageLink("不是同一个") { change(jobs) { $0.setApart(pair.name, pair.other, true) } }.accessibilityLabel("\(pair.name)和\(pair.other)不是同一个")
                 }
             }.frame(minHeight: 44)
         }
-        if facts.alike.isEmpty { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+        if listed.isEmpty { Text("暂无").font(.system(size: 13)).foregroundStyle(Theme.muted) }
+        if let jobs = workspace.jobs, let apart = jobs.organization.apart, !apart.isEmpty {
+            ColumnRule()
+            ColumnHeading("不是同一个")
+            ForEach(apart, id: \.self) { key in
+                let names = key.components(separatedBy: "\n")
+                if names.count == 2 {
+                    HStack(spacing: 8) {
+                        Text("\(names[0])，\(names[1])").font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(2)
+                        Spacer(minLength: 0)
+                        PageLink("撤销") { change(jobs) { $0.setApart(names[0], names[1], false) } }.accessibilityLabel("重新列出\(names[0])和\(names[1])")
+                    }.frame(minHeight: 34)
+                }
+            }
+        }
         if let jobs = workspace.jobs, let merged = jobs.organization.merged, !merged.isEmpty {
             ColumnRule()
             ColumnHeading("已合并")

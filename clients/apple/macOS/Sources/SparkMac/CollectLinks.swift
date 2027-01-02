@@ -258,6 +258,7 @@ struct CollectLinks: View {
     let done: () -> Void
     @State private var filing = LinkFiling()
     @State private var more = false
+    @State private var proving: ProvingPage?
 
     var body: some View {
         let links = LinkIntake(jobs.linkDraft)
@@ -271,6 +272,10 @@ struct CollectLinks: View {
                             .accessibilityIdentifier("collect.links.summary")
                         if let notice = links.pages.lazy.compactMap({ SitePages.notice(for: $0.absoluteString) }).first {
                             Text(notice).font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let url = Self.provable(links) {
+                            Button("打开网页自己验证") { proving = ProvingPage(url: url) }.buttonStyle(.link)
+                                .disabled(jobs.hasServiceWork).accessibilityIdentifier("collect.links.proof")
                         }
                     }
                     if !links.episodes.isEmpty { episodes(approval) }
@@ -295,6 +300,27 @@ struct CollectLinks: View {
                 .disabled(!links.isReady || jobs.hasServiceWork).accessibilityIdentifier("collect.links.start")
             }
         }
+        .sheet(item: $proving) { item in
+            ProofPageSheet(url: item.url) { page in keep(page, from: item.url) }
+        }
+    }
+
+    /// A single page of a site that may ask the person for a proof.
+    static func provable(_ links: LinkIntake) -> URL? {
+        guard links.problem.isEmpty, links.episodes.isEmpty, links.pages.count == 1, let url = links.pages.first,
+              SitePages.asksProof(url) else { return nil }
+        return url
+    }
+
+    /// Saves what was read in the window, the same way as any other collected page.
+    private func keep(_ page: WebCapture.Page, from url: URL) -> String? {
+        // Another task may have started while the window was open. The page stays there until it can be kept.
+        guard let library = workspace.local, jobs.accepts(library.location) else { return "正在处理其他任务，稍后再点「读取这一页」。" }
+        let sent = jobs.linkDraft, links = LinkIntake(url.absoluteString)
+        jobs.linkDraft = ""
+        jobs.collect(links, filing, workspace: workspace, approval: nil, read: { _ in .init(page: page, isPaper: false, pdf: nil) })
+        if jobs.busy { done() } else { jobs.linkDraft = sent }
+        return jobs.busy ? nil : "没有开始保存，请稍后再试。"
     }
 
     @ViewBuilder private func episodes(_ approval: ModelConnection?) -> some View {

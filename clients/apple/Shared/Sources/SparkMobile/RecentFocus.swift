@@ -244,7 +244,7 @@ public struct FocusTopic: Codable, Sendable, Equatable, Identifiable {
                 self.change {
                     $0.problem = broken?.reason ?? error.localizedDescription
                     // Without a network, or stopped by the limit, before the first answer nothing was paid, and it goes on by itself.
-                    if broken.map({ !$0.isBroken }) ?? (error is Spending.Stopped), !answered.withLock({ $0 }) { ($0.tried, $0.triedWithWeb) = before }
+                    if broken.map({ !$0.isBroken }) ?? (error is Spending.Stopped || error is Spending.Unsent), !answered.withLock({ $0 }) { ($0.tried, $0.triedWithWeb) = before }
                 }
             }
             self?.finish(mine)

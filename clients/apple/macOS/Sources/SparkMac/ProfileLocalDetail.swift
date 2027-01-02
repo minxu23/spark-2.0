@@ -161,7 +161,7 @@ struct ProfileOrganizationChange: Identifiable, Equatable {
     let after: String?
 
     static func items(for change: Organization.Change) -> [Self] {
-        Set(change.before.keys).union(change.previousStars.keys).sorted().map { id in
+        Set(change.before.keys).union(change.previousStars.keys).union(change.previousLater.map { Set($0.keys) } ?? []).sorted().map { id in
             var before: [String] = []
             var after: [String] = []
             if let entry = change.before[id] {
@@ -172,6 +172,10 @@ struct ProfileOrganizationChange: Identifiable, Equatable {
             if let starred = change.previousStars[id] {
                 before.append(starred ? "已加星标" : "未加星标")
                 if change.action == "星标", !starred { after.append("已加星标") }
+            }
+            if change.previousLater?[id] == false {
+                before.append("未加稍后再读")
+                after.append("已加稍后再读")
             }
             return Self(id: id, before: before.joined(separator: "；"),
                         after: after.count == before.count ? after.joined(separator: "；") : nil)
