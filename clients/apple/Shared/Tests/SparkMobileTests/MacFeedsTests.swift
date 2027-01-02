@@ -159,6 +159,7 @@ import Testing
 
     @Test func aSourceThatIsNotUpdatedHereIsNotHandedToTheMac() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
+        await mac.set { $0.feeds = [] }
         let session = session()
         try subscribe(session, "https://a.example/feed")
         let own = try #require(session.subscriptions)

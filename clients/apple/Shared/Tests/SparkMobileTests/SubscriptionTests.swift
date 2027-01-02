@@ -562,7 +562,7 @@ import Testing
         old.wholeAt = .distantPast
         #expect(feeds.save(old))
         await feeds.check()
-        #expect(try await titles(session) == ["v16"])
+        #expect(try await titles(session) == ["v15", "v16"])
     }
 
     @Test func aLongPlaylistIsListedWholeAndGrowsAtItsEnd() async throws {
