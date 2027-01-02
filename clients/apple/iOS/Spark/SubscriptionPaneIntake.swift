@@ -184,7 +184,7 @@ struct SubscriptionPaneIntake: View {
             if let episode {
                 SubscriptionPaneCard {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(verbatim: episode.knownTitle ?? (episode.video == nil ? t("单集链接", "Episode link") : t("YouTube 单集", "YouTube episode")))
+                        Text(verbatim: episode.knownTitle ?? (!cleanTitle.isEmpty ? cleanTitle : episode.video == nil ? t("单集链接", "Episode link") : t("YouTube 单集", "YouTube episode")))
                             .font(.headline)
                         Text(episode.url.host() ?? episode.url.absoluteString).font(.footnote).foregroundStyle(Color.tone(.muted)).lineLimit(2).textSelection(.enabled)
                         if pending == nil {
@@ -369,6 +369,11 @@ struct SubscriptionPaneIntake: View {
                !path.isEmpty, path != "podcast" { showName = path.replacing("-", with: " ") }
             title = givenTitle
             pending = matching(url)?.id
+            if let video, known == nil, pending == nil, let name = await VideoName.read(video) {
+                guard active, address.trimmingCharacters(in: .whitespacesAndNewlines) == raw else { busy = false; return }
+                if cleanTitle.isEmpty { title = name.title }
+                if showName.isEmpty { showName = name.channel }
+            }
             busy = false
         }
     }

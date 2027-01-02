@@ -294,6 +294,10 @@ struct MeetingPage {
 struct MeetingSource: Sendable {
     var topics = [MeetingTopic]()
     var title = ""
+    /// The channels of videos that were given one by one.
+    var channels = Set<String>()
+    /// Their channel, when they are all on one.
+    var channel: String { channels.count == 1 ? channels.first ?? "" : "" }
     var brand: MeetingBrandSource?
     /// What could not be listed, in words for the person.
     var problems = [String]()
@@ -363,6 +367,11 @@ struct MeetingSource: Sendable {
         guard let object = try? ForeignJSON.object(data) as? [String: Any] else { throw LibraryWriter.Failure("没有读到视频列表。") }
         let entries = object["entries"] as? [[String: Any]]
         if entries != nil, title.isEmpty { title = object["title"] as? String ?? "" }
+        if entries == nil {
+            let name = (object["channel"] as? String ?? object["uploader"] as? String ?? "")
+                .components(separatedBy: .newlines).joined(separator: " ")
+            if !name.isEmpty { channels.insert(name) }
+        }
         var hidden = 0
         for entry in entries ?? [object] {
             guard let id = entry["id"] as? String, EpisodeIndex.video(id) == id, let name = entry["title"] as? String, !name.isEmpty,
