@@ -91,6 +91,7 @@ extension MacSync {
             let new = own.feeds.filter { feed in
                 !feed.paused && contents.feeds?[feed.id.uuidString] == nil && (feed.feed != nil || feed.failure != nil) && !Self.isSecret(feed) && !isThere(known(feed))
             }
+            let offered = Set(new.map(\.id))
             if !remove.isEmpty || !new.isEmpty {
                 answer = try await ask(.init(add: new.map { feed in
                     .init(addresses: [feed.feed, feed.address].compactMap { $0 }, title: feed.title, kind: feed.kind, group: feed.group, skipsShorts: feed.skipsShorts)
@@ -107,11 +108,15 @@ extension MacSync {
             // What was left while the Mac answered waits for the next round.
             contents.feedsLeft = Array((contents.feedsLeft ?? []).dropFirst(left.count))
 
-            var isNew = false, places = [String: Feed]()
+            var isNew = false, places = [String: Feed](), followed = Set<UUID>()
             for feed in own.feeds { for key in known(feed) where places[key] == nil { places[key] = feed } }
             for row in answer.feeds where !row.addresses.contains(where: PrivateAddress.looks) {
                 let keys = Set(row.addresses.map(FeedKey.of))
                 if let feed = keys.lazy.compactMap({ places[$0] }).first {
+                    // Two rows of the Mac may be one source here. Only the first is followed, or they would take turns.
+                    if row.manual != nil, followed.insert(feed.id).inserted {
+                        own.follow(feed.id, macManual: row.manual, offered: offered.contains(feed.id))
+                    }
                     agree(feed, keys)
                 } else if contents.feedsLeft?.contains(where: { !$0.isDisjoint(with: keys) }) != true, let feed = own.bring(row) {
                     agree(feed, keys)

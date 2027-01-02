@@ -86,6 +86,7 @@ internal suspend fun MacSync.feeds(client: MacClient) {
         // In the words of the Mac, which may write a sign in an address in another way.
         val remove = answer.feeds.filter { row -> gives.any { it.meets(keys(row)) } }.map { it.addresses }
         val new = own.state.value.feeds.filter { !it.paused && it.id !in contents.feeds && (it.feed != null || it.failure != null) && !isSecret(it) && !isThere(known(it)) }
+        val offered = new.map { it.id }.toSet()
         if (remove.isNotEmpty() || new.isNotEmpty()) {
             answer = ask(MacShare.FeedChange(new.map { MacShare.Feed(listOfNotNull(it.feed, it.address), it.title, it.kind, it.group, it.skipsShorts) }, remove))
             // Turned off meanwhile.
@@ -104,10 +105,15 @@ internal suspend fun MacSync.feeds(client: MacClient) {
         withContext(NonCancellable) {
             val places = HashMap<String, Feed>()
             for (feed in own.state.value.feeds) for (key in known(feed)) places.putIfAbsent(key, feed)
+            val followed = HashSet<String>()
             for (row in answer.feeds) {
                 val keys = keys(row)
                 val same = keys.firstNotNullOfOrNull { places[it] }
-                if (same != null) agree(own, same, keys) else if (contents.feedsLeft.none { it.meets(keys) }) own.bring(row)?.let {
+                if (same != null) {
+                    // Two rows of the Mac may be one source here. Only the first is followed, or they would take turns.
+                    if (row.manual != null && followed.add(same.id)) own.follow(same.id, row.manual, same.id in offered)
+                    agree(own, same, keys)
+                } else if (contents.feedsLeft.none { it.meets(keys) }) own.bring(row)?.let {
                     // Turned off while it was written.
                     if (!contents.syncsFeeds) return@withContext
                     agree(own, it, keys)

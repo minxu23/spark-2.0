@@ -21,6 +21,14 @@ import Testing
 
     private func new(_ addresses: String...) -> MacShare.Feed { .init(addresses: addresses, title: "手机的", kind: "播客", group: "", skipsShorts: false) }
 
+    @Test func onlyArticlesSayWhetherTheyAreCheckedByHand() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (feeds, defaults, _) = try made("manual"), jobs = LibraryJobs(feeds.location, defaults: defaults)
+        jobs.subscriptions = [feed("https://a.example/feed") { $0.kind = "信息"; $0.automatic = true }, feed("https://b.example/feed") { $0.kind = "信息" },
+                              feed("https://c.example/feed") { $0.kind = "播客" }]
+        #expect(try feeds.answer(.init()).feeds.map(\.manual) == [false, true, nil])
+    }
+
     @Test func aKeyAndAPageStayOnTheMac() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let (feeds, defaults, _) = try made("secret"), jobs = LibraryJobs(feeds.location, defaults: defaults)

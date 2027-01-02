@@ -33,6 +33,8 @@ public struct Feed: Codable, Sendable, Identifiable, Equatable {
     /// Local preferences and the review queue are never part of a shared subscription.
     var isPaused: Bool?
     var isManual: Bool?
+    /// What the Mac said last. A choice made here stays until the Mac's changes.
+    var macManual: Bool?
     var waiting: [FeedItem]?
     /// When the rest of a long playlist was read. What turns up there after the first time is new.
     var wholeAt: Date?
