@@ -1,7 +1,7 @@
 package dev.sparkcloud.spark2.core
 
 internal object AdPictures {
-    private val networks = listOf(
+    val networks = listOf(
         "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adnxs.com", "adsrvr.org",
         "amazon-adsystem.com", "criteo.com", "criteo.net", "taboola.com", "outbrain.com"
     )
@@ -19,8 +19,8 @@ internal object AdPictures {
         return networks.any { domain == it || domain.endsWith(".$it") }
     }
 
-    fun places(text: String, page: String?, pictures: Map<String, PictureFitter.Answer>, largeQrCodes: (String) -> List<String>): Set<String> {
-        val references = PictureRemoval.references(text)
+    fun places(text: String, page: String?, pictures: Map<String, PictureFitter.Answer>,
+               references: List<PictureRemoval.Reference> = PictureRemoval.references(text), largeQrCodes: (String) -> List<String>): Set<String> {
         if (references.isEmpty()) return emptySet()
         val lines = text.split('\n')
         val host = page?.let { ArticleBlock.host(it) }
