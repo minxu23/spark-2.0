@@ -33,7 +33,8 @@ extension LocalLibrary {
             if let gone { $0.files.removeAll { $0 == gone } }
         }
         heldBack[id] = ContinuousClock.now + holding
-        let recorded = RemovedPictures.add(entry.files.filter { $0.name == name }.map(\.digest), in: root)
+        let address = PictureRemoval.plain(source)
+        let recorded = RemovedPictures.add(entry.files.filter { $0.name == name }.map(\.digest) + (address.hasPrefix("http") ? [address] : []), in: root)
         return RemovedPicture(id: id, before: old, after: new, file: gone, title: changed.title, recorded: recorded, rev: changed.rev)
     }
 

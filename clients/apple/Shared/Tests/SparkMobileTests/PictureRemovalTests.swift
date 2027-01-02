@@ -69,6 +69,16 @@ struct PictureRemovalTests {
         #expect(RemovedPictures.known(in: root) == [digest])
     }
 
+    @Test func aSubscriptionArticleComesWithoutAdvertisementsAndRemovedAddresses() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "spark-picture-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let library = LocalLibrary(root)
+        RemovedPictures.add(["https://example.com/banner.png?a=1&b=2"], in: root)
+        let text = "开头。\n\n![](https://example.com/banner.png?a=1&amp;b=2)\n\n[![](https://ad.doubleclick.net/x.gif)](https://example.com/buy)\n\n![](https://example.com/chart.png)"
+        #expect(await library.unwelcome(text) == "开头。\n\n![](https://example.com/chart.png)")
+    }
+
     @Test func theLibraryOfThePhoneTakesItAndGivesItBack() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "spark-picture-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

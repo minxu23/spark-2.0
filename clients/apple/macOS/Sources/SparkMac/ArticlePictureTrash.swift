@@ -39,6 +39,9 @@ struct ArticlePictureTrash {
 
     /// So that the same picture is not collected again. Before the file goes, because its contents tell it apart.
     @discardableResult static func record(_ target: String, path: String, location: LibraryLocation) -> [String] {
+        // One on the web is known by its address.
+        let address = PictureRemoval.plain(target)
+        if address.hasPrefix("http") { return RemovedPictures.add([address], in: location.folder) }
         guard let file = picture(target, path: path, location: location), let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return [] }
         return RemovedPictures.add([SparkTransport.fingerprint(data)], in: location.folder)
     }

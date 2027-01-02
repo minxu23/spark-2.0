@@ -462,17 +462,18 @@ public actor LocalLibrary {
         let match = EpisodeMatch(item, feed: feed, own: isOwn, others: others)
         guard entries[match.id] == nil, !entries.values.contains(where: match.matches) else { return nil }
         let id = match.id, published = match.published, link = item.link.isEmpty ? nil : item.link
+        let text = unwelcome(item.text)
         let page = item.isWhole ? nil : link
         // Many shows name themselves as the author.
         let facts = ArticleFacts(author: item.author.isEmpty || item.author == feed.title ? nil : item.author, published: published, seconds: item.seconds > 0 ? item.seconds : nil)
-        let begin = page == nil ? "" : Self.excerpt(item.text)
+        let begin = page == nil ? "" : Self.excerpt(text)
         let body = [facts.line, begin.isEmpty ? "" : "> " + begin, link.map { "原网页：" + $0 } ?? "",
-                    page == nil ? item.text : Self.placeholder].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                    page == nil ? text : Self.placeholder].filter { !$0.isEmpty }.joined(separator: "\n\n")
         let entry = Entry(id: id, title: item.title.short(300), rev: 1, created: Self.now, updated: Int(date.timeIntervalSince1970), category: feed.kind,
-                          source: feed.title, summary: Self.excerpt(item.text), page: page.map { .waiting($0) }, feed: feed.id, link: link,
+                          source: feed.title, summary: Self.excerpt(text), page: page.map { .waiting($0) }, feed: feed.id, link: link,
                           published: published, author: facts.author, seconds: facts.seconds,
                           audio: item.audio.isEmpty ? nil : item.audio, video: item.video.isEmpty ? nil : item.video,
-                          given: page != nil && item.text.count > begin.count ? item.text.short(200_000) : nil,
+                          given: page != nil && text.count > begin.count ? text.short(200_000) : nil,
                           transcript: item.transcript.isEmpty ? nil : item.transcript, isGuest: isOwn ? nil : true)
         try create(entry, body: body, files: [])
         return id
@@ -517,7 +518,8 @@ public actor LocalLibrary {
         let name = isPlain && SparkText.hasVisibleText(title) ? title.short(300) : entry.title
         let unwanted = RemovedPictures.known(in: root)
         let dropped = Set(files.filter { unwanted.contains(SparkTransport.fingerprint($0.data)) }.map(\.name))
-        let text = Self.without(dropped, text)
+        // A page of a subscription keeps its pictures on the web, where only their addresses tell them apart.
+        let text = unwelcome(Self.without(dropped, text))
         let more = try add(files.filter { !dropped.contains($0.name) }, to: id)
         // What the subscription said about it stands there already.
         let found = ArticleFacts(author: entry.author == nil ? facts.author : nil, published: entry.published == nil ? facts.published : nil)
@@ -537,6 +539,16 @@ public actor LocalLibrary {
             if entry.feed != nil { $0.updated = entry.updated }
         }
         return (new.title, new.rev)
+    }
+
+    /// The text without the pictures on the web that are not to come in: those of advertising networks,
+    /// and those whose address the person took out before. Nothing is fetched for this.
+    func unwelcome(_ text: String) -> String {
+        let all = PictureRemoval.references(in: text)
+        guard !all.isEmpty else { return text }
+        let known = RemovedPictures.known(in: root), networks = AdPictures.places(in: text, of: nil) { _ in nil }
+        let places = all.enumerated().filter { networks.contains($0.element.target) || known.contains(PictureRemoval.plain($0.element.target)) }.map(\.offset)
+        return places.isEmpty ? text : PictureRemoval.removing(at: Set(places), from: text)
     }
 
     /// The text without the pictures of these files.

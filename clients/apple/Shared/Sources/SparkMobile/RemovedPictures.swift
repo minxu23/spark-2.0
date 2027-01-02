@@ -1,6 +1,7 @@
 import Foundation
 
-/// Pictures that the person took out of articles, known by their contents. A new article comes without them.
+/// Pictures that the person took out of articles, known by their contents, and by their address where the text named one on the web.
+/// A new article comes without them.
 /// The list lies in the library. A phone keeps beside its own the one of its Mac, which it takes anew each time.
 public enum RemovedPictures {
     static let own = ".removed-pictures.json", mac = ".removed-pictures-mac.json"
