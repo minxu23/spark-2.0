@@ -1,4 +1,5 @@
 import Foundation
+import SparkCore
 import Testing
 @testable import SparkMobile
 
@@ -58,6 +59,40 @@ import Testing
         summary.title = "合成节目: The Show"
         try await library.save(summary)
         #expect(try await library.arrivals(since: 100, limit: 20, [:], nil) == [.batch(category: "播客", name: "合成节目 The Show", count: 1, updated: 400)])
+    }
+
+    /// Nor are they unread: no count has them, and neither has the list of the unread.
+    @Test func summariesAndRoundupsAreNotCountedAsUnread() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LocalLibrary(root)
+        try await library.load()
+        try await put(library, "one", "播客", "示例节目", at: 400)
+        for (id, role) in [("round", MeetingRole.theme), ("sum", .overview)] {
+            try await put(library, id, "播客", "示例节目", at: 500)
+            var entry = try #require(await library.entry(id))
+            entry.role = role.rawValue
+            try await library.save(entry)
+        }
+        func asked(_ operation: String, _ body: [String: Any] = [:]) async throws -> [String: Any] {
+            var request = URLRequest(url: try #require(URL(string: "https://library.invalid/api/v1/" + operation)))
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let data = try await library.send { [:] }(request, nil, .init(idle: 1, total: 1)).0
+            return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        func first(_ value: [String: Any], _ key: String) -> [String: Any]? { (value[key] as? [[String: Any]])?.first }
+        let facets = try await asked("shelf_facets")
+        #expect((facets["lists"] as? [String: Any])?["unread"] as? Int == 1)
+        #expect(first(facets, "categories")?["unread"] as? Int == 1 && first(facets, "sources")?["unread"] as? Int == 1)
+        #expect(first(facets, "categories")?["count"] as? Int == 3)
+        var filter = ShelfFilter()
+        filter.list = .unread
+        #expect(try await library.timelineRows(filter, order: .newest, states: [:], there: nil, hideOverviews: false).map(\.id) == ["one"])
+        // The tab of everything leaves them out as well; the page of the programme gathers them by itself.
+        #expect(try await library.timelineRows(ShelfFilter(), order: .newest, states: [:], there: nil, hideOverviews: true).map(\.id) == ["one"])
+        #expect(try await library.tallies([:])["示例节目"]?.unread == 1)
+        #expect(try await library.unread(of: ["示例节目"], [:]) == ["one"])
+        let brief = try await asked("brief", ["today": 100])
+        #expect(brief["total"] as? Int == 1 && brief["unread"] as? Int == 1)
     }
 
     @Test func theEditionIsTodaysAndKeepsItsNumbers() async throws {

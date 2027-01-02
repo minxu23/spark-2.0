@@ -56,6 +56,21 @@ import Testing
         #expect(Gatherings.focus("## 主题综述\n## 议题\n不是简介。").isEmpty)
     }
 
+    /// A programme whose 1.0 summary stays beside the one written on the Mac.
+    @Test func aSecondShowSummaryIsNoEpisode() throws {
+        // The shelf marks an overview as a summary before the pieces are gathered.
+        var old = piece("old", "示例节目", of: "示例节目", role: "overview"), new = piece("new", "示例节目", of: "示例节目", at: 2000, role: "overview")
+        (old.isSummary, new.isSummary) = (true, true)
+        let group = try #require(Gatherings.make([
+            piece("talk", "第一期", of: "示例节目", seconds: 600), old, new,
+            piece("topic", "共同的问题", of: "示例节目", at: 3000, role: "theme")
+        ], category: "播客").first)
+        #expect(group.talks.map(\.item.id) == ["talk"] && group.shorts.isEmpty)
+        #expect(group.overview?.item.id == "new")
+        #expect(group.pages.map(\.item.id) == ["old"] && group.roundups.map(\.item.id) == ["topic"])
+        #expect(group.latest?.item.id == "talk")
+    }
+
     @Test func recentFeedKeepsAgendaOrderInTheDetailOnly() throws {
         let groups = Gatherings.make([
             piece("open", "开场", of: "示例大会", at: 1000, number: 1),
