@@ -105,6 +105,7 @@ class Stage17ReleaseTests(unittest.TestCase):
             "clients/web/lookback.js": '"use strict";\n',
             "clients/web/editor.js": '"use strict";\n',
             "clients/web/answers.js": '"use strict";\n',
+            "clients/web/digests.js": '"use strict";\n',
             "clients/web/comfort.js": '"use strict";\n',
             "clients/web/look.js": '"use strict";\n',
             "clients/web/pdf-text.js": '"use strict";\n',

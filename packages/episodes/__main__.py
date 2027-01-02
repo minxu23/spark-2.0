@@ -10,7 +10,7 @@ import tempfile
 import time
 from threading import Lock
 
-from . import answers, articles, captions, edition, models, notes, speech
+from . import answers, articles, captions, digest, edition, models, notes, speech
 from .captions import Failure
 from packages.foundation import subscription_fetch
 
@@ -140,6 +140,16 @@ def article(task):
         saved=task.get("steps"), keep=lambda key, value: say(step=key, value=value), progress=progress, title=task.get("title", ""))
 
 
+def digests(task):
+    choice = task.get("model")
+    if not choice:
+        raise Failure("model_unavailable")
+    return digest.write(
+        task["prompts"], task["checks"], lambda prompt, limit: models.complete(choice, prompt, limit, wait=900, once=True),
+        "\n".join((choice["provider"], choice.get("base", ""), choice["model"])), 16000,
+        saved=task.get("steps"), keep=lambda key, value: say(step=key, value=value), progress=progress)
+
+
 def test(task):
     reply = models.complete(task["model"], '把 "Blue sky" 译成中文，只返回 JSON，唯一字段为字符串 translation。', 2000)
     try:
@@ -164,7 +174,7 @@ def answer(task):
     return found
 
 
-STAGES = dict(collect=collect, transcribe=transcribe, summarize=summarize, test=test, answer=answer, article=article)
+STAGES = dict(collect=collect, transcribe=transcribe, summarize=summarize, test=test, answer=answer, article=article, digest=digests)
 
 
 def main():

@@ -170,8 +170,8 @@ extension LibraryJobs {
                                          sent: plan.sent, updated: plan.isUpdate, merged: plan.merged,
                                          source: programmeAddress(of: show, workspace: workspace, library: library))
             let inPlace = old[path]
-            // A page of 1.0 in that place is put into the trash as a copy first, so writing over it loses nothing.
-            if let inPlace, !ShowSummary.untouched(inPlace) {
+            // The page in that place is put into the trash as a copy first, so writing over it loses nothing.
+            if let inPlace {
                 let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 defer { try? FileManager.default.removeItem(at: folder) }
