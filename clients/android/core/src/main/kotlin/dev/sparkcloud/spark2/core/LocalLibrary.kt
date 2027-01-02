@@ -87,7 +87,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             MISSING("这一篇在这台设备上的文件不完整。"),
             CHANGED("这篇刚刚改过。请看过最新内容再试。"),
             GONE("这篇已经不在资料库里。"),
-            TOO_LARGE("文件合计超过 10 MB，没有存下。"),
+            TOO_LARGE("文件合计超过10 MB，没有存下。"),
             TOO_MANY("一次最多收录32个文件。"),
             EMPTY("没有可以收录的内容。"),
         }
@@ -1892,7 +1892,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                 var result = stem + end
                 var number = 2
                 while (!used.add(result.lowercase())) {
-                    result = "$stem $number$end"
+                    result = SparkText.spaced(stem, "$number$end")
                     number += 1
                 }
                 result

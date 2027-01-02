@@ -93,7 +93,7 @@ internal fun EvidenceScreen(place: Place, route: Place.Over.Evidence) {
                             Text(state.project?.name.orEmpty(), style = Spark.body)
                             HorizontalDivider(Modifier.padding(vertical = 14.dp), color = Spark.colors.rule)
                             SideTitle("研究档案")
-                            SideLine("研究材料", "${proofs.size} 条引用") { section = EvidencePage.MATERIALS }
+                            SideLine("研究材料", "${proofs.size}条引用") { section = EvidencePage.MATERIALS }
                             SideLine("判断与版本记录", run = judgement)
                             HorizontalDivider(Modifier.padding(vertical = 14.dp), color = Spark.colors.rule)
                         }
@@ -156,7 +156,7 @@ internal fun EvidenceScreen(place: Place, route: Place.Over.Evidence) {
                                                     place.over = Place.Over.Materials(file.id, back = route)
                                                 }
                                                 Text(one.text("statement"), style = Spark.body)
-                                                Meta("共 ${proofs.size} 条引用 · 按判断列出，来源独立性未核实")
+                                                Meta("共${proofs.size}条引用 · 按判断列出，来源独立性未核实")
                                             }
                                             EvidencePage.REPORT -> ProjectReport(file, state, part, report)
                                         }
@@ -200,7 +200,7 @@ private fun ProjectReport(file: ResearchFile, state: ResearchFile.State, part: R
     key(file, report.id, report.rev, material.id, material.digest) {
         val result by produceState<ResearchFile.Result?>(null) { value = file.text(material.id) }
         val text = result?.text
-        Meta("研究报告 · 第 ${report.rev} 版")
+        Meta("研究报告 · 第${report.rev}版")
         Meta("未提供签发状态，请结合原段核对。")
         Text(report.text("title"), Modifier.padding(vertical = 12.dp), style = Spark.heading)
         if (text == null) {

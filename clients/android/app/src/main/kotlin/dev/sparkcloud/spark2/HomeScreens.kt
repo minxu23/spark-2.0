@@ -261,7 +261,7 @@ fun Today(connection: Connection, place: Place, covered: Boolean) {
     }
     BluePage(place.todayRows, covered, "今天", buttons, pageTitle = {
         val date = java.time.LocalDate.now()
-        BrainPageTitle("${date.monthValue} 月 ${date.dayOfMonth} 日", focus = focusItems.firstOrNull()?.let { item -> { place.focusKey = item.key } })
+        BrainPageTitle("${date.monthValue}月${date.dayOfMonth}日", focus = focusItems.firstOrNull()?.let { item -> { place.focusKey = item.key } })
     }) {
         PullToRefreshBox(pulled, {
             pulled = true

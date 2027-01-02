@@ -253,6 +253,17 @@ struct ShowWritingTests {
         #expect(ShowSummary.untouched(written))
     }
 
+    @Test func theUntouchedPageOfThisSparkIsInTheTrashToo() async throws {
+        let old = ShowSummary(folder: folder, name: "示例节目", episodes: []).file("示例节目", material: "节目综述", body: "## 节目总结\n\n旧的一份。")
+        let desk = try await desk([(folder + "/示例节目.md", old)])
+        defer { for url in [desk.location.folder, desk.bin] { try? FileManager.default.removeItem(at: url) } }
+        let full = try #require(try plan(desk, .summary(full: true)))
+        let answer = overview
+        #expect(await run(desk, full) { _ in answer } == folder + "/示例节目.md")
+        #expect(desk.binned == ["示例节目（旧节目总结）.md"])
+        #expect(try String(contentsOf: desk.bin.appendingPathComponent(desk.binned[0]), encoding: .utf8) == old)
+    }
+
     @Test(arguments: ["划过==这里==。", "starred: true\n", "later: true\n", "link", "edited"])
     func aSummaryThePersonPutSomethingIntoStays(_ what: String) async throws {
         var files: [(String, String)] = [(folder + "/节目总结.md", summary(what.hasPrefix("划") ? what : "旧。", extra: what.hasSuffix("\n") ? what : ""))]
@@ -322,7 +333,8 @@ struct ShowWritingTests {
         let article = try #require(desk.workspace.articles.first { $0.documents.first?.path == path })
         #expect(article.isRoundup && article.showFolder == folder)
         #expect(PhoneExport.place(path, isOverview: false, material: article.meta.materialClass)?.role == "theme")
-        #expect(await run(desk, chosen) { _ in answer } == folder + "/专题/共同的问题_2.md")
+        let again = await run(desk, chosen) { _ in answer }
+        #expect(again?.hasPrefix(folder + "/专题/共同的问题（") == true)
         // A programme that 1.0 kept keeps its folder.
         try write(desk.location, folder + "/topics/占位.md", "占位")
         let named = try #require(try plan(desk, .roundup(topic: "甲线: 一/二", episodes: ids)))

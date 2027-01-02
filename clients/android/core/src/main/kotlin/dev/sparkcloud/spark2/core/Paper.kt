@@ -62,7 +62,7 @@ internal object Paper {
 
     const val SCANNED = "这份 PDF 是扫描版，取不出文字。"
     const val LOCKED = "这个 PDF 打不开，可能已损坏或设了密码。"
-    const val TOO_LARGE = "PDF 超过 50 MB，没有读取。"
+    const val TOO_LARGE = "PDF 超过50 MB，没有读取。"
     const val TOO_SLOW = "这份 PDF 太复杂，两分钟内没有读完。"
     const val TOO_LONG = "PDF 超过1000页，没有读取。"
 
@@ -87,7 +87,7 @@ internal object Paper {
     fun line(authors: List<String>): String? {
         val names = authors.mapNotNull(ArticleFacts::name)
         return (minOf(5, names.size) downTo 1).firstNotNullOfOrNull { count ->
-            ArticleFacts.name(names.take(count).joinToString("、") + if (count < names.size) " 等 ${names.size} 人" else "")
+            ArticleFacts.name(names.take(count).joinToString("、") + if (count < names.size) " 等${names.size}人" else "")
         }
     }
 
@@ -213,7 +213,7 @@ internal object Paper {
         if (isPdf(data) && data.size <= MOST_KEPT) listOf(NamedFile(LocalLibrary.safeNames(listOf(title.firstPoints(80) + ".pdf")).first(), data)) else emptyList()
 
     /** Says at the end of the text why there is no file. */
-    private fun unkept(data: ByteArray) = if (isPdf(data) && data.size > MOST_KEPT) "\n\n> PDF 超过 8 MB，没有存为附件。" else ""
+    private fun unkept(data: ByteArray) = if (isPdf(data) && data.size > MOST_KEPT) "\n\n> PDF 超过8 MB，没有存为附件。" else ""
 
     // PDF
 

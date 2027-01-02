@@ -145,6 +145,7 @@ class Workspace:
         # When YouTube last refused this server.
         self.turned_away = 0
         self.articles_first = False
+        self.digests_first = False
         # What the administrator allows for research while nobody is connected. None leaves it off.
         self.research = None
         # A small model on the administrator's own machine that helps tracking. None leaves it to names.
@@ -159,7 +160,7 @@ class Workspace:
             with closing(sqlite3.connect(path, timeout=10)) as c:
                 c.execute("PRAGMA journal_mode=WAL")
         with self.transaction() as c:
-            from . import articles, continuity, investment, library, materials, member_models, reading, relays, reports, research_tasks, subscription_history, subscription_sources, tasks
+            from . import articles, continuity, investment, digests, library, materials, member_models, reading, relays, reports, research_tasks, subscription_history, subscription_sources, tasks
             c.executescript(subscription_sources.SCHEMA + subscription_history.SCHEMA + """
             CREATE TABLE IF NOT EXISTS subscription_sources(
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
@@ -199,7 +200,7 @@ class Workspace:
             CREATE TABLE IF NOT EXISTS trash(doc TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS grants(doc TEXT,member TEXT,expires INTEGER,PRIMARY KEY(doc,member));
             CREATE TABLE IF NOT EXISTS writes(owner TEXT,request TEXT,hash TEXT,result TEXT,PRIMARY KEY(owner,request));
-            """ + reading.SCHEMA + library.SCHEMA + reports.SCHEMA + continuity.SCHEMA + investment.SCHEMA + tasks.SCHEMA + relays.SCHEMA + member_models.SCHEMA + articles.SCHEMA + materials.SCHEMA + research_tasks.SCHEMA)
+            """ + reading.SCHEMA + library.SCHEMA + reports.SCHEMA + continuity.SCHEMA + investment.SCHEMA + tasks.SCHEMA + relays.SCHEMA + member_models.SCHEMA + articles.SCHEMA + digests.SCHEMA + materials.SCHEMA + research_tasks.SCHEMA)
             from . import devices
             c.execute("BEGIN IMMEDIATE")
             if "frozen" not in {r[1] for r in c.execute("PRAGMA table_info(account_deletions)")}:
@@ -500,7 +501,7 @@ class Workspace:
         me, role = user["id"], user["role"]
         event["actor"] = me
         self.remember_caller(token, me)
-        from . import account, articles, member_models, relays, storage
+        from . import account, articles, digests, member_models, relays, storage
         if op in GROWING:
             event["stored"] = storage.measure(c, me, op)
         eligible = self.mode == "cloud" and role == "member" and not paired
@@ -578,6 +579,9 @@ class Workspace:
         if op in articles.OPERATIONS:
             require(role != "guest", 403, "read_only")
             return articles.call(self, c, op, me, data, now)
+        if op in digests.OPERATIONS:
+            require(role != "guest", 403, "read_only")
+            return digests.call(self, c, op, me, data, now)
         if op in member_models.OPERATIONS:
             require(role != "guest", 403, "read_only")
             return member_models.call(self, c, op, me, data, now)
@@ -617,6 +621,7 @@ class Workspace:
                         reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(self, c, me), reviewAnswers=available and review_answers.available(self, role, paired),
                         reviewChoice=review_answers.shown(self, c, me, role, paired) if available else "",
                         memberModels=available and self.own_models and role != "guest" and not paired,
+                        digests=available and self.own_models and self.enabled and role != "guest" and not paired,
                         articleEdition=available and self.own_models and self.enabled and role != "guest", subscriptionSources=can_manage_sources,
                         subscriptionAutomation=can_manage_sources, subscriptionMeetings=can_manage_sources, jobBatch=available and role != "guest", jobPause=available and self.enabled and role != "guest", service=self.mode, member=me, role=role, paired=paired,
                         workspace=c.execute("SELECT id FROM identity").fetchone()[0],
@@ -955,9 +960,10 @@ class Workspace:
 
     def recover(self, only=None):
         # Only the exclusive service owner may recover interrupted jobs. `only` names those of one consumer.
-        from . import articles, continuity, tasks
+        from . import articles, continuity, digests, tasks
         with self.transaction() as c:
             articles.recover(c, only)
+            digests.recover(c, only)
             affected = [row for row in c.execute(
                 "SELECT id, owner, state, transcript FROM jobs WHERE state IN ('running','pausing','cancelling')"
             ).fetchall() if only is None or row["id"] in only]
@@ -976,13 +982,18 @@ class Workspace:
                                            tasks.revision(c, item["id"]), 0, now, None)
 
     def step(self, execute, lane=None, claimed=None):
-        from . import articles, tasks
+        from . import articles, digests, tasks
         episodes = lambda: tasks.step(self, execute, lane, claimed)
         if not self.own_models or lane not in (None, "summarize"):
             return episodes()
         # Articles and episodes take turns, so that neither waits for a long list of the other.
         self.articles_first = not self.articles_first
-        work = [lambda: articles.step(self, execute, claimed), episodes]
+        def writing():
+            # Summaries and articles take turns as well.
+            self.digests_first = not self.digests_first
+            first, second = (digests.step, articles.step) if self.digests_first else (articles.step, digests.step)
+            return first(self, execute, claimed) or second(self, execute, claimed)
+        work = [writing, episodes]
         first, second = work if self.articles_first else work[::-1]
         return first() or second()
 
@@ -1082,6 +1093,8 @@ class Workspace:
             else:
                 c.execute("DELETE FROM trash WHERE doc=?", (key,))
             c.execute("UPDATE docs SET rev=rev+1,team=0 WHERE id=?", (key,))
+            # A summary that nobody changed stays so through the trash and back.
+            c.execute("UPDATE digest_pages SET rev=rev+1 WHERE doc=? AND rev=?", (key, row["rev"]))
             c.execute("DELETE FROM grants WHERE doc=?", (key,))
             emit(c,me,op,fingerprint(key))
             return dict(id=key, rev=row["rev"]+1, archived=op=="archive")

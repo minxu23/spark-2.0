@@ -9,6 +9,13 @@ import org.junit.Test
 
 /** Texts that share one view, translations below their paragraphs, and the look of articles. */
 class RowTest {
+    @Test fun onlyTheInsertedSpaceBetweenDigitsAndHanIsOmitted() {
+        assertEquals("由 甲2根据", SparkText.spaced("由", "甲2", "根据"))
+        assertEquals("由2号 根据", SparkText.spaced("由", "2号", "根据"))
+        assertEquals("已选2 / 3篇 · 10 MB", SparkText.spaced("已选", "2 / 3", "篇 · 10 MB"))
+        assertEquals("注释 A", SparkText.spaced("注释", "A"))
+    }
+
     private fun rows(text: String, start: Int? = null, isApart: Boolean = false): List<ReadingRow> {
         val blocks = ArticleBlock.parse(text)
         return ReadingRow.rows(blocks.indices.map { ReaderPage.Row(it) }, blocks, start, isApart)
@@ -92,6 +99,8 @@ class RowTest {
         val at = blocks.indexOfFirst { it.kind is ArticleBlock.Kind.Table }
         val table = blocks[at].kind as ArticleBlock.Kind.Table
         assertEquals(listOf(1, null, null), state.reportChapters(listOf(at), table))
+        val compact = table.copy(rows = listOf(listOf("第1章", "一", "甲")))
+        assertEquals(listOf(1), state.reportChapters(listOf(at), compact))
         val repeated = table.copy(rows = listOf(table.rows.first(), table.rows.first()))
         assertEquals(listOf<Int?>(null, null), state.reportChapters(listOf(at), repeated))
         assertTrue(state.reportChapters(listOf(at), table.copy(rows = listOf(emptyList()))).isEmpty())

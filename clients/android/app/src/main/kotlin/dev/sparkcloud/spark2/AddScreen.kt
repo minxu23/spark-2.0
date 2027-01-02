@@ -225,7 +225,7 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
         PlainButton("添加订阅") { place.want = Place.Want.FEED; place.over = Place.Over.Feeds() }
         Part {
             Text("文件", fontWeight = FontWeight.Medium)
-            Meta("图片和 PDF 作为附件，文本和 Markdown 成为正文；单独一份 PDF 会取出文字，记成论文。一次最多32个，合计不超过 10 MB。")
+            Meta("图片和 PDF 作为附件，文本和 Markdown 成为正文；单独一份 PDF 会取出文字，记成论文。一次最多32个，合计不超过10 MB。")
             PlainButton("选择文件") { place.pick() }
         }
         Meta("在浏览器或其他应用里点「分享」，再选「Spark」，也能存进来。")
@@ -275,9 +275,9 @@ fun EditorScreen(connection: Connection, id: String, saved: (String) -> Unit, pa
         }
         if (state.conflict && !state.sourceMissing) Panel {
             Text("这篇在你编辑时有了新内容，没有直接覆盖。可以把你的修改另存一篇，或放弃修改看最新内容。")
-            state.baseRevision?.let { Meta("草稿基于服务版本 $it") }
+            state.baseRevision?.let { Meta("草稿基于服务版本$it") }
             state.latest?.let { latest ->
-                Meta("服务当前版本 ${latest.rev} · ${latest.title}")
+                Meta("服务当前版本${latest.rev} · ${latest.title}")
                 Text(latest.body)
             }
             if (state.copyNeedsTextOnly) {
@@ -370,7 +370,7 @@ internal fun ImportPaper(connection: Connection, place: Place, request: Place.Ov
         val selected = Incoming.of("", "", listOf(uri), context)
         val file = selected.files.singleOrNull()
         if (!selected.isPaper || file == null || !file.isPdf) {
-            issue = "无法读取这份 PDF。请选择不超过 10 MB 的 PDF 文件。"
+            issue = "无法读取这份 PDF。请选择不超过10 MB 的 PDF 文件。"
             return@LaunchedEffect
         }
         try {

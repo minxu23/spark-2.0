@@ -878,7 +878,7 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
         Question({ formula = null }, { PlainButton("关闭") { formula = null } }, title = { Text("公式") }, text = { FormulaView(tex, Modifier) })
     }
     footnote?.let { (section, label) ->
-        Question({ footnote = null }, { PlainButton("关闭") { footnote = null } }, title = { Text("注释 $label") },
+        Question({ footnote = null }, { PlainButton("关闭") { footnote = null } }, title = { Text(SparkText.spaced("注释", label)) },
                     text = { SelectionContainer(Modifier.verticalScroll(rememberScrollState())) { Text((if (section == text.section) text else front ?: text).footnote(label)?.let(ArticleText::plain) ?: "文中没有这条注释。") } })
     }
 }

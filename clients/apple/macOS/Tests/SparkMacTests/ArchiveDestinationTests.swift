@@ -19,12 +19,12 @@ struct ArchiveDestinationTests {
             try LibraryWriter.write(location, path: path, text: LibraryWriter.document("标题 " + kind, kind: kind, source: "AI Lab", body: "内容"))
         }
         let stale = LibraryWriter.path(library, kind: "剪藏", title: "测试 链接", date: day)
-        #expect(stale == prefix + "剪藏/2026/20261202_测试 链接_2.md")
+        #expect(stale == prefix + "剪藏/2026/20261202_测试 链接（1200）.md")
         let reopened = try await LocalLibrary.load(LocalLibrary.scan(location))
         #expect(reopened.articles.count == 8)
         for item in reopened.articles { #expect(item.title == "标题 " + item.kind) }
         let second = LibraryWriter.path(reopened, kind: "剪藏", title: "测试 链接", date: day)
-        #expect(second == prefix + "剪藏/2026/20261202_测试 链接_2.md")
+        #expect(second == prefix + "剪藏/2026/20261202_测试 链接（1200）.md")
         let long = LibraryWriter.path(reopened, kind: "会议", title: String(repeating: "🎙", count: 80), source: "../保险箱", date: day)
         #expect(long.hasPrefix(prefix + "会议/手动收录/"))
         #expect((long as NSString).lastPathComponent.utf8.count <= 255)
@@ -45,7 +45,7 @@ struct ArchiveDestinationTests {
             let destination = LibraryWriter.archiveDestination(library, kind: kind, title: "同题", date: date)
             let stem = "Spark/" + kind + "/2027/20270101_同题"
             #expect(try destination.create("# 第一篇") == stem + ".md")
-            #expect(try destination.create("# 第二篇") == stem + "_2.md")
+            #expect(try destination.create("# 第二篇") == stem + "（" + LibraryWriter.hash("# 第二篇").prefix(8) + "）.md")
             #expect(try LibraryWriter.latest(location, path: old) == "# 旧稿")
             #expect(try LibraryWriter.latest(location, path: stem + ".md") == "# 第一篇")
         }
@@ -80,7 +80,7 @@ struct ArchiveDestinationTests {
         try LibraryWriter.write(location, path: original, text: "# 原稿")
         let preview = destination.path
         let stem = String(original.dropLast(3))
-        #expect(preview == stem + "_2.md")
+        #expect(preview.hasPrefix(stem + "（") && DistinctName.matches((preview as NSString).lastPathComponent, stem: (stem as NSString).lastPathComponent))
 
         let asset = OfflineCapture.Asset(data: Data("合成附件".utf8), ext: "pdf")
         try OfflineCapture.store(asset, at: preview, library: library)
@@ -93,7 +93,7 @@ struct ArchiveDestinationTests {
             }
             return renameatx_np(directory, staged, directory, name, UInt32(RENAME_EXCL))
         })
-        #expect(saved == stem + "_3.md")
+        #expect(saved != preview && saved.hasPrefix(stem + "（"))
         #expect(attemptedNames == [preview, saved].map { ($0 as NSString).lastPathComponent })
         #expect(try LibraryWriter.latest(location, path: original) == "# 原稿")
         #expect(try LibraryWriter.latest(location, path: preview) == "# 并发稿")

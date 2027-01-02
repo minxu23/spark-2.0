@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.withTranslation
 import androidx.core.view.ViewCompat
+import dev.sparkcloud.spark2.core.SparkText
 import dev.sparkcloud.spark2.core.ArticleText
 import dev.sparkcloud.spark2.core.ReaderPage
 import dev.sparkcloud.spark2.core.ReadingStyle
@@ -269,7 +270,7 @@ private fun styled(piece: TextPiece, colors: SparkColors, density: Density, app:
             ArticleText.Style.HIGHLIGHT -> add(span.start, span.end, Shade(colors.mark.toArgb()))
             ArticleText.Style.LINK -> if (address != null) add(span.start, span.end, ForegroundColorSpan(colors.accent.toArgb()), Tap("打开链接「${name(span)}」") { it.openLink(address) })
             ArticleText.Style.FORMULA -> add(span.start, span.end, TypefaceSpan("serif"), StyleSpan(Typeface.ITALIC))
-            ArticleText.Style.FOOTNOTE -> if (address != null) add(span.start, span.end, SuperscriptSpan(), RelativeSizeSpan(0.7f), ForegroundColorSpan(colors.accent.toArgb()), Tap("看注释 $address") { it.openNote(address) })
+            ArticleText.Style.FOOTNOTE -> if (address != null) add(span.start, span.end, SuperscriptSpan(), RelativeSizeSpan(0.7f), ForegroundColorSpan(colors.accent.toArgb()), Tap(SparkText.spaced("看注释", address)) { it.openNote(address) })
         }
     }
     for (mark in piece.marks) {

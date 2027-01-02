@@ -295,4 +295,5 @@
 - **没有 Wi-Fi 时**：默认只交批量任务，不同步文章、图片和订阅。手机「我的 Mac」里可以打开「没有 Wi-Fi 时也同步资料」。同步中途离开 Wi-Fi，本轮立即停下。
 - **iOS 的例外**：`Info.plist` 为 `100.64.0.0/10` 加了一条例外，因为自签证书在本地网络以外会被系统拦下。Spark 只用 HTTPS 连这个地址。
 - **Mac 要醒着，Spark 要开着**，Tailscale 不改变这一点。
+- **Mac 只监听 IPv4**：同时监听两种地址时，连到 Tailscale 地址会一直超时（在 Mac 上连自己试出来的，原因不明）；只监听 IPv4 就正常。局域网和数据线本来就用 IPv4。
 - **代码**：`FarAddress`（`SparkPairing.swift`）、`MacClient`、`MacSync.swift`、`MacView.swift`；Mac 端 `PersonalShare.swift`、`PersonalPanel.swift`。

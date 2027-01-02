@@ -28,6 +28,13 @@ import org.junit.Test
 /** Translations, questions and reports that the phone makes with the model of the person. The model here is a made one. The cases are those of `ReviewTests.swift`. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReviewTest {
+    @Test fun generatedHeadingsKeepTheOriginalTitleAndAnswer() {
+        assertEquals("综合小结：《样本 2》等3篇", ReviewPrompt.pickedTitle("样本 2", 3))
+        val turn = DiscussPrompt.Answered("问题", "答案 1", emptyList())
+        assertEquals("- 生成时间：时间\n- 范围：整个资料库\n- 共1轮\n\n## 问：问题\n\n答案 1",
+            DiscussPrompt.document(listOf(turn), "时间"))
+    }
+
     private val root: File = Files.createTempDirectory("spark-reviews").toFile()
     private var time = NOW
     private val asked = mutableListOf<String>()

@@ -97,7 +97,7 @@ data class PublicMarks(/** A public source lists the article. */ val listed: Boo
 
 /** Marks in public texts for the places of pictures. Number 1 stands for the first published one. */
 object PublicPictures {
-    private val MARK = Regex("［图片 ([0-9]{1,3})］")
+    private val MARK = Regex("［图片 ?([0-9]{1,3})］")
 
     internal fun numbers(text: String): Set<Int> = MARK.findAll(text).map { it.groupValues[1].toInt() }.toSet()
 
@@ -453,7 +453,7 @@ class PublicDraft internal constructor(private val connection: Connection, priva
             !Square.isLine(now.title, 256, false) -> "请填写标题，最多256字，不能换行。"
             !Square.isLine(now.nickname, 64, false) -> "请填写公开昵称，最多64字。"
             !SparkText.hasVisibleText(now.published) -> "正文是空的。"
-            now.published.codePointCount(0, now.published.length) > most -> "正文太长，最多 ${most / 10_000}万字。"
+            now.published.codePointCount(0, now.published.length) > most -> "正文太长，最多${most / 10_000}万字。"
             now.url.isNotBlank() && !Square.isLink(now.url.trim()) -> "原文链接要以 https:// 开头，不能有空格和 # 号，也可以留空。"
             else -> null
         }

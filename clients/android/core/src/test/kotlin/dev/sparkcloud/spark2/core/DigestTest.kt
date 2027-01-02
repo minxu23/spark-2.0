@@ -33,6 +33,13 @@ class DigestTest {
         assertEquals(2, digest(episode)!!.left)
     }
 
+    @Test fun numberedModelCreditsStayOutsideTheSummary() {
+        for (credit in listOf("由 2号 根据", "由2号 根据")) {
+            val body = episode.replace("由 某模型 根据", credit)
+            assertEquals(4..9, digest(body)!!.blocks)
+        }
+    }
+
     @Test fun theSummaryStandsInFrontAndTheTextBelowIt() {
         val found = digest(episode)!!
         assertEquals("一句话说完", found.sentence)

@@ -965,7 +965,7 @@ class Episodes internal constructor(
             if (job(id)?.wish != job.wish) throw Gone()
             val sources = read.used.map { draft.sources[it - 1] }
             val list = "## 出处\n\n" + sources.withIndex().joinToString("\n") { (place, one) -> "${place + 1}. " + one.line }
-            val facts = "- 生成时间：${Review.stamp(session.now(), client.choice.model)}\n- 看了 $count 篇新内容" + if (draft.total > count) "，一共有 ${draft.total} 篇" else ""
+            val facts = "- 生成时间：${Review.stamp(session.now(), client.choice.model)}\n- 看了${count}篇新内容" + if (draft.total > count) "，一共有${draft.total}篇" else ""
             val body = listOf(card, others, read.rest, list, facts).filter { it.isNotEmpty() }.joinToString("\n\n", transform = EpisodePrompt::contained)
             written = library.report(id, job.title, body, card, client.choice.title, sources.mapNotNull { it.id }, draft.accounts, PhoneBrief.CATEGORY, PhoneBrief.SOURCE)
         }

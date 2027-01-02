@@ -462,7 +462,7 @@ ${material.blocks(texts)}
         var count = 0
         for (line in body.lineSequence()) {
             var words = line.trim()
-            if (words.startsWith("#") || words.startsWith("!") || words.startsWith("|") || words.startsWith("原网页：") || words.startsWith("---") || words.startsWith("*由 ")) continue
+            if (words.startsWith("#") || words.startsWith("!") || words.startsWith("|") || words.startsWith("原网页：") || words.startsWith("---") || words.hasModelCredit()) continue
             words = words.replace(ADDRESS, "$1").replace(SIGNS, "")
             if (words.isEmpty()) continue
             result += words

@@ -107,7 +107,7 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
         if (uri != null) session.work {
             problem = null
             listing = context.contents(uri)?.let { subscriptions.listing(it) }
-            if (listing == null) problem = "这个文件里没有订阅清单。请选择 OPML 文件，或 Spark 1.0 的订阅清单。"
+            if (listing == null) problem = "这个文件里没有订阅清单。请选择 OPML 文件，或 Spark 1.0的订阅清单。"
         }
     }
     val close = { subscriptions.forgetProblem(); place.over = null }
@@ -167,9 +167,9 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
         }
     }, sidebar = {
         SideTitle("分类")
-        SideLine("全部分类", "${categories.sumOf { it.second.size }} 个来源", isNow = category.isEmpty()) { category = "" }
+        SideLine("全部分类", "${categories.sumOf { it.second.size }}个来源", isNow = category.isEmpty()) { category = "" }
         categories.forEach { (name, feeds) ->
-            SideLine(name, "${feeds.size} 个来源", isNow = category == name) { category = name }
+            SideLine(name, "${feeds.size}个来源", isNow = category == name) { category = name }
         }
     }) {
         LazyColumn(Modifier.fillMaxSize(), state = rows, contentPadding = PaddingValues(bottom = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -178,7 +178,7 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                         if (category.isNotEmpty()) BrainLine("当前分类 · $category", "清除分类", color = Spark.colors.muted) { category = "" }
                         if (state.feeds.isNotEmpty()) Meta(state.status)
-                        if (pending > 0) PlainButton("待选 $pending " + when (kind) { "播客" -> "期"; "" -> "项"; else -> "篇" }) { desk.queue = QueuePosition() }
+                        if (pending > 0) PlainButton("待选$pending" + when (kind) { "播客" -> "期"; "" -> "项"; else -> "篇" }) { desk.queue = QueuePosition() }
                         (problem ?: state.problem)?.let { Note(it) }
                         if (state.damaged > 0) Note("有${state.damaged}个订阅读不出来，文件仍在这台手机上。")
                         val failed = visible.filter { !it.paused && it.failure != null }
@@ -349,12 +349,12 @@ private fun CatalogueScreen(session: MobileSession, subscriptions: Subscriptions
             LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 26.dp), state = page.rows,
                 contentPadding = PaddingValues(vertical = 12.dp)) {
                 item {
-                    Meta("共 ${catalogue.entries.size} 项，已收 ${catalogue.entries.count { it.isCollected }} 项")
+                    Meta("共${catalogue.entries.size}项，已收${catalogue.entries.count { it.isCollected }}项")
                     if (catalogue.isPartial) Note("清单不完整，只列出这次读到的部分。")
                     SearchCapsule(page.words, { page.words = it }, "按标题查找")
                     TextButton(onClick = { page.chosen = if (all) page.chosen - open else page.chosen + open },
                         enabled = open.isNotEmpty(), contentPadding = PaddingValues(vertical = 8.dp)) {
-                        Text(if (all) "取消全选" else "全选未收的 ${open.size} 项", style = Spark.body,
+                        Text(if (all) "取消全选" else "全选未收的${open.size}项", style = Spark.body,
                             color = if (open.isEmpty()) Spark.colors.muted else Spark.colors.accent)
                     }
                     if (shown.isEmpty()) Meta("没有符合的内容。")
@@ -387,11 +387,11 @@ private fun CatalogueScreen(session: MobileSession, subscriptions: Subscriptions
                         page.catalogue = catalogue.markCollected(done.taken)
                         page.chosen -= done.taken
                         val parts = mutableListOf(when {
-                            done.created > 0 -> "收进书架 ${done.created} 项"
+                            done.created > 0 -> "收进书架${done.created}项"
                             done.taken.isEmpty() -> "没有收进书架"
                             else -> "所选内容已经在书架里"
                         })
-                        if (done.left > 0) parts += "${done.left} 项在废纸篓里，没有收"
+                        if (done.left > 0) parts += "${done.left}项在废纸篓里，没有收"
                         subscriptions.state.value.problem?.let { parts += it }
                         if (process && done.articles.isNotEmpty() && session.current.value === connection) {
                             page.message = "正在读取正文…"

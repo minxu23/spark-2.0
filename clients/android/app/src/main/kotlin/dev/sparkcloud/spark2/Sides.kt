@@ -5,6 +5,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import kotlinx.coroutines.launch
+import dev.sparkcloud.spark2.core.SparkText
 import dev.sparkcloud.spark2.core.gathered
 import dev.sparkcloud.spark2.core.articleNotes
 import dev.sparkcloud.spark2.core.Talk
@@ -734,7 +735,7 @@ fun TagsScreen(connection: Connection, page: ReaderPage, place: Place, close: ()
     BackHandler(onBack = close)
     Sheet("标签", "完成", { if (name != null) add(name); close() }) {
         if (tags.isEmpty()) Text("还没有标签。", color = Spark.colors.muted)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { tags.forEach { tag -> Pill("$tag ×", "去掉标签 $tag") { page.setTags(tags - tag) } } }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { tags.forEach { tag -> Pill("$tag ×", SparkText.spaced("去掉标签", tag)) { page.setTags(tags - tag) } } }
         if (isFull) Meta("一篇最多${ArticleTags.MOST}个标签。")
         else {
             Field(words, { words = it }, "新标签", hint = "输入标签")
@@ -742,7 +743,7 @@ fun TagsScreen(connection: Connection, page: ReaderPage, place: Place, close: ()
             val others = used.filter { it !in tags && (name == null || it.contains(name, ignoreCase = true)) }.take(30)
             if (others.isNotEmpty()) {
                 Text("已有的标签", fontWeight = FontWeight.Medium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { others.forEach { tag -> Pill(tag, "加上标签 $tag") { add(tag); words = "" } } }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { others.forEach { tag -> Pill(tag, SparkText.spaced("加上标签", tag)) { add(tag); words = "" } } }
             }
         }
         if (page.host.isLocal) Meta("标签会随资料库同步到你的服务，只有你自己能看到。")

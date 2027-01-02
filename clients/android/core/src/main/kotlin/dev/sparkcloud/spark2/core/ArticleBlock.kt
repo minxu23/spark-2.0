@@ -6,6 +6,18 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** The paragraph rules of `packages/foundation/reading.py`, which every client shares for places and notes. */
 object SparkText {
+    /** Only choose the separator. Keep names, titles and other supplied text intact. */
+    fun spaced(vararg parts: String) = buildString {
+        for ((index, part) in parts.withIndex()) {
+            val left = lastOrNull() ?: ' '
+            val right = part.firstOrNull() ?: ' '
+            val tight = left.isDigit() && Character.isIdeographic(right.code) ||
+                right.isDigit() && Character.isIdeographic(left.code)
+            if (index > 0 && !tight) append(' ')
+            append(part)
+        }
+    }
+
     /** ECMAScript trim including BOM. Kotlin's `isWhitespace` differs. */
     private fun isEdge(char: Char) = when (char.code) {
         in 0x09..0x0D, 0x20, 0xA0, 0x1680, in 0x2000..0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF -> true

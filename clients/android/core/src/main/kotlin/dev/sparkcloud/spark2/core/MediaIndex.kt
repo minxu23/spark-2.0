@@ -1,10 +1,12 @@
 package dev.sparkcloud.spark2.core
 
+private val summarySuffix = Regex("""(?:^| |\d)节目总结$""")
+
 /** Fallback for shelf records without a local body or programme folder. */
 internal fun mediaOverviewTitle(category: String?, title: String, source: String?): Boolean {
     if (category == "会议") return title.startsWith("大会总结") || title.isNotBlank() && title == source
     if (category != "播客") return false
-    if (source.isNullOrBlank()) return title == "节目总结" || title.endsWith(" 节目总结")
+    if (source.isNullOrBlank()) return summarySuffix.containsMatchIn(title)
     return programmeSummaryName(title, source)
 }
 
@@ -21,12 +23,12 @@ internal fun isMediaDetailPath(id: String): Boolean =
 
 /** The same programme, or a single edition of a conference, across old and new library layouts. */
 data class MediaSource(val series: String, val year: String = "") {
-    val title get() = if (year.isEmpty()) series else "$series $year"
+    val title get() = if (year.isEmpty()) series else SparkText.spaced(series, year)
 
     companion object {
-        private val yearOnly = Regex("""(?:19|20)[0-9]{2}年?""")
-        private val token = Regex("""(?:^|[ _·(（-])((?:19|20)[0-9]{2})年?(?![0-9])""")
-        private val wrapped = Regex("""[(（](?:19|20)[0-9]{2}年?[)）]""")
+        private val yearOnly = Regex("""(?:19|20)[0-9]{2}(?: ?年)?""")
+        private val token = Regex("""(?:^|[ _·(（-]|(?<=[一-鿿])(?=[0-9]{4}(?: ?年)?$))((?:19|20)[0-9]{2})(?: ?年)?(?![0-9])""")
+        private val wrapped = Regex("""[(（](?:19|20)[0-9]{2}(?: ?年)?[)）]""")
         private val spaces = Regex("""\s+""")
 
         fun of(source: String, meeting: Boolean, id: String = ""): MediaSource {

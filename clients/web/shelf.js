@@ -622,8 +622,10 @@ globalThis.createShelf = host => {
     if (!found.length || page?.query || chosen.list || chosen.owned) return "";
     if (chosen.source) {
       const entry = found.find(entry => entry.name === chosen.source);
+      const digest = host.capabilities()?.digests === true && ["播客", "会议"].includes(chosen.category) ?
+        button(chosen.category === "会议" ? "大会总结" : "节目总结与专题", "digests", JSON.stringify([chosen.category, entry.name])) : "";
       return entry ? `<div class="series-head">${button(`‹ 全部${name}`, "shelf-series", "", "link")}
-        <p><strong>${esc(entry.name)}</strong> <span class="muted">共 ${entry.count} ${unit}</span></p>${pinButton(entry.name)}</div>` : "";
+        <p><strong>${esc(entry.name)}</strong> <span class="muted">共 ${entry.count} ${unit}</span></p>${digest}${pinButton(entry.name)}</div>` : "";
     }
     const shown = allSeries ? found : found.slice(0, firstSeries);
     return `<section class="series" aria-label="${name}"><h2>${name} <small class="muted">${found.length} ${measure}</small></h2>

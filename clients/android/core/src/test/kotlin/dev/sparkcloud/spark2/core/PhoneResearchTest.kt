@@ -154,7 +154,7 @@ class PhoneResearchTest {
         assertEquals(listOf("判断"), same.state.value.judgements.map { it.text("statement") })
         val metric = same.state.value.figures.single().metric
         assertNull(same.addFigure(metric, "", "", "13", ResearchPeriod("year", 2025, 1), true, "录错"))
-        assertEquals("13 万吨", same.state.value.let { it.value(it.figures.single().values.single()) })
+        assertEquals("13万吨", same.state.value.let { it.value(it.figures.single().values.single()) })
     }
 
     @Test fun aSentenceOfAnArticleStaysAsItStood() = runTest {

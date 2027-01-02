@@ -36,7 +36,8 @@ _ROWS = f"""
   CASE WHEN x.owner=:me THEN COALESCE(l.source,'') ELSE '' END source,
   COALESCE(json_extract(p.fields,'$.read'),0) read,
   COALESCE(json_extract(p.fields,'$.starred'),0) starred,
-  COALESCE(json_extract(p.fields,'$.later'),0) later
+  COALESCE(json_extract(p.fields,'$.later'),0) later,
+  x.kind='doc' AND x.id IN (SELECT doc FROM digest_pages) overview
  FROM (
   SELECT {reading._DOC_FIELDS},d.owner,(d.team OR EXISTS(
    SELECT 1 FROM grants g WHERE g.doc=d.id AND g.expires>:now)) shared
@@ -60,7 +61,7 @@ _LIST = {
     "": "1",
     "starred": "starred",
     "later": "later",
-    "unread": "NOT read",
+    "unread": "NOT read AND NOT overview",
     "notes": f"({_NOTES})>0",
     "recent": f"{_OPENED}>0",
 }
@@ -180,7 +181,7 @@ def visit(db, user, device, data, now):
     db.create_function("doc_hash", 1, reading.doc_hash)
     db.create_function("has_text", 1, reading.has_text)
     _prepare(db, args)
-    count = db.execute(f"SELECT count(*) FROM ({_ROWS}) x WHERE updated>:since", dict(args, since=since)).fetchone()[0]
+    count = db.execute(f"SELECT count(*) FROM ({_ROWS}) x WHERE updated>:since AND NOT overview", dict(args, since=since)).fetchone()[0]
     return dict(since=since, count=count)
 
 
@@ -245,7 +246,7 @@ def _marks(db, args, asked):
     require(type(asked) is bool)
     if not asked or args["guest"]:
         return {}
-    rows = db.execute(f"""SELECT kind,id,title,category,source FROM ({_ROWS}) x WHERE owner=:me
+    rows = db.execute(f"""SELECT kind,id,title,category,source FROM ({_ROWS}) x WHERE owner=:me AND NOT overview
                           ORDER BY updated DESC,kind,id""", dict(args, query="")).fetchall()
     shorts = {("doc", key) for key, start in db.execute(
         """SELECT id,substr(body,1,6000) FROM docs WHERE owner=? AND instr(substr(body,1,600),'youtube.com/shorts/')>0""",
@@ -266,6 +267,8 @@ def _finish(db, args, rows, marks=None):
         item = dict(row)
         item.pop("major", None)
         item.pop("minor", None)
+        if item.pop("overview", 0):
+            item["overview"] = True
         for name in ("shared", "read", "starred", "later"):
             item[name] = bool(item[name])
         if item["kind"] == "doc":
@@ -357,6 +360,7 @@ def shelf(db, data, args):
         AND (:category='' OR category=CASE :category WHEN 'none' THEN '' ELSE :category END)
         AND (:source='' OR source=:source)
         AND (:owned='' OR (owner=:me)=(:owned='mine')) AND {_LIST[chosen]}
+        AND (NOT overview OR {0 if chosen else 1} AND (:source<>'' OR :query<>'') OR {int(chosen in ("starred", "later", "notes", "recent"))})
         AND (:tag='' OR EXISTS (SELECT 1 FROM personal_state t,json_each(t.fields,'$.tags') e
              WHERE t.member=:me AND t.kind=x.kind AND t.resource=x.id AND e.value=:tag))
         AND (:part='' OR part_of(kind,id)=:part)
@@ -389,8 +393,9 @@ def _facets(db, data, args):
     require(set(data) <= {"folded"})
     _prepare(db, args)
     marks = _marks(db, args, data.get("folded", False))
-    rows = db.execute(f"""SELECT kind,id,category,source,updated,read,starred,later,owner=:me mine,({_NOTES})>0 notes
-                          FROM ({_ROWS}) x""", args).fetchall()
+    every = db.execute(f"""SELECT kind,id,category,source,updated,read,starred,later,owner=:me mine,({_NOTES})>0 notes,overview
+                           FROM ({_ROWS}) x""", args).fetchall()
+    rows = [row for row in every if not row["overview"]]
     # What is gathered into one line does not add to the unread numbers.
     loose = [row for row in rows if (row["kind"], row["id"]) not in marks]
 
@@ -408,8 +413,8 @@ def _facets(db, data, args):
     if not args["guest"]:
         for entry in result["categories"]:
             entry["unread"] = sum(row["category"] == entry["name"] and not row["read"] for row in loose)
-        result["lists"] = dict(starred=sum(row["starred"] for row in rows), later=sum(row["later"] for row in rows),
-                               unread=sum(not row["read"] for row in loose), notes=sum(row["notes"] for row in rows))
+        result["lists"] = dict(starred=sum(row["starred"] for row in every), later=sum(row["later"] for row in every),
+                               unread=sum(not row["read"] for row in loose), notes=sum(row["notes"] for row in every))
     return result
 
 
@@ -437,7 +442,7 @@ def _sources(db, data, args):
     require(not data)
     _prepare(db, args)
     rows = db.execute(f"""SELECT kind,id,title,category,source,updated,read FROM ({_ROWS}) x
-                          WHERE owner=:me AND source<>'' ORDER BY updated DESC,kind,id""", args).fetchall()
+                          WHERE owner=:me AND source<>'' AND NOT overview ORDER BY updated DESC,kind,id""", args).fetchall()
     found = {}
     for row in rows:
         entry = found.setdefault(row["source"], dict(name=row["source"], category=row["category"], count=0, unread=0,
@@ -453,7 +458,7 @@ def _folds(db, data, args):
     require(set(data) == {"source"} and isinstance(data["source"], str) and 0 < len(data["source"]) <= 200)
     _prepare(db, args)
     marks = _marks(db, args, True)
-    keys = db.execute(f"SELECT kind,id FROM ({_ROWS}) x WHERE owner=:me AND source=:source",
+    keys = db.execute(f"SELECT kind,id FROM ({_ROWS}) x WHERE owner=:me AND source=:source AND NOT overview",
                       dict(args, source=data["source"])).fetchall()
     short, main, found = 0, 0, {}
     for row in keys:
@@ -472,7 +477,7 @@ def _brief(db, data, args):
     require(set(data) == {"today"} and type(data["today"]) is int and 0 < data["today"] < 2**63)
     _prepare(db, args)
     args["today"] = data["today"]
-    rows = db.execute(f"SELECT * FROM ({_ROWS}) x WHERE updated>=:today ORDER BY updated DESC,kind,id", args).fetchall()
+    rows = db.execute(f"SELECT * FROM ({_ROWS}) x WHERE updated>=:today AND NOT overview ORDER BY updated DESC,kind,id", args).fetchall()
     fresh = [row for row in rows if row["category"] not in ("简报", "报告")]
     unread = [row for row in fresh if not row["read"]]
     turns, seen = [], {}
@@ -575,7 +580,7 @@ def _home(db, data, args):
         require(type(item) is dict and set(item) == {"kind", "id"} and item["kind"] in ("doc", "job")
                 and isinstance(item["id"], str) and 0 < len(item["id"]) <= 128)
     _prepare(db, args)
-    rows = db.execute(f"""SELECT x.*,owner=:me mine,({_NOTES}) notes,{_OPENED} opened FROM ({_ROWS}) x""", args).fetchall()
+    rows = db.execute(f"""SELECT x.*,owner=:me mine,({_NOTES}) notes,{_OPENED} opened FROM ({_ROWS}) x WHERE NOT overview""", args).fetchall()
     marks = _marks(db, args, data.get("folded", False))
     left = _resumed(db, args, rows)
     without = {(item["kind"], item["id"]) for item in passed} | ({(left[0]["kind"], left[0]["id"])} if left else set())
@@ -663,7 +668,7 @@ def _openings(db, data, args):
     focus = read("kind=:focus_kind AND id=:focus_id")
     require(focus, 404, "not_found")
     return args["me"], focus[0], read(f"""NOT (kind=:focus_kind AND id=:focus_id) AND category NOT IN ('简报','报告')
-                              ORDER BY updated DESC,kind,id LIMIT {COMPARED}""")
+                              AND NOT overview ORDER BY updated DESC,kind,id LIMIT {COMPARED}""")
 
 
 def _tells(word, heading, title):

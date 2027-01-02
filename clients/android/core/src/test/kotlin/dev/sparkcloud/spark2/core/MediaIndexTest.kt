@@ -4,7 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MediaIndexTest {
+    @Test fun summaryAfterANumberWithOrWithoutASpace() {
+        for (title in listOf("合成2 节目总结", "合成2节目总结")) {
+            assertTrue(mediaOverviewTitle("播客", title, null))
+        }
+        assertFalse(mediaOverviewTitle("播客", "关于节目总结", null))
+    }
+
     @Test fun foldersAndEditions() {
+        val meeting = MediaSource("合成大会", "2026")
+        assertEquals("合成大会2026", meeting.title)
+        for (title in listOf("合成大会 2026", "合成大会2026", "合成大会 2026 年")) {
+            assertEquals(meeting, MediaSource.of(title, true))
+        }
         val source = MediaSource("OCP", "2026")
         assertEquals(source, MediaSource.of("OCP（2026年）", true))
         assertEquals(source, MediaSource.of("2026 OCP", true))

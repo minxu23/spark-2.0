@@ -148,20 +148,16 @@ extension Subscription {
             if let path=Self.firstArchive(in:library,parent:directory,matching:{ dir,file in
                 guard file.hasSuffix(".md"), days.contains(String(file.prefix(8))),
                       !reserving.contains(directory+file) else {return false}
-                let numbered=file.wholeMatch(of:/.*(_[0-9]+\.md)/)?.1
-                return stems.contains { base in
-                    file==filename(base,".md") || numbered.map {file==filename(base,String($0))}==true
-                } && owns(dir,file)
+                return stems.contains { DistinctName.matches(file,stem:$0) } && owns(dir,file)
             }) {return (path,true)}
         }
         let dir=(try? LibraryWriter.directory(library.location,parent+"untitled.md",create:false))?.0
         defer {try? dir?.close()}
         // The refresh and collection entry points hold the library lock while choosing and writing the name.
-        var number=0
-        while true {
-            number+=1
-            let suffix=number==1 ? ".md":"_\(number).md"
-            let file=filename(stem,suffix)
+        // A day without hours says nothing; the feed's own time of the day does.
+        let time=published.contains(":") ? Article.contentDate(["published":published],"") : nil
+        let names=DistinctName.candidates(stem,time:time,identity:identity)
+        for file in names {
             let path=parent+file
             if reserving.contains(path) {continue}
             guard let dir else {return (path,false)}
@@ -169,6 +165,8 @@ extension Subscription {
             if fstatat(dir.fileDescriptor,file,&info,AT_SYMLINK_NOFOLLOW) != 0 {return (path,false)}
             if owns(dir.fileDescriptor,file) {return (path,true)}
         }
+        // All names are taken. The caller creates exclusively, so nothing is written over.
+        return (parent+names[names.count-1],false)
     }
 
     private static func firstArchive(in library:LocalLibrary,parent:String,
