@@ -11,6 +11,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
@@ -634,6 +635,47 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             }.rev
             else -> replace(entry, clean, body) { it.copy(isEdited = true) }.rev
         }
+    }
+
+    internal class RemovedPicture(val id: String, val before: String, val after: String, val file: IndexedValue<Entry.Attached>?)
+
+    private val heldBack = mutableMapOf<String, Long>()
+
+    internal suspend fun isHeldBack(id: String) = lock.withLock { heldBack[id]?.let { it > System.nanoTime() } == true }
+
+    internal suspend fun letGo(id: String) = lock.withLock { heldBack.remove(id) }
+
+    internal suspend fun removePicture(id: String, source: String): RemovedPicture? = work {
+        val entry = entries[id]?.takeUnless { it.archived } ?: return@work null
+        val before = text(entry)
+        val after = PictureRemoval.removing(source, before) ?: return@work null
+        val name = ArticleBlock.attachment(source)
+        // A plain link can still open the attachment. Leave the bytes in place for undo.
+        val gone = entry.files.withIndex().firstOrNull { it.value.name == name }?.takeUnless { (_, file) ->
+            // A literal percent sign elsewhere in the article is not part of an encoded name.
+            val decoded = after.replace(Regex("(?:%[0-9A-Fa-f]{2})+")) { ArticleBlock.percentDecoded(it.value) }
+            after.contains(file.name, ignoreCase = true) || decoded.contains(file.name, ignoreCase = true)
+        }
+        replace(entry, entry.title, after) {
+            it.copy(updated = entry.updated, summary = entry.summary, isEdited = true,
+                    files = if (gone == null) entry.files else entry.files - gone.value)
+        }
+        heldBack[id] = System.nanoTime() + TimeUnit.SECONDS.toNanos(35)
+        RemovedPicture(id, before, after, gone)
+    }
+
+    internal suspend fun restorePicture(removed: RemovedPicture): Boolean = work {
+        heldBack.remove(removed.id)
+        val entry = entries[removed.id]?.takeUnless { it.archived } ?: return@work false
+        if (text(entry) != removed.after) return@work false
+        val files = entry.files.toMutableList()
+        removed.file?.let { (index, file) ->
+            if (files.none { it.name == file.name }) files.add(index.coerceAtMost(files.size), file)
+        }
+        replace(entry, entry.title, removed.before) {
+            it.copy(updated = entry.updated, summary = entry.summary, isEdited = true, files = files)
+        }
+        true
     }
 
     suspend fun setArchived(id: String, archived: Boolean) = work {

@@ -50,7 +50,7 @@ private fun ReaderPage.settledPlace() { store.change(item.key, shows = false) { 
 
 /** The article leaves the screen, or the app does. */
 suspend fun ReaderPage.leave() {
-    if (connection.isLocal) return
+    if (connection.isLocal) return forgetRemovedPicture()
     reporting?.cancel()
     report()
     connection.sync.settle(item.key, this, leaving = true)

@@ -753,7 +753,7 @@ class MacSync internal constructor(internal val session: MobileSession, internal
         val atServices = library.heldByServices()
         for (entry in library.all()) {
             coroutineContext.ensureActive()
-            if (entry.id in deferred) continue
+            if (entry.id in deferred || library.isHeldBack(entry.id)) continue
             fun miss() { away += Kept(entry.id, entry.title, emptyList()) }
             try {
                 // A report that a model here made of the Mac's articles is the Mac's too, and has yet to get there.
