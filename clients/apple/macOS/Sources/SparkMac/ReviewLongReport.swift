@@ -51,11 +51,13 @@ extension Workspace {
                 draft.found = result.hits
                 draft.remark = result.remark
                 draft.searched = topic
-                draft.excluded = Set(result.hits.filter { $0.relevance < TopicFinder.chosen }.map(\.id))
+                draft.excluded = Set(result.hits.map(\.id)).subtracting(TopicFinder.taken(result.hits))
                 draft.trail = result.trail
-                // A focus that was typed or changed by hand stays. One that was made here follows the topic.
+                // A focus that was typed or changed by hand stays. One that was made here goes with its topic, also
+                // when no new one can be made.
+                if draft.focus.trimmingCharacters(in: .whitespacesAndNewlines) == draft.autoFocus { (draft.focus, draft.autoFocus) = ("", "") }
                 let now = draft.focus.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !result.hits.isEmpty, now.isEmpty || now == draft.autoFocus else { return }
+                guard !result.hits.isEmpty, now.isEmpty else { return }
                 let answer = try? await Self.asked(self, target, result.focus, most: 400, library: library.location, sent: sent, ask: ask)
                 // The field can be typed into while the model writes.
                 guard let made = answer?.trimmingCharacters(in: .whitespacesAndNewlines), !made.isEmpty, !Task.isCancelled,
@@ -156,6 +158,8 @@ extension Workspace {
         var method: [String] = []
         if draft.picked.isEmpty, let trail = draft.trail {
             method = trail.lines(used: Set(ids), allowed: Set(longReportArticles.map(\.id)))
+        } else {
+            method = ["资料由手动选择，共\(ids.count)篇。"]
         }
         method += ["", "摘要卡用\(small.description)，成文和核对出处用\(large.description)。"]
         let earlier = (used: draft.used, title: draft.title, text: draft.text, writer: draft.writer)

@@ -489,7 +489,8 @@ public enum LongReport {
         chapters = Array(chapters.prefix(depth.chapters))
 
         let shortOutline = String(skeleton.prefix(largeRoom / 3))
-        let beside = max(3000, largeRoom - shortOutline.count - overhead)
+        // Never more than all cards may take for the outline: the model also needs room to write.
+        let beside = max(3000, min(condensedRoom(largeRoom), largeRoom - shortOutline.count - overhead))
         // The opening and the end draw on every article: the cards themselves when they fit, else their shorter form.
         let whole = ready.map(\.block).joined()
         let everything = whole.count <= beside ? whole : String(all.prefix(beside))

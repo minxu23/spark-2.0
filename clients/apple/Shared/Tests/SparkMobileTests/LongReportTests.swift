@@ -204,4 +204,10 @@ import Testing
                                        used: 1, failed: [], depth: .brief, method: trail.lines(used: ["a"], allowed: ["a", "b"]))
         #expect(body.contains("## 方法与局限") && body.contains("### 资料怎么选的"))
     }
+
+    @Test func fifteenOfTheBestAreTakenAtTheStart() {
+        let hits = (1...20).map { TopicFinder.Hit(id: "\($0)", relevance: $0 <= 18 ? 4 : 2) }
+        #expect(TopicFinder.taken(hits) == Set((1...15).map(String.init)))
+        #expect(TopicFinder.taken([.init(id: "a", relevance: 2)]).isEmpty)
+    }
 }

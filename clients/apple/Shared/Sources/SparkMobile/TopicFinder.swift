@@ -15,6 +15,13 @@ public enum TopicFinder {
     /// `relevance` is from 2 to 5. From `chosen` on an article is taken without being asked.
     public struct Hit: Sendable, Equatable { public let id: String; public let relevance: Int }
     public static let chosen = 3
+    /// So many are taken without being asked, as in Spark 1.0. More can be ticked by hand.
+    public static let mostChosen = 15
+
+    /// The articles that a report starts with, out of hits that are in the order of their relevance.
+    public static func taken(_ hits: [Hit]) -> Set<String> {
+        Set(hits.filter { $0.relevance >= chosen }.prefix(mostChosen).map(\.id))
+    }
 
     /// How a search went, for the report to say.
     public struct Trail: Sendable, Equatable {
