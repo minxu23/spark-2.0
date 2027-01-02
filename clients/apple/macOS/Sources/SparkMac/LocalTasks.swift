@@ -624,7 +624,15 @@ enum LocalTasks {
             if oldValue && !weekly {defaults?.removeObject(forKey:deferredWeeksKey)}
         }
     }
-    var busy = false
+    var busy = false {
+        // The next one of the queue starts once the task before it has put itself away.
+        didSet { if oldValue && !busy { Task { @MainActor [weak self] in self?.pump() } } }
+    }
+    /// A run of the queue, or several episodes gone on with, is between two of its tasks.
+    var chain = false
+    @ObservationIgnored weak var queueWorkspace: Workspace?
+    @ObservationIgnored var queueTask: Task<Void,Never>?
+    @ObservationIgnored var io = CollectIO()
     var board: RunBoard { .of(defaults, key) }
     static func board(_ location: LibraryLocation, defaults: UserDefaults?) -> RunBoard {
         .of(defaults, "spark2.subscriptions." + LibraryWriter.hash(location.storageID))

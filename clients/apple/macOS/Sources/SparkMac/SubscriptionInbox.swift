@@ -498,12 +498,13 @@ extension LibraryJobs {
                  prepareRSS:@escaping @Sendable (FeedParser.Entry,Subscription,String) async throws -> RSSPodcast = RSSPodcast.prepare,
                  timedSubtitles:@escaping @Sendable (URL) async throws -> CaptionTimeline = OfflineCapture.timedSubtitles,
                  video:@escaping @Sendable (URL) async throws -> OfflineCapture.Asset = OfflineCapture.video,
-                 read:@escaping @Sendable (Subscription,LocalLibrary) async throws -> [FeedParser.Entry] = FeedSource.entries) {
+                 read:@escaping @Sendable (Subscription,LocalLibrary) async throws -> [FeedParser.Entry] = FeedSource.entries,
+                 sources given:Set<UUID>?=nil,run queued:String?=nil) {
         guard let library=workspace.local,accepts(library.location),!selection.isEmpty else {return}
         func chosen(_ row:FeedResult,_ feed:Subscription)->Bool {
             selection.contains(plan == nil ? row.id:row.choice(feed)) && row.selectable && row.ignored != true
         }
-        let sources=Set(presentedFeeds)
+        let sources=given ?? Set(presentedFeeds)
         let hasPodcast = subscriptions.contains { feed in
             feed.usesEpisodeModel && sources.contains(feed.id) &&
             results[feed.id]?.contains(where: { feed.isYouTube && chosen($0,feed) }) == true
@@ -520,11 +521,8 @@ extension LibraryJobs {
         let feeds=subscriptions.filter{feed in sources.contains(feed.id) && (results[feed.id] ?? []).contains{chosen($0,feed)}}
         let picked=feeds.flatMap{feed in (results[feed.id] ?? []).filter{chosen($0,feed)}}
         let board=board
-        // Only what the question before sending counted: not a link, not a short video of a show, not a daily source.
-        let paying=feeds.filter{$0.usesEpisodeModel && $0.isYouTube}.reduce(0) { count,feed in
-            count+(results[feed.id] ?? []).filter{chosen($0,feed) && !(feed.kind=="播客" && $0.short==true)}.count
-        }
-        let run=board.begin(title:(mode == .link ? "收录链接" : mode == .subtitles ? "收录字幕" : "整理节目")+" · "+(feeds.count>1 ? "\(feeds.count) 个来源" : feeds.first?.title ?? ""),
+        let paying=Self.paying(feeds.flatMap{feed in (results[feed.id] ?? []).filter{chosen($0,feed)}.map{(feed,$0)}})
+        let run=board.begin(queued ?? UUID().uuidString,title:Self.runTitle(mode,feeds),
                             ceiling:paying>0 ? cloud.map{CallBudget.notice(episodes:paying,target:$0)} : nil,mode:mode.rawValue,items:picked.map{($0.id,$0.title)})
         task=Task {
             var outcome=BatchRun.State.stopped, why:String?
@@ -676,10 +674,12 @@ extension LibraryJobs {
                             board.start(row.id,of:run,meter:meter)
                             // A label does not reach out of the closure.
                             var cut=false
+                            let budget=board.budget(row.id,of:run)
+                            await CallBudget.$current.withValue(budget) {
                             await ModelUsage.$meter.withValue(meter) {
                             do {
                                 let suffix=" \(handled.count) / \(selection.count)　"+row.title
-                                var reason:String?
+                                var reason:String?, kind:String?
                                 let selected = feed.usesEpisodeModel ? episode : daily
                                 let localModel = selected.provider == .local ? selected.model : (feed.usesEpisodeModel ? episodeModel : "")
                                 let role: ModelRole = feed.usesEpisodeModel ? .episode : .summary
@@ -691,6 +691,7 @@ extension LibraryJobs {
                                         let failure=error as? LibraryWriter.Failure
                                         paused = failure?.pauseYouTube == true
                                         reason = failure?.errorDescription ?? (error as? NoCaptionTracks)?.errorDescription
+                                        kind = BatchRun.kind(of:error)
                                     },timedSubtitles:timedSubtitles,video:video)
                                 rows[i].status=mode == .link || !complete ? .link:.stored
                                 if (mode == .link || !complete || localModel.isEmpty),
@@ -705,7 +706,7 @@ extension LibraryJobs {
                                 }
                                 index.videos[id]=row.path
                                 done+=1
-                                board.end(row.id,of:run,complete ? .done : .failed,reason:complete ? nil : rows[i].error)
+                                board.end(row.id,of:run,complete ? .done : .failed,reason:complete ? nil : rows[i].error,kind:kind)
                             } catch {
                                 if (error as? LibraryWriter.Failure)?.pauseYouTube == true {paused=true}
                                 if let original=try? LibraryWriter.latest(fresh.location,path:row.path),
@@ -720,7 +721,8 @@ extension LibraryJobs {
                                     if Task.isCancelled {cut=true;return}
                                     rows[i].error=(error as? LibraryWriter.Failure)?.errorDescription ?? (error as? NoCaptionTracks)?.errorDescription ?? "未能保存："+error.localizedDescription
                                 }
-                                if !Task.isCancelled { failed+=1; board.end(row.id,of:run,.failed,reason:rows[i].error) }
+                                if !Task.isCancelled { failed+=1; board.end(row.id,of:run,.failed,reason:rows[i].error,kind:BatchRun.kind(of:error)) }
+                            }
                             }
                             }
                             if cut {break outer}
@@ -744,6 +746,15 @@ extension LibraryJobs {
                 why=importSummary
             }
         }
+    }
+
+    /// The episodes that a paid model is asked about: not a short video of a show, not a daily source.
+    static func paying(_ chosen:[(Subscription,FeedResult)])->Int {
+        chosen.filter{feed,row in feed.usesEpisodeModel && feed.isYouTube && !(feed.kind=="播客" && row.short==true)}.count
+    }
+
+    static func runTitle(_ mode:EpisodeMode,_ feeds:[Subscription])->String {
+        (mode == .link ? "收录链接" : mode == .subtitles ? "收录字幕" : "整理节目")+" · "+(feeds.count>1 ? "\(feeds.count) 个来源" : feeds.first?.title ?? "")
     }
 
     func updateSummary(_ feed:Subscription) {
