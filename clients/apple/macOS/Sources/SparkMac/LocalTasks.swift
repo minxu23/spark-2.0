@@ -625,6 +625,12 @@ enum LocalTasks {
         }
     }
     var busy = false
+    var board: RunBoard { .of(defaults, key) }
+    static func board(_ location: LibraryLocation, defaults: UserDefaults?) -> RunBoard {
+        .of(defaults, "spark2.subscriptions." + LibraryWriter.hash(location.storageID))
+    }
+    /// The episode that is being summarized again belongs to this run, or makes its own.
+    var retryRun: String?
     /// The running task only looks for new entries. It writes no files and rereads the sources as it goes.
     var checksOnly = false
     var currentFeed: UUID?

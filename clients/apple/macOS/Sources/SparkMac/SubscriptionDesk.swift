@@ -130,6 +130,7 @@ struct SubscriptionDesk:View {
                     }.padding(.horizontal,26)
                 }.id(kind+query).frame(maxWidth:.infinity,maxHeight:.infinity)
             }
+            TaskBar(board:jobs.board,jobs:jobs,workspace:workspace)
             Divider()
             HStack(spacing:14) {
                 if jobs.busy {

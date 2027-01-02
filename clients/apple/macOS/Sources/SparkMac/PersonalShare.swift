@@ -198,6 +198,7 @@ import SystemConfiguration
                 conditions: { PersonalBatchWork.conditions($0, defaults: defaults, library: library) },
                 perform: performsBatch ?? { await work.perform($0, $1, $2) },
                 wrote: { NotificationCenter.default.post(name: .personalWrote, object: $0.folder) })
+            batches?.board = { LibraryJobs.board($0, defaults: defaults) }
             batches?.keep(devices: Set(active.map(\.id)))
             batches?.start(location)
             networks?.cancel()
