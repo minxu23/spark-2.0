@@ -34,7 +34,10 @@ enum LibraryWriter {
         }
         let sourceIssue: SourceIssue?
         let pauseYouTube: Bool
-        init(_ reason:String, sourceIssue: SourceIssue? = nil, pauseYouTube: Bool = false) {
+        /// A busy or broken server: the same thing may well work later.
+        let isTransient: Bool
+        init(_ reason:String, sourceIssue: SourceIssue? = nil, pauseYouTube: Bool = false, isTransient: Bool = false) {
+            self.isTransient = isTransient
             self.pauseYouTube = pauseYouTube || sourceIssue == .limited
             errorDescription = reason
             self.sourceIssue = sourceIssue

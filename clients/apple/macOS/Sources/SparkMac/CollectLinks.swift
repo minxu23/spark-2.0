@@ -163,7 +163,7 @@ extension LibraryJobs {
         return unread
     }
 
-    private func collectPage(_ url: URL, _ filing: LinkFiling, library: LocalLibrary,
+    func collectPage(_ url: URL, _ filing: LinkFiling, library: LocalLibrary,
                              read: @MainActor (URL) async throws -> WebCapture.ArchivePage,
                              pictureFetch: @escaping OfflineCapture.PictureFetch) async throws -> Int {
         let isPaper = LinkIntake.isPaper(url)

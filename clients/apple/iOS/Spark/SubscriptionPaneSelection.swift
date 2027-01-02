@@ -266,6 +266,7 @@ private struct SubscriptionPanePlan: View {
     @State private var reviewed: Episodes.SubscriptionPlan?
     @State private var choosing = false
     @State private var starting = false
+    @State private var handoff: BatchRequest?
     @State private var output = false
     @State private var problem: String?
 
@@ -335,7 +336,17 @@ private struct SubscriptionPanePlan: View {
         let count = reviewed.review.articles.count
         let limit = session.spending.limit
         return VStack(alignment: .leading, spacing: 8) {
-            if !session.spending.isOn || session.spending.isStopped() {
+            if BatchLimit.isLarge(count, on: batchDevice) {
+                Note(text: t("一次超过 \(BatchLimit.own(batchDevice)) 项，这台设备不自己做。", "This device does not process more than \(BatchLimit.own(batchDevice)) items at once."))
+                Button(t("交给别处处理 · \(count)", "Hand over \(count) items")) {
+                    Task {
+                        let found = await session.batchItems(of: reviewed.review.articles.map(\.id))
+                        handoff = BatchRequest(items: found.items, action: .process, unable: found.unable, articles: reviewed.review.articles.map(\.id))
+                    }
+                }
+                .buttonStyle(PrimaryButton())
+                .batchHandoff($handoff) { problem = $0 }
+            } else if !session.spending.isOn || session.spending.isStopped() {
                 Note(text: t("请在「我的 → 联网与花费」检查开关和今日剩余额度。", "Check the switch and today's budget in Me → Network and costs."))
             } else if let choice = episodes.assistant.choice {
                 let service = choice.provider == .compatible ? choice.base : choice.provider.title
@@ -382,6 +393,7 @@ private struct SubscriptionPanePlan: View {
 struct SubscriptionPanePending: View {
     let subscriptions: Subscriptions
     let connection: Connection
+    @State private var handoff: BatchRequest?
     @State private var sources: SubscriptionPendingSources
     @State private var visiblePage = false
 
@@ -562,6 +574,7 @@ struct SubscriptionPanePending: View {
             }
             AccountNote(t("只收录所选内容，未选的仍在待选列表。", "Only selected items are collected. Unselected items remain pending."))
         }
+        .batchHandoff($handoff) { message = $0; plan = nil }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Button(collecting ? t("正在收录…", "Collecting…") : t("确认收录 \(amount(draft.items.count))", "Collect \(draft.items.count)")) {
                 confirm(draft)
@@ -585,6 +598,11 @@ struct SubscriptionPanePending: View {
     private func confirm(_ draft: Plan) {
         guard !collecting, ownsLibrary, subscriptions.progress == nil else { return }
         let live = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if BatchLimit.isLarge(draft.items.count, on: batchDevice) {
+            let found = subscriptions.batchItems(draft.items)
+            handoff = BatchRequest(items: found.items, action: .collect, unable: found.unable)
+            return
+        }
         guard draft.items.allSatisfy({ live[$0.id] == $0 }) else {
             plan = nil
             message = t("待选内容已变化，请重新核对收录计划。", "The pending list changed. Review the plan again.")

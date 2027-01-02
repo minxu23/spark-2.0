@@ -563,7 +563,10 @@ import SparkCore
             if !found.skipped.isEmpty { words += "跳过：\(found.skipped)。" }
             if all.count > Self.mostSearched { words += "只看了最近的\(Self.mostSearched)篇。" }
             let known = Set(articles.map(\.id))
-            var new = card("整理\(articles.count)篇", words, all.filter { known.contains($0.id) }, blocked: articles.isEmpty ? "没有可以整理的文章。" : nil)
+            // A large batch is not done on this device, also not when the assistant is asked for it.
+            let device = episodes.session?.batchDevice ?? .phone
+            let large = BatchLimit.isLarge(articles.count, on: device) ? "一次超过\(BatchLimit.own(device))篇，这台设备不自己做。请在书架里选中这些文章，交给电脑处理。" : nil
+            var new = card("整理\(articles.count)篇", words, all.filter { known.contains($0.id) }, blocked: articles.isEmpty ? "没有可以整理的文章。" : large)
             new.articles = articles
             new.preview?.button = "开始"
             return new
