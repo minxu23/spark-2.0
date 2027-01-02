@@ -37,6 +37,7 @@ struct MacView: View {
             if !mac.left.isEmpty {
                 kept("留在 Mac 上的大文件", mac.left, "文章已经同步，下面这些文件太大，没有放到这台设备上。iPad 和展开的 iPhone Duo 能放下更大的文件。")
             }
+            BatchQueueSection(mac: mac)
             feeds
             Section {
                 Button("断开这台 Mac", role: .destructive) { leaving = true }

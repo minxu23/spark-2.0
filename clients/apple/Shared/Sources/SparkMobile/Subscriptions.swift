@@ -279,7 +279,7 @@ extension Connection {
         public let id: String
         public let feed: UUID
         public let source, title, summary, kind: String
-        fileprivate let item: FeedItem
+        let item: FeedItem
         fileprivate let address: String
 
         fileprivate init(_ episode: FeedItem, _ owner: Feed) {
@@ -369,7 +369,7 @@ extension Connection {
         public let published: Date?
         /// It is in the library of this phone.
         public internal(set) var isCollected: Bool
-        fileprivate let item: FeedItem
+        let item: FeedItem
     }
 
     public struct Catalogue: Sendable, Equatable {

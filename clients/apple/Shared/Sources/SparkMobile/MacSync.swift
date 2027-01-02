@@ -116,10 +116,14 @@ import SparkCore
 
     public internal(set) var feedState = FeedState()
 
+    /// The large batches that the Mac does for this device, and what stands in the way when none can go.
+    public internal(set) var batches = MacBatches()
+    @ObservationIgnored var isBatchListLoaded = false
+
     @ObservationIgnored let library: LocalLibrary
-    @ObservationIgnored private let device: any DeviceStore
-    @ObservationIgnored private let send: SparkTransport.Send
-    @ObservationIgnored private let cable: CableLink?
+    @ObservationIgnored let device: any DeviceStore
+    @ObservationIgnored let send: SparkTransport.Send
+    @ObservationIgnored let cable: CableLink?
     /// The cable went away in the middle of a round.
     @ObservationIgnored private var isCut = false
     @ObservationIgnored private let pause: @Sendable (Duration) async throws -> Void
@@ -134,9 +138,10 @@ import SparkCore
         (self.library, self.device, self.cable, self.send, self.pause) = (library, device, cable, send, pause)
         isPaired = !device.isEmpty
         load()
+        loadBatches()
     }
 
-    private var folder: URL { library.root.appending(path: "Mac") }
+    var folder: URL { library.root.appending(path: "Mac") }
     private var file: URL { folder.appending(path: "pairs.json") }
     private var arriving: URL { folder.appending(path: "Incoming") }
 
@@ -306,8 +311,10 @@ import SparkCore
             (isAway, problem) = (false, nil)
             defer { try? save() }
             try await take(client)
+            try await supersede()
             try await feeds(client)
             try await studies(client)
+            try await handOver(client)
         } catch is CancellationError {
         } catch let failure as ReadingProblem {
             guard client === self.client else { return }

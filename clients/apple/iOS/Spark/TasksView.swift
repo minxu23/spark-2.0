@@ -29,6 +29,7 @@ struct TasksView: View {
         let tasks = connection.tasks, shown = tasks.value?.filter(group.contains) ?? []
         List {
             Chips(choices: Group.allCases.map { ($0.rawValue, $0) }, chosen: [group]) { group = $0 }.plainRow()
+            ServiceBatchSection(connection: connection).plainRow()
             if let problem = tasks.problem {
                 Note(text: problem, action: ("重试", { Task { await tasks.load() } })).plainRow()
             }

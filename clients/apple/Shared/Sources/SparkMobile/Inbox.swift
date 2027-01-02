@@ -483,7 +483,7 @@ public struct InboxFolder: Sendable {
 
     /// A repeated request may be refused although the first one arrived, unless the service looked for the first one before it refused.
     /// A slow upload is answered with 400 before that, so 400 says nothing.
-    private static func wasNotStored(_ error: Error, first: Bool) -> Bool {
+    static func wasNotStored(_ error: Error, first: Bool) -> Bool {
         switch error as? ReadingProblem {
         case .unreachable, .certificate: first
         // The quota is counted after the first one was looked for. Any other 429 may come from something in front of the service.

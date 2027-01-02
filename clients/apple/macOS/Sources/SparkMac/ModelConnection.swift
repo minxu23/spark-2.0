@@ -106,7 +106,7 @@ struct ModelConnection: Equatable, Sendable {
         case 500...599: reason = "模型服务暂时不可用。"
         default: reason = "请求未成功。"
         }
-        return .init("HTTP \(status) · " + reason)
+        return .init("HTTP \(status) · " + reason, isTransient: status == 429 || (500...599).contains(status))
     }
 
     func test() async throws {

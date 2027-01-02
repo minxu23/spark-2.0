@@ -8,7 +8,7 @@ public struct CapturePolicy {
     }
 
     public struct Blocked: LocalizedError {
-        let status: Int?
+        public let status: Int?
         public var errorDescription: String? {
             if let status { return "网站暂时拒绝了请求（HTTP \(status)）。请稍后再试。" }
             return "网站要求完成验证，请打开原网页。"
