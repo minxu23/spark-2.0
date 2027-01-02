@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -110,6 +112,7 @@ internal fun ColumnScope.CloudResearchPage(connection: Connection, place: Place,
         state.entry?.words?.let { words -> item { Wide { Note(words) } } }
         if (state.canBegin) item {
             Wide {
+                Spacer(Modifier.height(12.dp))
                 PrimaryButton(if (state.uncertain == null) "发起研究" else "继续刚才的发起", !state.busy) {
                     place.over = Place.Over.CloudForm(model)
                 }
@@ -173,7 +176,7 @@ internal fun CloudResearchForm(model: CloudResearch, close: () -> Unit) {
             Meta("只用你选的资料，由你在服务上选的模型整理，写成一份带原文依据的报告。")
             val count = if (state.picked.isEmpty()) "未选" else "${state.picked.size}篇"
             if (locked) Fact("选择资料", count)
-            else Entry("选择资料", detail = count) { picking = true }
+            else Entry("选择资料", detail = count, horizontalPadding = 0.dp) { picking = true }
             if (state.isPhone || state.picked.size > state.most) Meta(state.tooMany)
             state.left.forEach {
                 Text(it.title, maxLines = 2, overflow = TextOverflow.Ellipsis)

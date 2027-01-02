@@ -26,9 +26,12 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -1966,6 +1969,70 @@ let x = 1
         waitFor("等待开始")
         screen.onNodeWithText("样本发生了什么变化？").assertExists()
         shot("phone/cloud-list")
+    }
+
+    @Test fun cloudResearchReportReturnsToTheTaskList() {
+        val service = (app as TrialApp).service
+        service.cloudResearch = true
+        service.put("report", "合成研究报告", "合成样本增加了两项。")
+        service.cloudTasks["topic"] = JSONObject("""{"task":"topic","kind":"topic","question":"合成样本有何变化？",
+            "materials":1,"limit":420000,"number":2,"state":"finished","done":1,"all":1,"spent":100000,"at":2,"result":"report"}""")
+        start()
+        pair()
+        openCloudResearch()
+        waitFor("报告已写好")
+        click("看报告")
+        wait { texts().any { "合成样本增加了两项。" in it.text } }
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("看报告")
+        screen.onNodeWithText("云端研究").assertIsDisplayed()
+        screen.onNodeWithText("看报告").assertIsDisplayed()
+    }
+
+    @Test fun cloudTrackingShowsFindingsAndStopsAfterConfirmation() {
+        val service = (app as TrialApp).service
+        service.cloudResearch = true
+        service.put("sample", "合成跟踪资料", "提到了合成对象。")
+        start()
+        pair()
+        openCloudResearch()
+        waitFor("发起研究")
+        click("发起研究")
+        click("定期跟踪")
+        screen.onNodeWithContentDescription("要跟踪的名称，每行一个").performTextInput("合成对象")
+        screen.onNodeWithText("开始跟踪").performScrollTo().performClick()
+        waitFor("正在跟踪，每天查看一次")
+        click("看发现")
+        waitFor("合成跟踪资料")
+        screen.onNodeWithText("提到“合成对象”").assertIsDisplayed()
+        screen.onNodeWithText("合成跟踪资料").assertIsDisplayed()
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("看发现")
+        click("停止")
+        waitFor("停止这项研究？")
+        screen.onNodeWithText("停止后不再查看新资料，已有的发现会保留。").assertIsDisplayed()
+        screen.onNode(hasText("停止") and hasAnyAncestor(isDialog())).performClick()
+        waitFor("已停止")
+        screen.onNodeWithText("已停止").assertIsDisplayed()
+        screen.onNodeWithText("停止").assertDoesNotExist()
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w810dp-h760dp-xhdpi")
+    fun cloudResearchFromFoldReview() {
+        (app as TrialApp).service.cloudResearch = true
+        start()
+        pair()
+        click("复盘")
+        waitFor("研究档案")
+        val entry = screen.onNode(hasText("云端研究") and hasAnyAncestor(hasTestTag("overview-rail")))
+        entry.assertIsDisplayed()
+        shot("fold/cloud-review")
+        entry.performClick()
+        waitFor("发起研究")
+        click("发起研究")
+        waitFor("发起云端研究")
+        screen.onNodeWithText("选择资料").assertIsDisplayed()
+        shot("fold/cloud-form")
     }
 
     @Test fun cloudResearchKeepsTheUnansweredStartAcrossRecreation() {

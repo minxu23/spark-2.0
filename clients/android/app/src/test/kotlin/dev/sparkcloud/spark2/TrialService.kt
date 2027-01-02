@@ -55,6 +55,16 @@ class TrialService : Transport {
                                     "investment" to JSONObject().put("available", false).put("phone", hasResearch).put("upload", takesResearch),
                                     "library" to JSONObject("""{"version":1,"labels":true,"filters":true,"lists":true,"brief":false,"visits":true,"sizes":true}"""), "continuity" to JSONObject("""{"version":1,"personal":true,"exactMarks":true}"""))
             "research_list" -> reply("items" to JSONArray(cloudTasks.values))
+            "research_stop" -> {
+                val row = cloudTasks.getValue(id)
+                row.put("number", row.getInt("number") + 1).put("state", "finished").put("at", 2)
+                Transport.Reply(200, row.toString())
+            }
+            "research_findings" -> {
+                val finding = JSONObject("""{"sequence":1,"material":"sample","reason":"added","at":2}""")
+                    .put("word", cloudTasks.getValue(id).getString("question")).put("title", articles.getValue("sample").title)
+                reply("items" to JSONArray().put(finding), "next" to 1, "hasMore" to false, "waiting" to 0, "missed" to 0)
+            }
             "research_prepare" -> {
                 val materials = input.getJSONArray("materials")
                 val offered = JSONArray()
