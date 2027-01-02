@@ -99,7 +99,7 @@ extension InvestmentStore {
                     LongReport.Material(id: item.id, title: item.title, day: item.published,
                                         text: [text.summary, text.body].filter { !$0.isEmpty }.joined(separator: "\n\n"))
                 }
-                let result = try await LongReport.write(materials, focus: focus, depth: depth, smallRoom: small.reportRoom, largeRoom: large.reportRoom,
+                let result = try await LongReport.write(materials, focus: focus, about: subject, depth: depth, smallRoom: small.longRoom, largeRoom: large.longRoom,
                                                         maker: small.description + large.description,
                                                         cards: report.cards,
                                                         small: { try await ask(small, $0, $1, $2) },

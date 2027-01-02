@@ -75,6 +75,8 @@ enum TopicSearch {
         let id, title, date, place, snippet: String
         var score = 0.0
         var relevance = -1
+        /// What the model said about it, when it was judged.
+        var reason: String? = nil
     }
 
     struct Sense: Sendable {
@@ -369,6 +371,7 @@ enum TopicSearch {
             for g in RX.all(#"(?m)^\s*\[?(\d+)\]?\s*[|｜]\s*([0-5])\s*[|｜]\s*(.*?)\s*$"#, raw ?? "") {
                 guard let i = Int(g[1]), i >= 1, i <= r.count else { continue }
                 all[r.lowerBound + i - 1].relevance = Int(g[2]) ?? -1
+                all[r.lowerBound + i - 1].reason = g[3].isEmpty ? nil : String(g[3].prefix(60))
             }
         }
         for i in all.indices where all[i].relevance < 0 { all[i].relevance = 2 }
@@ -388,8 +391,11 @@ enum TopicSearch {
 
     /// The best ones by their words. An article that was collected twice counts once.
     static func candidates(_ sought: Sought, in notes: [LibraryText]) throws -> [Candidate] {
+        best(try scoreNotes(notes, sought.terms.map { ($0.word, $0.weight) }))
+    }
+
+    static func best(_ scored: [Candidate]) -> [Candidate] {
         var seen = Set<String>()
-        return Array(try scoreNotes(notes, sought.terms.map { ($0.word, $0.weight) })
-            .filter { seen.insert(RX.sub(#"\s+"#, "", $0.title).lowercased() + "|" + $0.date).inserted }.prefix(defaultCandidates))
+        return Array(scored.filter { seen.insert(RX.sub(#"\s+"#, "", $0.title).lowercased() + "|" + $0.date).inserted }.prefix(defaultCandidates))
     }
 }

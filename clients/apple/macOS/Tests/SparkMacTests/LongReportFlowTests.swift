@@ -16,6 +16,7 @@ import Testing
     }
 
     private static func answer(_ prompt: String) -> String {
+        if prompt.contains("报告关注点") { return "覆盖接入排队与扩容的分歧。" }
         if prompt.contains("你是检索助手") { return "含义|A|电网|电网扩容|-\n近期|-\nA|3|电网\nA|3|接入" }
         if prompt.contains("你是检索筛选助手") {
             // One line for each candidate, by its title.
@@ -93,6 +94,8 @@ import Testing
         #expect(draft.excluded.compactMap { titles[$0] } == ["旧桥"])
         #expect(model.sent.allSatisfy { $0.target == jobs.target(.summary) })
 
+        #expect(draft.focus == "覆盖接入排队与扩容的分歧。" && draft.autoFocus == draft.focus)
+        #expect(draft.trail?.judged.count == 3)
         let searched = model.sent.count
         workspace.writeLongReport(draft, ask: model.ask)
         await finish(jobs)
@@ -117,6 +120,7 @@ import Testing
         #expect(saved.kind == "报告")
         let path = try #require(saved.documents.first?.path)
         let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        #expect(text.contains("### 资料怎么选的") && text.contains("- 旧桥（相关度2：合成理由）"))
         #expect(text.contains("report_type: 专题研究") && text.contains("## 出处") && text.contains("[2] "))
     }
 

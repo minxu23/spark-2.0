@@ -58,6 +58,11 @@ public enum LongReport {
     /// What the cards of all articles may take beside an outline, which gets at most a third.
     static func condensedRoom(_ room: Int) -> Int { max(3000, room - room / 3 - overhead) }
 
+    /// A batch that is put into a shorter form. The form has at most 2500 characters, so a large batch would lose much.
+    static let premergeBatch = 30_000
+    /// What the check of one article reads of it at most.
+    static let checkRoom = 60_000
+
     // MARK: Estimate
 
     public struct Estimate: Sendable, Equatable {
@@ -79,10 +84,10 @@ public enum LongReport {
             all.cardOutput += calls * 2500
             // The check of what the report says about this article.
             all.writeCalls += 1
-            all.writeInput += min(length, largeRoom) + overhead * 2
+            all.writeInput += min(length, largeRoom, checkRoom) + overhead * 2
             all.writeOutput += 800
         }
-        let cards = lengths.count * 2000, batch = cardRoom(largeRoom), target = condensedRoom(largeRoom)
+        let cards = lengths.count * 3300, batch = min(cardRoom(largeRoom), premergeBatch), target = condensedRoom(largeRoom)
         var seen = cards
         while seen > target {
             let batches = (seen + batch - 1) / batch
@@ -131,9 +136,11 @@ public enum LongReport {
         ## 时间锚点
         - 事件、发布或里程碑加日期，未注明日期就写「未注明」
         ## 涉及主体
+        - 公司、产品、技术名词、人物
         ## 判断与预测
         - 材料中对未来的判断，标明出自谁
         ## 分歧与不确定
+        - 材料内部的争议、前提限制、反对意见
         ## 可引用原话
         - 最多3条短句，加引号
 
@@ -231,7 +238,7 @@ public enum LongReport {
         """
         你正在撰写一份洞察报告的第\(number)章，主题是：\(topic)
         本章篇幅\(depth.chapterLength)。结构自拟，但必须包含：这个主题当前的事实状态（谁在做什么，到了哪一步，有哪些数字）；机制层面的解释（为什么会这样，约束在哪里）；材料之间的印证或冲突；尚未有定论的是什么。
-        段落式论述，需要对比时可以用表格。每个具体主张后面用 [编号] 标注来源。不要重复开篇已经说过的话。只输出本章内容，以「## 第\(number)章 \(topic)」开头。
+        段落式论述，不要通篇要点罗列，需要对比时可以用表格。每个具体主张后面用 [编号] 标注来源。不要重复开篇已经说过的话，这一章要给出更细的机制与证据。只输出本章内容，以「## 第\(number)章 \(topic)」开头。
 
         \(rules)\(clause(focus))
 
@@ -260,7 +267,7 @@ public enum LongReport {
         在这个小标题下给出8到12条，每条一行，以「- 」开头，写清看什么指标、出现什么读数意味着哪个情景在兑现。
 
         ## 启示
-        面向关注这些议题的从业者，给出5到8条可执行的启示，每条一句结论加一句理由。
+        面向关注这些议题的从业者，给出5到8条可执行的启示，每条一句结论加一句理由，不要写成空泛建议。
 
         \(rules)\(clause(focus))
 
@@ -383,26 +390,36 @@ public enum LongReport {
         return blocks.joined(separator: "\n\n")
     }
 
+    /// What a card is made toward: the topic, or else the first sentence of a long focus. A paragraph that says what the
+    /// whole report should cover would pull every card toward it, and any change to it would make every card anew.
+    static func cardFocus(_ focus: String, about: String) -> String {
+        if !about.isEmpty { return about }
+        if focus.count <= 150 { return focus }
+        let first = focus.split(whereSeparator: { "。！？!?\n".contains($0) }).first.map(String.init) ?? focus
+        return first.count > 150 ? String(first.prefix(150)) + "…" : first
+    }
+
     /// Writes the report. `cards` keeps what was made, so that another try after a failure does not pay for it again.
     /// `maker` names the two models, and another one makes its own cards.
-    @MainActor public static func write(_ materials: [Material], focus: String, depth: Depth, smallRoom: Int, largeRoom: Int, maker: String,
+    /// `about` is the topic as it was given, and `method` says how the articles were chosen.
+    @MainActor public static func write(_ materials: [Material], focus: String, about: String = "", method: [String] = [], depth: Depth, smallRoom: Int, largeRoom: Int, maker: String,
                                         cards cache: Cards, small: @escaping Ask, large: @escaping Ask,
                                         step: @escaping @MainActor (Step) -> Void) async throws -> Result {
         guard !materials.isEmpty, materials.count <= mostMaterials else { throw Problem("请选1到\(mostMaterials)篇资料。") }
-        let size = chunkSize(smallRoom)
+        let size = chunkSize(smallRoom), aimed = cardFocus(focus, about: about)
         var made = [Int: String](), failed = [Int](), done = 0, last: (any Error)?
         let tolerated = max(2, materials.count / 5)
         step(.cards(done: 0, of: materials.count))
         let card: @MainActor @Sendable (Int, Material) async throws -> String = { number, material in
             let text = String(material.text.prefix(mostText))
-            let key = Cards.Key(id: material.id, focus: focus, maker: maker, length: text.count, hash: text.hashValue)
+            let key = Cards.Key(id: material.id, focus: aimed, maker: maker, length: text.count, hash: text.hashValue)
             if let kept = cache.kept[key] { return kept }
             let parts = chunks(text, size: size)
             var answers = [String]()
             for (index, part) in parts.enumerated() {
                 try Task.checkCancellation()
                 let note = parts.count == 1 ? "" : "（这是全文的第\(index + 1)/\(parts.count)段，只针对本段做卡片）"
-                answers.append(try await small(cardPrompt(material, part, note: note, focus: focus), cardOutput, number))
+                answers.append(try await small(cardPrompt(material, part, note: note, focus: aimed), cardOutput, number))
             }
             var answer = answers[0]
             if answers.count > 1 {
@@ -463,7 +480,7 @@ public enum LongReport {
         }
         step(.outline)
         let target = condensedRoom(largeRoom)
-        let all = try await condense(ready.map(\.block), into: target, batch: cardRoom(largeRoom)) { try await paid(premergePrompt($0), 4000) }
+        let all = try await condense(ready.map(\.block), into: target, batch: min(cardRoom(largeRoom), premergeBatch)) { try await paid(premergePrompt($0), 4000) }
         let skeleton = try await paid(outlinePrompt(ready.count, all, chapters: depth.chapters, focus: focus), outlineOutput)
         var (title, subtitle, chapters) = outline(skeleton)
         // An outline that cannot be read still gives a report of one chapter.
@@ -490,14 +507,14 @@ public enum LongReport {
         step(.writing(done: total - 1, of: total))
         sections.append(try await paid(tailPrompt(shortOutline, everything, focus: focus), tailOutput))
         // The map comes from the outline and is read first, so it is checked with the rest.
-        let checked = try await check([map(chapters)] + sections, materials, room: largeRoom, ask: { try await paid($0, $1, $2) }, step: step)
+        let checked = try await check([map(chapters)] + sections, materials, room: min(largeRoom, checkRoom), ask: { try await paid($0, $1, $2) }, step: step)
         try Task.checkCancellation()
         // Written once more, the report is written anew.
         cache.written = [:]
 
         let failedTitles = failed.sorted().map { materials[$0 - 1].title }
         return Result(title: title, body: assemble(subtitle: subtitle, map: checked.sections[0], sections: Array(checked.sections.dropFirst()),
-                                                   materials: materials, used: ready.count, failed: failedTitles, depth: depth, doubts: checked.doubts), failed: failedTitles)
+                                                   materials: materials, used: ready.count, failed: failedTitles, depth: depth, doubts: checked.doubts, method: method), failed: failedTitles)
     }
 
     static func map(_ chapters: [Chapter]) -> String {
@@ -507,16 +524,18 @@ public enum LongReport {
     }
 
     static func assemble(subtitle: String, map: String, sections: [String], materials: [Material],
-                         used: Int, failed: [String], depth: Depth, doubts: [String] = []) -> String {
+                         used: Int, failed: [String], depth: Depth, doubts: [String] = [], method: [String] = []) -> String {
         let days = materials.map(\.day).filter { !$0.isEmpty }.sorted()
         var head = subtitle.isEmpty ? "" : "**\(subtitle)**\n\n"
         head += "基于\(used)篇资料" + (days.isEmpty ? "" : "，覆盖\(days[0])至\(days[days.count - 1])") + "。正文中的编号对应文末的出处。\n\n"
         head += "## 阅读地图\n\n" + map
         var tail = "## 方法与局限\n\n逐篇做摘要卡，归纳主题和判断，再分章成文。深度：\(depth.rawValue)。\n\n"
         tail += "- 结论只反映所选资料的覆盖面，不代表领域全貌。\n- 播客与视频来自语音转写和AI整理，数字与人名可能有误，引用前请回到原文。\n- 摘要卡是有损压缩，编号用于回溯，不等于逐句引用。"
-        if materials.contains(where: { $0.text.count > mostText }) { tail += "\n- 超过\(mostText / 10_000)万字的资料只读了前一部分。" }
+        let long = materials.filter { $0.text.count > mostText }.map(\.title)
+        if !long.isEmpty { tail += "\n- 超过\(mostText / 10_000)万字的资料只读了前一部分：" + long.prefix(8).joined(separator: "、") + (long.count > 8 ? "等" : "") + "。" }
         if !failed.isEmpty { tail += "\n- 有\(failed.count)篇没有读成，没有进入分析：" + failed.prefix(8).joined(separator: "、") + (failed.count > 8 ? "等" : "") + "。" }
         tail += "\n- 引用了出处的句子对照原文查过一遍，仍可能有漏和错。"
+        if !method.isEmpty { tail += "\n\n### 资料怎么选的\n\n" + method.joined(separator: "\n") }
         let unsure = doubts.isEmpty ? [] : ["## 待核对\n\n以下内容没能和所引资料对上，引用前请回原文：\n\n" + doubts.map { "- \($0)" }.joined(separator: "\n")]
         return ([head] + sections.map(section) + unsure + [tail]).joined(separator: "\n\n")
     }
