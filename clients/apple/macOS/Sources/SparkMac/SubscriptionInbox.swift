@@ -552,7 +552,8 @@ extension LibraryJobs {
                         let checked=try FeedResult.discover(entries,feed:feed,library:fresh,previous:prior,index:index)
                         guard selected.allSatisfy({ old in checked.contains{newRow in
                             old.id==newRow.id && old.status==newRow.status && newRow.selectable && newRow.ignored != true &&
-                            old.older==newRow.older && old.uncertain==newRow.uncertain && old.error==newRow.error &&
+                            // An earlier batch of the queue moves what counts as old. A batch that waited does not mind.
+                            (queued != nil || old.older==newRow.older && old.uncertain==newRow.uncertain) && old.error==newRow.error &&
                             (old.status != .link || feed.isYouTube || (old.path==newRow.path && old.episodeSparkID==newRow.episodeSparkID)) &&
                             old.vtt==newRow.vtt && old.title==newRow.title && old.published==newRow.published
                         }}) else {throw LibraryIssue.changed}

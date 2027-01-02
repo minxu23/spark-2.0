@@ -118,7 +118,7 @@ struct TaskPage: View {
                     Divider()
                     HStack(spacing: 12) {
                         Text(run.title + " · \(run.items.count) 期").lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                        Text(run.state == .running ? "进行中 \(run.done)/\(run.items.count)" : entry.waiting && run.state == .queued ? "排第 \(place + 1)" : run.failed > 0 && run.left == 0 ? "失败 \(run.failed)" : run.stateName)
+                        Text(run.state == .running ? "进行中 \(run.done)/\(run.items.count)" : entry.waiting && run.state == .queued ? "排第 \(board.queue.prefix(place + 1).filter(\.waiting).count)" : run.failed > 0 && run.left == 0 ? "失败 \(run.failed)" : run.stateName)
                             .foregroundStyle(run.failed > 0 && run.left == 0 ? Color.red : Theme.muted)
                         if run.state != .running {
                             if let retry = goOn(run) { Button("继续") { act(retry) } }

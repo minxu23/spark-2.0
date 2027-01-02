@@ -131,7 +131,7 @@ import SparkMobile
         jobs.episodeCloudModels["Anthropic"] = "another"
         let run = try #require(jobs.board.runs.first)
         jobs.retry(run.items.map(\.id), of: run.id, workspace: workspace)
-        try await wait { jobs.board.runs.first?.note?.contains("模型变了") == true }
+        try await wait { jobs.board.runs.first?.note?.contains("地址变了") == true }
         #expect(!jobs.busy && jobs.task == nil && jobs.board.queue.first?.waiting == false)
     }
 
@@ -191,5 +191,109 @@ import SparkMobile
         jobs.pump()
         try await wait { jobs.board.queue.isEmpty && !jobs.busy && !jobs.chain }
         #expect(jobs.results[feed.id]?.first?.status == .link)
+    }
+
+    /// Stopped in the middle of one, the next not begun: 「继续」 finishes the first and goes on to the second.
+    @Test func goingOnFinishesTheSavedOneAndThenTheRest() async throws {
+        let location = try LibraryLocation(WorkflowTests().root()), path = "Spark/播客/Synthetic.md", video = "V0000000001"
+        let raw = LibraryWriter.document("Synthetic", kind: "播客", source: feed.title,
+            body: "## 内容摘要（原文摘录）\n\n- Original excerpt\n\n## 整理稿\n\nAlice: We counted 12 transactions.\n\nBob: We recorded USD 7 million.",
+            link: "https://youtu.be/" + video)
+        try LibraryWriter.write(location, path: path, text: "---\nspark_video: \(video)\nspark_subtitles: true\nspark_summary: pending\n" + raw.dropFirst(4))
+        let library = try await SparkMac.LocalLibrary.load(SparkMac.LocalLibrary.scan(location))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("goon." + UUID().uuidString)))
+        let workspace = Workspace(local: library, defaults: defaults)
+        let jobs = try #require(workspace.jobs)
+        jobs.translationRoot = try WorkflowTests().root()
+        let first = FeedParser.Entry(title: "Synthetic", link: "https://youtu.be/" + video, key: "yt:video:" + video)
+        let second = FeedParser.Entry(title: "Next", link: "https://youtu.be/V0000000002", key: "yt:video:V0000000002")
+        var row = FeedResult(first, path: path, video: video, status: .stored)
+        row.episodeSparkID = try #require(library.records[path]?.article.sparkID)
+        var next = try #require(FeedResult.discover([second], feed: feed, library: library, previous: [], index: EpisodeIndex(library)).first)
+        next.older = nil
+        jobs.subscriptions = [feed]
+        jobs.results[feed.id] = [row, next]
+        jobs.setOutcome(feed, at: 0)
+        jobs.io.read = { _, _ in [first, second] }
+        jobs.io.timedSubtitles = { _ in throw LibraryWriter.Failure("读不到字幕") }
+        let model = ContentProductionFlowTests.PodcastModel(3)
+        jobs.io.podcastPrompt = { try await model.respond($0, $1) }
+        jobs.board.add(QueuedBatch(id: "q", mode: EpisodeMode.subtitles.rawValue, sources: [feed.id], rows: [feed.id.uuidString: [row, next]]),
+                       title: "合成", ceiling: nil, items: [(row.id, row.title), (next.id, next.title)])
+        jobs.board.hold("q")
+        jobs.goOn("q", workspace: workspace)
+        try await wait { !jobs.busy && !jobs.chain && jobs.board.queue.first?.waiting == false }
+        let run = try #require(jobs.board.runs.first)
+        #expect(run.items.map(\.state) == [.done, .failed] && run.note?.contains("变化") != true && run.items[1].reason?.contains("读不到字幕") == true)
+    }
+
+    @Test func aDailySourceLeftOfAPaidBatchCanStillGoOn() async throws {
+        let (workspace, jobs, _, _) = try await setUp()
+        jobs.episodeProvider = .claude
+        jobs.episodeCloudModels["Anthropic"] = "confirmed"
+        var daily = feed
+        daily.kind = "信息"
+        jobs.subscriptions = [daily]
+        jobs.setOutcome(daily, at: 0)
+        let row = try #require(jobs.results[daily.id]?.first)
+        jobs.board.add(QueuedBatch(id: "q", mode: EpisodeMode.link.rawValue, sources: [daily.id], rows: [daily.id.uuidString: [row]],
+                                   provider: ModelService.claude.rawValue, model: "confirmed", base: ""),
+                       title: "合成", ceiling: nil, items: [(row.id, row.title)])
+        jobs.goOn("q", workspace: workspace)
+        try await wait { jobs.board.queue.isEmpty && !jobs.busy && !jobs.chain }
+        #expect(jobs.board.runs.first?.done == 1)
+    }
+
+    @Test func anotherAddressAsksNothingAndDoesNotLeaveTheNextOneWaiting() async throws {
+        let (workspace, jobs, rows, _) = try await setUp()
+        jobs.episodeProvider = .claude
+        jobs.episodeCloudModels["Anthropic"] = "confirmed"
+        for (n, row) in rows[0..<2].enumerated() {
+            jobs.board.add(QueuedBatch(id: "q\(n)", mode: EpisodeMode.subtitles.rawValue, sources: [feed.id], rows: [feed.id.uuidString: [row]],
+                                       provider: ModelService.claude.rawValue, model: "confirmed", base: "https://elsewhere.invalid"),
+                           title: "合成", ceiling: nil, items: [(row.id, row.title)])
+        }
+        jobs.queueWorkspace = workspace
+        jobs.pump()
+        #expect(jobs.task == nil && !jobs.chain && jobs.board.queue.map(\.waiting) == [false, false])
+        #expect(jobs.board.runs.allSatisfy { $0.state == .paused })
+    }
+
+    /// Dated entries beside ones without a date: what an earlier batch stored does not turn the later one away.
+    @Test func aLaterBatchIsNotRefusedForWhatTheEarlierOneStored() async throws {
+        let (workspace, jobs, _, _) = try await setUp()
+        let entries = (1...3).map {
+            FeedParser.Entry(title: "E\($0)", link: "https://www.youtube.com/watch?v=V100000000\($0)", key: "yt:video:V100000000\($0)", published: $0 == 3 ? "" : "2026-12-0\($0)")
+        }
+        let library = try #require(workspace.local)
+        jobs.results[feed.id] = try FeedResult.discover(entries, feed: feed, library: library, previous: [], index: EpisodeIndex(library))
+        jobs.setOutcome(feed, at: 0)
+        let gate = Gate()
+        jobs.io.read = { _, _ in await gate.pass(); return entries }
+        let rows = try #require(jobs.results[feed.id])
+        for row in rows { jobs.enqueue(plan(jobs, [row], .link), workspace: workspace) }
+        await gate.release()
+        try await wait { !jobs.busy && !jobs.chain && jobs.board.queue.isEmpty }
+        #expect(jobs.board.runs.map(\.done) == [1, 1, 1])
+    }
+
+    /// Six tries of one article of a phone share the requests that one episode may send.
+    @Test func triesOfAPhoneArticleShareOneCeiling() async throws {
+        let location = try LibraryLocation(WorkflowTests().root())
+        let defaults = try #require(UserDefaults(suiteName: testSuite("tries." + UUID().uuidString)))
+        let store = PersonalStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let conditions = BatchTask.Conditions(library: "L1", episodeModel: "router · a", articleModel: "router · b")
+        var sent = 0
+        let batches = try PersonalBatches(store, conditions: { _ in conditions }, perform: { _, _, _ in
+            for _ in 0..<100 where (try? CallBudget.current?.take()) != nil { sent += 1 }
+            return .again("稍后")
+        }, pause: .milliseconds(1))
+        let board = LibraryJobs.board(location, defaults: defaults)
+        batches.board = { _ in board }
+        _ = try batches.submit(.init(request: UUID().uuidString, action: .process, conditions: conditions,
+                                     items: [.init(link: "https://example.com/1", title: "合成", kind: "信息", source: "合成来源")]), from: "phone", to: location)
+        try await wait { board.runs.first?.state == .done }
+        #expect(sent == CallBudget.perEpisode)
+        batches.stop()
     }
 }

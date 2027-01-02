@@ -69,8 +69,9 @@ struct QueuedBatch: Codable, Identifiable, Equatable, Sendable {
     var mode: String
     var sources: [UUID]
     var rows: [String: [FeedResult]]
-    /// The paid model that was confirmed. Nil when none was.
+    /// The paid model that was confirmed, and for an own endpoint its address. Nil when none was.
     var provider, model: String?
+    var base: String?
     /// False once it was stopped: then it goes on only when the person says so.
     var waiting = true
     /// Only the process that heard the confirmation starts it by itself.
@@ -292,6 +293,10 @@ final class CostMeter: @unchecked Sendable {
     }
 
     func drop(_ id: String) {
+        // Of what is all done the count is not needed any more.
+        if let run = runs.first(where: { $0.id == id }), run.left == 0, run.failed == 0 {
+            for item in run.items { defaults?.removeObject(forKey: spentKey(item.id, id)) }
+        }
         queue.removeAll { $0.id == id }
         keepQueue()
     }
@@ -305,7 +310,7 @@ final class CostMeter: @unchecked Sendable {
     /// Taken from the queue for good.
     func remove(_ id: String) {
         drop(id)
-        finish(id, .stopped, note: "已从队列移除。")
+        if runs.first(where: { $0.id == id })?.state != .done { finish(id, .stopped, note: "已从队列移除。") }
     }
 
     var nextQueued: QueuedBatch? { queue.first { $0.waiting && $0.process == process } }
