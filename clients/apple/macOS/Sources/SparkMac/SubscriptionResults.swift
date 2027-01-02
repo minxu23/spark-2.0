@@ -237,16 +237,13 @@ struct SubscriptionResults:View {
                     }.buttonStyle(.borderedProminent).tint(prefs.control).disabled(selection.isEmpty && changes.isEmpty)
                 }.disabled(jobs.busy).frame(height:60)
             }
+            TaskBar(board:jobs.board,jobs:jobs,workspace:workspace).padding(.horizontal,-24)
         }.padding(.horizontal,24).background(Theme.paper).foregroundStyle(Theme.ink)
         .onAppear {scope=jobs.resultScope}
         .onChange(of:available){_,ids in selected.formIntersection(ids);changes.formIntersection(ids)}
         .onChange(of:tabs){_,values in if !(values+extra).contains(scope) {scope="全部"}}
         .sheet(isPresented:$tasks) {
-            VStack {Text("本机任务").font(.headline)
-                Text(jobs.importProgress)
-                List(jobs.log.indices,id:\.self){i in Text(jobs.log[i])}
-                Button("关闭"){tasks=false}
-            }.padding().frame(width:480,height:360)
+            TaskPage(board:jobs.board,jobs:jobs,workspace:workspace)
         }
         .sheet(isPresented:Binding(get:{plan != nil},set:{if !$0 {plan=nil}})) {
             if let plan {output(plan)}

@@ -130,9 +130,11 @@ struct SubscriptionDesk:View {
                     }.padding(.horizontal,26)
                 }.id(kind+query).frame(maxWidth:.infinity,maxHeight:.infinity)
             }
+            TaskBar(board:jobs.board,jobs:jobs,workspace:workspace)
             Divider()
             HStack(spacing:14) {
-                if jobs.busy {
+                // The bar above says what a task is doing.
+                if jobs.busy, jobs.currentFeed != nil || jobs.board.shown?.state != .running {
                     ProgressView().controlSize(.small).accessibilityLabel("更新进度").accessibilityValue("\(jobs.completed) / \(jobs.total)")
                     Text(jobs.currentFeed==nil ? "正在处理任务…" : "刷新中  \(min(jobs.total,jobs.completed+1)) / \(jobs.total)")
                     if let active=jobs.subscriptions.first(where:{$0.id==jobs.currentFeed}) {Text(active.title).lineLimit(1)}
