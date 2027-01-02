@@ -121,7 +121,7 @@ extension LibraryJobs {
     }
 
     /// Why an old summary stays where it is. Nothing where it may go to the trash.
-    private func holds(_ page: Article, path: String, text: String, workspace: Workspace, library: LocalLibrary) -> String? {
+    func holds(_ page: Article, path: String, text: String, workspace: Workspace, library: LocalLibrary) -> String? {
         let notes = workspace.journal.flatMap { PersonalNotes.all([page], in: $0)[page.id] } ?? .init()
         let state = PersonalLook(page, in: library, notes: notes).state
         var reasons: [String] = []
@@ -129,6 +129,7 @@ extension LibraryJobs {
         if !state.reflection.isEmpty || page.hasNotes { reasons.append("有读后感或笔记") }
         if state.starred { reasons.append("加了星标") }
         if state.later { reasons.append("在稍后读里") }
+        if !state.tags.isEmpty { reasons.append("加了标签") }
         if ShowSummary.changed(text) { reasons.append("你改过正文") }
         if library.articles.contains(where: { other in
             other.id != page.id && other.documents.contains {

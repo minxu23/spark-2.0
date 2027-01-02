@@ -159,7 +159,7 @@ struct MediaQuickRead: View {
         return body.isEmpty ? nil : body
     }
 
-    static func summarySection(in markdown: String) -> String? {
+    nonisolated static func summarySection(in markdown: String) -> String? {
         let lines = markdown.components(separatedBy: .newlines)
         let titles: Set<String> = ["单集小结", "本期小结", "演讲小结", "议题小结", "小结", "摘要", "核心结论", "大会总结"]
         for (index, line) in lines.enumerated() {

@@ -60,6 +60,7 @@ function sparkVisiblePage() {
         let partial = document.readyState === "loading";
         const omit = "head,script,noscript,style,template,iframe,object,embed,svg,canvas,video,audio,nav,aside,footer,menu,form,fieldset,label,input,textarea,select,option,button,output,dialog,[popover],[aria-modal=true],[contenteditable]:not([contenteditable=false]),[role=navigation],[role=banner],[role=contentinfo],[role=search],[role=form],[role=dialog],[role=alertdialog],[role=menu],[role=toolbar],[role=button],[role=textbox],mp-common-profile";
         const noise = /(?:^|[\s_-])(?:nav(?:bar|igation)?|menu|breadcrumb[s]?|sidebar|toolbar|share|sharing|related|recommendations?|comments?|advert(?:isement)?|ads?|promo|cookie|login|log-in|signin|sign-in|auth|password|credentials?|paywall|subscribe|popup|modal|overlay|dialog|captcha|sr-only|visually-hidden|screen-reader-text|hidden|teaser|excerpt|summary-card)(?:$|[\s_-])/i;
+        const closed = /(?:^|[\s_-])(?:login|log-in|signin|sign-in|password|paywall|captcha)(?:$|[\s_-])/i;
         const layout = new WeakMap();
         // Check all ancestors, including those above an article or a selected range.
         // Document scrolling is allowed. CSS-clipped or masked text is not.
@@ -76,16 +77,23 @@ function sparkVisiblePage() {
                 s.clipPath && s.clipPath !== "none" || /blur\(|opacity\(0(?:%|\.0+)?\)/.test(s.filter) ||
                 s.webkitMaskImage && s.webkitMaskImage !== "none" ||
                 s.webkitTextSecurity && s.webkitTextSecurity !== "none") return false;
-            const clips = parent ? layout.get(parent).clips : [];
+            let clips = parent ? layout.get(parent).clips : [];
             const x = /hidden|clip/.test(s.overflowX), y = /hidden|clip/.test(s.overflowY);
-            const box = (x || y) && e !== document.body && e !== document.documentElement ? e.getBoundingClientRect() : null;
+            const inPage = e !== document.body && e !== document.documentElement;
+            const box = (x || y) && inPage ? e.getBoundingClientRect() : null;
+            // What runs past the side of a box that scrolls, such as a long line of code, can be read there.
+            const scrolls = inPage && /auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth;
+            if (scrolls) clips = clips.map(c => ({...c, x: false}));
             layout.set(e, {s, fixed: s.position === "fixed" || !!layout.get(parent)?.fixed,
-                clips: box ? clips.concat({box, x, y}) : clips});
+                scrolls: scrolls || !!layout.get(parent)?.scrolls, clips: box ? clips.concat({box, x, y}) : clips});
             return true;
         }
         function excluded(e) {
             const names = (e.id + " " + e.className).replace(/\boverflow-(?:[xy]-)?hidden\b/g, "");
-            return e.matches(omit) || noise.test(names) ||
+            // The classes of the page itself tell what it can do, such as WeChat's "comment_feature",
+            // not that all of it is a comment. Only a closed page is told by them.
+            const page = e === document.body || e === document.documentElement;
+            return e.matches(omit) || (page ? closed : noise).test(names) ||
                 e.matches(".site-header,.siteHeader,.topbar,.navbar,.user-info,.account-info,.loginBox,.loginModal,.loginPanel,.payWall,.cookie-banner,[autocomplete]");
         }
         function allowed(e) {
@@ -96,7 +104,7 @@ function sparkVisiblePage() {
         }
         function painted(node, start, end) {
             const text = node.nodeType === 3, e = text ? node.parentElement : node;
-            const {s, clips, fixed} = layout.get(e);
+            const {s, clips, fixed, scrolls} = layout.get(e);
             if (text && (parseFloat(s.fontSize) === 0 || [s.color, s.webkitTextFillColor].some(c =>
                 c === "transparent" || /rgba\([^)]*,\s*0\)$/.test(c)))) return false;
             const item = text ? document.createRange() : node;
@@ -104,9 +112,9 @@ function sparkVisiblePage() {
             const rects = item.getClientRects();
             if (!rects.length) return false;
             for (const r of rects) {
-                if (r.width <= 0 || r.height <= 0 || r.right + window.scrollX <= 0 || r.bottom + window.scrollY <= 0) return false;
+                if (r.width <= 0 || r.height <= 0 || !scrolls && r.right + window.scrollX <= 0 || r.bottom + window.scrollY <= 0) return false;
                 if (fixed && (r.left >= innerWidth || r.top >= innerHeight || r.right <= 0 || r.bottom <= 0)) return false;
-                if (!fixed && (r.left >= Math.max(innerWidth, document.documentElement.scrollWidth) ||
+                if (!fixed && (!scrolls && r.left >= Math.max(innerWidth, document.documentElement.scrollWidth) ||
                     r.top >= Math.max(innerHeight, document.documentElement.scrollHeight))) return false;
                 if (!text && r.width <= 2 && r.height <= 2) return false;
                 for (const {box, x, y} of clips) {
@@ -186,7 +194,11 @@ function sparkVisiblePage() {
         }
         const heading = fact("#activity-name,#js_title,h1,.article-title,.rich_media_title", 500);
         if (blocked.test(heading) || gate.test(heading)) return fallback();
-        const author = fact('#js_name,[rel=author],[itemprop=author],.author,.byline', 200);
+        // WeChat draws the name of the account as a button, which the other rules leave out.
+        const account = page.hostname === "mp.weixin.qq.com" ? document.querySelector("a#js_name") : null;
+        let author = account && shown(account) ? clean(account.innerText) : "";
+        if (author.length > 200 || unsafeText(author)) author = "";
+        author ||= fact('#js_name,[rel=author],[itemprop=author],.author,.byline', 200);
         const published = fact('#publish_time,[itemprop=datePublished],.publish-time,.published,time', 80);
 
         // Keep image tokens out of inline formatting. Embed only after accepting the text.

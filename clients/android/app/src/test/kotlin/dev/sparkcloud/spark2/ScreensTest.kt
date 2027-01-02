@@ -2082,6 +2082,7 @@ let x = 1
         waitFor("全部资料")
         screen.onNodeWithText("会议").performScrollTo().performClick()
         waitFor("阅读大会总结", gone = true)
+        waitFor("推荐")
         screen.onNodeWithText("推荐").performScrollTo().performClick()
         waitFor("我的会议")
         screen.onNodeWithContentDescription("合成大会2026，3个议题").performClick()

@@ -650,7 +650,7 @@ enum LocalTasks {
                 var edited=old
                 edited.url=row.url
                 edited.format=row.format
-                edited.skipShorts=row.skipShorts ?? old.skipShorts
+                edited.skipShorts=old.skipShorts ?? row.skipShorts
                 edited.ignored=Subscription.mergeIgnored(row.ignored,keeping:old.ignored)
                 edited=edited.applyingChanges(from:old,to:old)
                 if restoredConference {

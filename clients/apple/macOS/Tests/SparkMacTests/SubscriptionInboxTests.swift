@@ -140,6 +140,37 @@ import enum SparkMobile.YouTubeList
         #expect(refresh.existing==1)
     }
 
+    // Not only of programmes; and turning it on takes the shorts that were only listed out of the choice.
+    @Test func aMeetingChannelSkipsShortVideosToo() async throws {
+        let loc=try LibraryLocation(WorkflowTests().root())
+        let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let shorts=FeedParser.Entry(title:"短视频",link:"https://www.youtube.com/shorts/V0000000001",key:"yt:video:V0000000001")
+        let long=FeedParser.Entry(title:"长",link:"https://youtu.be/V0000000003",key:"yt:video:V0000000003",duration:"600")
+        var skipping=feed
+        (skipping.kind,skipping.skipShorts)=("会议",true)
+        let found=try VideoRefresh(feed:skipping,entries:[shorts,long],previous:[],library:lib,index:EpisodeIndex(lib))
+        #expect(found.rows.map(\.id)==["V0000000003"])
+        let jobs=LibraryJobs(loc,defaults:nil)
+        jobs.subscriptions=[feed]
+        jobs.results[feed.id]=try VideoRefresh(feed:feed,entries:[shorts,long],previous:[],library:lib,index:EpisodeIndex(lib)).rows
+        jobs.skipShorts(feed.id,true)
+        #expect(jobs.subscriptions.first?.skipShorts==true && jobs.results[feed.id]?.map(\.id)==["V0000000003"])
+        jobs.skipShorts(feed.id,false)
+        #expect(jobs.subscriptions.first?.skipShorts==false)
+    }
+
+    // What the person chose here stays when the list of 1.0 is taken in again.
+    @Test(arguments:[true,false]) func anImportDoesNotUndoTheChoice(_ chosen:Bool) async throws {
+        let jobs=LibraryJobs(try LibraryLocation(WorkflowTests().root()),defaults:nil)
+        var old=feed
+        (old.imported,old.skipShorts)=(true,chosen)
+        jobs.subscriptions=[old]
+        var row=old
+        row.skipShorts = !chosen
+        jobs.mergeFeeds([row])
+        #expect(jobs.subscriptions.map(\.skipShorts)==[chosen])
+    }
+
     @Test func shortVideosSkipOrIncludeLocalExtractWithoutModel() async throws {
         let loc=try LibraryLocation(WorkflowTests().root())
         let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))

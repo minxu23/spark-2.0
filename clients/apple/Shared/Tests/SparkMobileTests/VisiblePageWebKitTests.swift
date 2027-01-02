@@ -28,6 +28,23 @@ import Testing
         #expect(saved.title == "题目")
     }
 
+    /// WeChat names features in the classes of the whole page, and lets long lines of code scroll.
+    @Test func wholeWeChatPage() async throws {
+        let long = String(repeating: "x", count: 120)
+        let view = try await show("""
+            <body class="wx_wap_page comment_feature discuss_tab"><div id="js_content" style="overflow:hidden">
+            <p>第一段正文。</p><pre style="overflow-x:auto"><code style="white-space:pre">\(long) LINE_END</code></pre>
+            <div class="comment_list">COMMENT_ONLY</div></div><a role="button" id="js_name">测试号</a>
+            """, at: address)
+        let page = try await VisiblePage.extract(from: view, expected: address)
+        #expect(page.kind == .article && page.text.contains("第一段正文") && page.text.contains("LINE_END"))
+        #expect(!page.text.contains("COMMENT_ONLY"))
+        #expect(page.facts.author == "测试号")
+        let url = URL(string: "https://reader.example.org/a")!
+        let closed = try await show("<body class='has-paywall'><article><p>开头一段，有足够多的文字和标点，只是很小的一部分。</p></article>", at: url)
+        #expect(try await VisiblePage.extract(from: closed, expected: url).kind == .link)
+    }
+
     @Test func previewsDoNotMasqueradeAsArticles() async throws {
         let url = URL(string: "https://reader.example.org/read?id=42&token=discard")!
         for prompt in ["<div class='login'>登录后继续阅读</div>", "<div class='subscribe'>订阅后阅读全文</div>",

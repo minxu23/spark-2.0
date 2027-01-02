@@ -29,8 +29,26 @@ import SparkCore
         var asked: Bool?
         /// Its tags were read. An earlier Spark knew nothing of them.
         var tagged: Bool?
+        /// Of a page that the service wrote about a programme, a meeting or a theme.
+        var summary: About?
+        /// The service put it away, and this phone keeps it because the person has put something into it.
+        var kept: String?
 
         mutating func forgetNotes() { (state, listed, asked, tagged) = (nil, nil, nil, nil) }
+    }
+
+    struct About: Codable, Sendable, Equatable {
+        let kind, category, source: String
+
+        /// The service names the summary of a programme by the programme, and that of a meeting by the meeting.
+        /// What the service itself says of a document, which it also does of one in its trash.
+        init(_ digest: DocumentContent.Digest) { (kind, category, source) = (digest.kind, digest.category, digest.source) }
+
+        init?(_ row: ShelfItem) {
+            guard row.overview == true else { return nil }
+            (category, source) = (row.category ?? "", row.source ?? "")
+            kind = row.title == source ? "show" : row.title == "大会总结：" + source ? "meeting" : "topic"
+        }
     }
 
     /// What a person did with an article, in a form that both sides can be compared in.
@@ -132,6 +150,10 @@ import SparkCore
     @ObservationIgnored private var isFlawed = false
     /// How many failed that way in this step without one in between that worked.
     @ObservationIgnored private var misses = 0
+    /// Summaries that the service replaced and whose successor is not on this phone yet.
+    @ObservationIgnored private var waiting = Set<String>()
+    /// The person's own list of the service, read anew once for the removals in hand.
+    @ObservationIgnored private var listedAnew: [ShelfItem]?
     /// What the person reads until that one.
     @ObservationIgnored private var delay: String?
     @ObservationIgnored private var retry: Task<Void, Never>?
@@ -553,6 +575,17 @@ import SparkCore
 
         let versions = try await client.versions(contents.pairs.values.map(\.remote))
         try check()
+        for id in contents.pairs.keys {
+            note(id) { pair in
+                if let row = rows[pair.remote] { pair.summary = About(row) }
+                // Taken out of the trash there again.
+                if versions[pair.remote] != nil { pair.kept = nil }
+            }
+        }
+        waiting = []
+        for (id, pair) in contents.pairs {
+            if let reason = pair.kept, let entry = try await library.entry(id), !entry.archived { keep(id, entry.title, reason) }
+        }
         try await followRemovals(versions, client, member)
         // A sharing may end by its date, which leaves the number as it is.
         for id in contents.pairs.keys { note(id) { pair in if let row = rows[pair.remote], row.rev == pair.rev, let shared = row.shared { pair.shared = shared } } }
@@ -589,6 +622,8 @@ import SparkCore
             try save()
             if place % 50 == 49, changed { await connection.session?.local?.refreshLists() }
         }
+        // A summary that a new one replaced was kept until the new one arrived.
+        if !waiting.isEmpty { try await followRemovals(versions, client, member, only: waiting) }
         progress = nil
         if changed { await connection.session?.local?.refreshLists() }
     }
@@ -606,12 +641,15 @@ import SparkCore
     }
 
     /// Articles that the service no longer lists lie in its trash, or it was set back to an older copy.
-    private func followRemovals(_ versions: [String: Int], _ client: ReadingClient, _ member: String) async throws {
-        let missing = contents.pairs.filter { versions[$0.value.remote] == nil && !$0.value.archived && !$0.value.gone }
+    private func followRemovals(_ versions: [String: Int], _ client: ReadingClient, _ member: String, only: Set<String>? = nil) async throws {
+        let missing = contents.pairs.filter {
+            versions[$0.value.remote] == nil && !$0.value.archived && !$0.value.gone && $0.value.kept == nil && only?.contains($0.key) != false
+        }
         guard !missing.isEmpty else { return }
         let trash = Dictionary(try await client.archived(by: member).map { ($0.id, $0) }) { first, _ in first }
         try check()
         misses = 0
+        listedAnew = nil
         for (id, pair) in inOrder(missing.sorted { $0.key < $1.key }, { $0.value.remote }) {
             do {
                 guard let there = trash[pair.remote] else {
@@ -619,7 +657,7 @@ import SparkCore
                     do { _ = try await client.content(pair.remote) } catch ReadingProblem.refused(404, _) { drop(id) }
                     continue
                 }
-                if try await !takeOut(id, there.rev) { try await bury(id, there.rev) }
+                if try await !takeOut(id, there.rev) { try await bury(id, there.rev, there.digest) }
                 worked(pair.remote)
             } catch LocalLibrary.Problem.missing {
                 hold(pair.remote, Self.incomplete)
@@ -644,8 +682,80 @@ import SparkCore
     /// Whether the service has this article.
     func holds(_ id: String) -> Bool { contents.pairs[id] != nil }
 
-    /// Follows the service into the trash.
-    private func bury(_ id: String, _ rev: Int) async throws {
+    /// Whether the service lists a successor of this summary that has not arrived here. It is asked again, because
+    /// the new one may have been written after the list of this round was made. The service writes the new one and
+    /// puts the old one away in one step, so one list that is read after the trash answers for all.
+    private func awaitsSuccessor(_ pair: Pair, _ about: About) async throws -> Bool {
+        guard let connection, about.kind != "topic" else { return false }
+        if listedAnew == nil {
+            var found = [ShelfItem](), after = "", cursors = Set<String>()
+            for _ in 0..<Self.pages {
+                let page = try await connection.client.shelf(after: after, filter: ShelfFilter(owned: .mine))
+                try check()
+                found += page.items.filter { $0.kind == .doc && $0.owner == connection.info.member && $0.overview == true }
+                guard let next = page.next, cursors.insert(next).inserted else { break }
+                after = next
+            }
+            listedAnew = found
+        }
+        for row in listedAnew ?? [] where row.id != pair.remote && About(row) == about {
+            guard let id = contents.pairs.first(where: { $0.value.remote == row.id })?.key,
+                  let entry = try await library.entry(id), !entry.archived else { return true }
+        }
+        return false
+    }
+
+    /// Whether another article of this phone points to this one. One that cannot be read says nothing.
+    private func isLinked(_ id: String, _ title: String, _ remote: String) async throws -> Bool {
+        let names = ["[[" + title + "]]", "[[" + title + "|", "[[" + title + "#"] + [id, remote].filter { $0.count >= 16 }
+        for other in try await library.all() where other.id != id && !other.archived {
+            if other.sources?.contains(id) == true { return true }
+            if let body = try? await library.whole(other.id)?.body, names.contains(where: body.contains) { return true }
+        }
+        return false
+    }
+
+    /// What the person has put into a summary. Nil where there is nothing; asked as the last thing before it goes.
+    private func holding(_ id: String, _ pair: Pair, _ here: ReadingStore, _ whole: LocalLibrary.Whole?) -> String? {
+        var records = [here.record(.init(kind: .doc, id: id))]
+        // What was marked while it was read from the service, and has not gone there yet.
+        if let there = connection?.store { records.append(there.record(.init(kind: .doc, id: pair.remote))) }
+        if let state = pair.state, state.starred || state.later || !state.reflection.isEmpty || !state.notes.isEmpty || state.tags?.isEmpty == false {
+            return "你在上面做过标记"
+        }
+        if records.contains(where: { !$0.highlights.isEmpty || !$0.reflection.isEmpty || $0.starred?.value == true || $0.later?.value == true || !$0.tags.isEmpty }) {
+            return "上面有划线、批注、星标、稍后读、读后感或标签"
+        }
+        if let whole, whole.digest != pair.digest { return "你改过正文" }
+        return nil
+    }
+
+    private func keep(_ id: String, _ title: String, _ reason: String) {
+        unread.append(Held(id: id, title: title, reason: .refused("服务上已经换掉或移走了这份总结。因为" + reason + "，它留在这台设备上，要不要删请你决定。"), rev: 0))
+    }
+
+    /// Follows the service into the trash. False when a summary has to wait: for its successor, or until the marks
+    /// on it can be read.
+    @discardableResult private func bury(_ id: String, _ rev: Int, _ digest: DocumentContent.Digest? = nil) async throws -> Bool {
+        if let digest { note(id) { $0.summary = About(digest) } }
+        if let pair = contents.pairs[id], let about = pair.summary, let entry = try await library.entry(id), !entry.archived {
+            if try await awaitsSuccessor(pair, about) {
+                waiting.insert(id)
+                return false
+            }
+            let linked = try await isLinked(id, entry.title, pair.remote), whole = try await library.whole(id)
+            try check()
+            // An unreadable record looks like one without marks.
+            guard let local = connection?.session?.local, local.store.problem == nil else {
+                waiting.insert(id)
+                return false
+            }
+            if let reason = linked ? "别的条目链接着它" : holding(id, pair, local.store, whole) {
+                note(id) { $0.kept = reason }
+                keep(id, entry.title, reason)
+                return true
+            }
+        }
         if let pair = contents.pairs[id], let entry = try await library.entry(id), !entry.archived, isOurs(entry) {
             let own = try await library.whole(id)
             try await library.bury(id, since: pair.digest, copy: Self.copied(entry.title))
@@ -656,6 +766,7 @@ import SparkCore
             again = true
         }
         note(id) { ($0.archived, $0.rev, $0.shared) = (true, rev, false) }
+        return true
     }
 
     /// What the service sent, read away from the screen.
@@ -704,6 +815,8 @@ import SparkCore
             var pair = contents.pairs[id] ?? Pair(remote: remote, rev: content.rev, local: local, digest: there.digest, fileDigest: there.fileDigest, title: content.title)
             (pair.rev, pair.local, pair.shared, pair.archived, pair.gone, pair.unsure) = (content.rev, local, content.shared == true, false, false, false)
             (pair.digest, pair.title, pair.fileDigest) = (there.digest, content.title, there.fileDigest)
+            if let row { pair.summary = About(row) }
+            pair.kept = nil
             contents.pairs[id] = pair
             // Both sides know each other again, so a later text there that happens to be the same did not come from here.
             outgoing[id]?.isKnown = true
@@ -1174,7 +1287,8 @@ import SparkCore
         // It lies in the trash there. Nothing here says that it was ever the same, so a text of its own stays outside.
         let digest = LocalLibrary.digest(content.title, content.body ?? "")
         contents.pairs[entry.id] = Pair(remote: entry.id, rev: content.rev, local: entry.rev, digest: digest, fileDigest: Self.fileDigest(content), title: entry.title)
-        try await bury(entry.id, content.rev)
+        listedAnew = nil
+        try await bury(entry.id, content.rev, content.digest)
         try save()
         return nil
     }
@@ -1188,6 +1302,7 @@ import SparkCore
     private func update(_ entry: LocalLibrary.Entry, _ pair: Pair) async throws -> Bool {
         guard let connection else { return true }
         let id = entry.id
+        guard pair.kept == nil, !waiting.contains(id) else { return true }
         guard entry.rev != pair.local || entry.title != pair.title || entry.archived != pair.archived else { return true }
         guard let whole = try await library.whole(id) else { return true }
         if pair.unsure, !pair.archived {
@@ -1293,7 +1408,11 @@ import SparkCore
         try check()
         if content.archived {
             // It went into the trash there. When this phone was taking it out, only the number was old.
-            if pair.archived { note(id) { $0.rev = content.rev } } else if try await !takeOut(id, content.rev) { try await bury(id, content.rev) }
+            if pair.archived { note(id) { $0.rev = content.rev } }
+            else if try await !takeOut(id, content.rev) {
+                listedAnew = nil
+                if try await !bury(id, content.rev, content.digest) { return }
+            }
         } else if !pair.unsure, LocalLibrary.digest(content.title, content.body ?? "") == pair.digest, Self.fileDigest(content) == pair.fileDigest {
             note(id) { ($0.rev, $0.shared, $0.archived) = (content.rev, content.shared == true, false) }
         } else {
@@ -1325,7 +1444,7 @@ import SparkCore
             // Thousands without a change must not hold up the screen.
             if index > 0, index.isMultiple(of: 200) { await Task.yield(); try check() }
             // Highlights only fit the same text.
-            guard let pair = contents.pairs[id], !pair.archived, !pair.gone, let entry = entries[id], !entry.archived, isOurs(entry), entry.rev == pair.local else { continue }
+            guard let pair = contents.pairs[id], !pair.archived, !pair.gone, pair.kept == nil, let entry = entries[id], !entry.archived, isOurs(entry), entry.rev == pair.local else { continue }
             let own = ShelfItem.Key(kind: .doc, id: id), far = ShelfItem.Key(kind: .doc, id: pair.remote), row = rows[pair.remote]
             let base = pair.state ?? Personal(), listed = row.map { Listed(read: $0.read == true, starred: $0.starred == true, later: $0.later == true, notes: $0.notes ?? 0) }
             let account = connection.identity.file, foreign = here.record(own).foreign(to: account)

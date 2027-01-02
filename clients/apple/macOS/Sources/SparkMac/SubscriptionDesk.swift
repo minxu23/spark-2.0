@@ -252,6 +252,7 @@ private struct SubscriptionLine:View {
                 HStack {
                 if active {Text("刷新中").foregroundStyle(prefs.accent)}
                 else if let result=feed.result {Text(result).foregroundStyle(feed.failed==true ? Color.red:Theme.muted).help(result)}
+                if feed.isYouTube && feed.skipShorts==true {Text("跳过短视频").foregroundStyle(Theme.muted)}
                 Text(feed.url.host ?? "")
                     .font(.system(size:12)).foregroundStyle(Theme.muted).lineLimit(1)
                 }.font(.system(size:12)).lineLimit(1)
@@ -290,6 +291,9 @@ private struct SubscriptionLine:View {
                     }
                 }
                 if feed.kind=="信息" {Button("设置分组…",action:editGroup)}
+                if feed.isYouTube {
+                    Button(feed.skipShorts==true ? "✓ 跳过短视频":"跳过短视频") {jobs.skipShorts(feed.id,feed.skipShorts != true)}
+                }
                 if feed.supportsMedia {
                     Button(feed.download==true ? "关闭音频下载":"更新时下载音频"){toggle(\.download)}
                     Button("音频托管域名…"){hostDraft=feed.mediaHost ?? "";editingHost=true}
@@ -318,6 +322,16 @@ private struct SubscriptionLine:View {
             }.disabled(SubscriptionDesk.mediaHost(hostDraft)==nil)
         } message:{Text("音频和订阅地址不在同一个网站时填写，有多个就用逗号隔开。留空表示只从订阅地址所在的网站下载。")}
         .onHover{hover=$0}
+    }
+}
+
+extension LibraryJobs {
+    /// Shorts that were listed and not collected leave the choice at once. What is in the library stays.
+    func skipShorts(_ id:UUID,_ skips:Bool) {
+        guard let i=subscriptions.firstIndex(where:{$0.id==id}) else {return}
+        // An explicit no is kept, so that an import from 1.0 does not turn it on again.
+        subscriptions[i].skipShorts=skips
+        if skips,let rows=results[id] {results[id]=rows.filter{!($0.selectable && $0.short==true)}}
     }
 }
 

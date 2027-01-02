@@ -24,6 +24,12 @@ import SparkMobile
         let old = try rows()
         var rows = old
         for keys in change.remove.map({ Set($0.map(FeedKey.of)) }) { rows.removeAll { Self.isShared($0) && !keys.isDisjoint(with: $0.keys) } }
+        for choice in change.shorts ?? [] {
+            let keys = Set(choice.addresses.map(FeedKey.of))
+            for index in rows.indices where Self.isShared(rows[index]) && !keys.isDisjoint(with: rows[index].keys) {
+                rows[index].skipShorts = choice.skips
+            }
+        }
         var known = change.add.isEmpty ? [] : rows.reduce(into: Set<String>()) { $0.formUnion($1.keys) }
         for new in change.add {
             let keys = new.addresses.map(FeedKey.of)
