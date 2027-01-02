@@ -38,6 +38,8 @@ internal class FakeMac : Transport {
     var preparingOnChange = false
     var missingState: String? = null
     var loseNextChangeReply = false
+    var episodeReply: MacShare.Done? = null
+    var onNote: (suspend (MacShare.Note) -> MacShare.Noted)? = null
     var down = false
     var awaitingApproval = false
     var ended = false
@@ -118,6 +120,7 @@ internal class FakeMac : Transport {
                 }
                 val change = MacShare.format.decodeFromString<MacShare.Change>(message.body)
                 changes += change
+                if (!change.isTrash) episodeReply?.let { return reply(it) }
                 val present = made(change.id)
                 if (keepsBoth && present != null && present.text != change.base) {
                     if (!change.isTrash) beside += change.body
@@ -134,7 +137,7 @@ internal class FakeMac : Transport {
             "note" -> {
                 val note = MacShare.format.decodeFromString<MacShare.Note>(message.body)
                 notes += note
-                reply(MacShare.Noted())
+                reply(onNote?.invoke(note) ?: MacShare.Noted())
             }
             "feeds" -> feeds?.let { all ->
                 val change = MacShare.format.decodeFromString<MacShare.FeedChange>(message.body)
@@ -651,6 +654,175 @@ class MacSyncTest {
         val created = mac.changes.single { it.id == own }
         assertEquals("", created.base)
         assertEquals("一段。\n", created.body)
+    }
+
+    private suspend fun MobileSession.markedEpisode(): String {
+        val feed = Feed("F", "合成节目", "播客", address = "https://feed.invalid/list", added = time, start = 0)
+        val item = FeedItem("手机标题", text = "这是一段可以划线的话。", video = "aaaaaaaaaaa", audio = "https://audio.invalid/one")
+        val id = library!!.take(item, feed, time)!!
+        val mark = Highlight("11111111-aaaa-bbbb-cccc-222222222222", ReadingSection.BODY, 0, 0, 2,
+                             PassageSeal.of(item.text.points(), 2, 6), "一段可以", "记下", time, time)
+        openLibrary()!!.store.change(key(id)) { it.copy(starred = LocalFlag(true), highlights = listOf(mark), read = LocalFlag(true)) }
+        this@MacSyncTest.mac.articles["mac-a"] = FakeMac.Article(item.text)
+        return id
+    }
+
+    @Test fun anEpisodeWaitsForItsMarksAcrossRestartAndOnlyTrashesThePhoneCopy() = runTest {
+        val first = phone()
+        val id = first.markedEpisode()
+        mac.episodeReply = MacShare.Done("passed", "mac-a", true)
+        mac.onNote = { throw ReadingProblem(Kind.LOST) }
+        sync(first)
+        assertEquals(false, first.library!!.entry(id)!!.archived)
+        val change = mac.changes.single()
+        assertEquals("aaaaaaaaaaa", change.video)
+        assertEquals("https://audio.invalid/one", change.audio)
+        val sent = mac.notes.single()
+        assertEquals(id, sent.id)
+        assertEquals(true, sent.starred)
+        assertEquals("记下", sent.added.single().note)
+
+        mac.onNote = null
+        val after = phone()
+        sync(after)
+        assertEquals(listOf(sent.request, sent.request), mac.notes.map { it.request })
+        val library = after.library!!
+        assertEquals(id, library.trash().single().id)
+        assertEquals(true, after.store.record(key("mac-a")).read?.value)
+        sync(after)
+        library.setArchived(id, false)
+        sync(after)
+        assertEquals(false, library.entry(id)!!.archived)
+        assertEquals("记下", after.store.record(key(id)).highlights.single().note)
+        assertEquals(1, mac.changes.size)
+        assertEquals(setOf("mac-a"), mac.articles.keys)
+    }
+
+    @Test fun aMissedMarkKeepsTheEpisode() = runTest {
+        val session = phone()
+        val id = session.markedEpisode()
+        mac.episodeReply = MacShare.Done("passed", "mac-a", true)
+        mac.onNote = { MacShare.Noted(listOf(it.added.single().key)) }
+        repeat(2) { sync(session) }
+        assertEquals(false, session.library!!.entry(id)!!.archived)
+        assertEquals(1, mac.notes.size)
+        assertEquals(1, mac.changes.size)
+        assertEquals(id, session.mac!!.state.value.unsent.single().id)
+    }
+
+    @Test fun aShorterEpisodeOnTheMacKeepsThePhoneCopy() = runTest {
+        val session = phone()
+        val id = session.markedEpisode()
+        mac.episodeReply = MacShare.Done("passed", "mac-a", false)
+        repeat(2) { sync(session) }
+        assertEquals(false, session.library!!.entry(id)!!.archived)
+        assertTrue(mac.notes.isEmpty())
+        assertEquals(1, mac.changes.size)
+    }
+
+    @Test fun anEpisodeSavedAsANewArticleStaysOnThePhone() = runTest {
+        val session = phone()
+        val original = session.markedEpisode()
+        val library = session.library!!
+        val copy = library.duplicate(original, "另存的节目", "自己写的正文")
+        mac.episodeReply = MacShare.Done("passed", "mac-a", true)
+        repeat(2) { sync(session) }
+        assertTrue(mac.changes.any { it.id == copy })
+        assertEquals(false, library.entry(copy)!!.archived)
+        assertEquals(true, library.entry(original)!!.archived)
+    }
+
+    @Test fun aSharedEpisodeKeepsRemarksAndSharedTextButHandsOverABareLink() = runTest {
+        val session = phone()
+        val library = session.library!!
+        val remark = library.collect(Clip("附言", "https://example.invalid/a", remark = "自己的附言"))
+        val shared = library.collect(Clip("分享", "https://example.invalid/b", text = "分享时写的话"))
+        val bare = library.collect(Clip("链接", "https://example.invalid/c"))
+        library.missed(remark, "离线")
+        library.missed(bare, "离线")
+        library.finish(bare, "整理摘要", "摘要", "合成模型")
+        mac.articles["mac-a"] = FakeMac.Article("节目正文")
+        mac.episodeReply = MacShare.Done("passed", "mac-a", true)
+        repeat(2) { sync(session) }
+        assertEquals(setOf(remark, shared, bare), mac.changes.map { it.id }.toSet())
+        assertEquals(false, library.entry(remark)!!.archived)
+        assertEquals(false, library.entry(shared)!!.archived)
+        assertEquals(true, library.entry(bare)!!.archived)
+    }
+
+    @Test fun handoffKeepsMacProgressAndNewerReadingTimes() = runTest {
+        val session = phone()
+        val id = session.markedEpisode()
+        val same = key("mac-a")
+        session.store.change(same) {
+            it.copy(read = LocalFlag(true), moved = time, part = 0.8f, stayed = time,
+                    personalReading = MacShare.Reading(0.2, (time - 2) * 1000))
+        }
+        val reading = MacShare.Reading(0.5, (time - 1) * 1000)
+        session.store.change(key(id)) { it.copy(read = null, moved = time - 1, part = 0.5f, personalReading = reading) }
+        mac.episodeReply = MacShare.Done("passed", "mac-a", true)
+        sync(session)
+        val merged = session.store.record(same)
+        assertEquals(true, merged.read?.value)
+        assertEquals(time, merged.moved)
+        assertEquals(time, merged.stayed)
+        assertEquals(0.8f, merged.part)
+        assertEquals(MacShare.Reading(0.2, (time - 2) * 1000), merged.personalReading)
+        assertEquals(false, merged.pendingReading)
+    }
+
+    @Test fun anInterruptedHandoffRetriesWithTheCurrentReadingRecord() = runTest {
+        val first = phone()
+        val id = first.markedEpisode()
+        mac.episodeReply = MacShare.Done("passed", "mac-a", true)
+        mac.onNote = { throw ReadingProblem(Kind.LOST) }
+        sync(first)
+        first.store.change(key(id)) { it.copy(moved = time, part = 0.4f) }
+        first.store.flush()
+        val after = phone()
+        mac.onNote = {
+            after.store.change(key(id)) { it.copy(reflection = "发送时新写的想法") }
+            MacShare.Noted()
+        }
+        sync(after)
+        val library = after.library!!
+        assertEquals(false, library.entry(id)!!.archived)
+        assertEquals(2, mac.notes.size)
+        val macPart = after.store.record(key("mac-a")).part
+        mac.onNote = null
+        sync(after)
+        assertEquals("发送时新写的想法", mac.notes.last().reflection?.new)
+        assertTrue(mac.notes.last().added.isEmpty())
+        assertEquals(time, after.store.record(key("mac-a")).moved)
+        assertEquals(macPart, after.store.record(key("mac-a")).part)
+        assertEquals(true, library.entry(id)!!.archived)
+        assertEquals(1, mac.changes.size)
+    }
+
+    @Test fun anOlderMacPassingOnAnEpisodeDoesNotStartAHandoff() = runTest {
+        val session = phone()
+        val id = session.markedEpisode()
+        mac.episodeReply = MacShare.Done("passed")
+        sync(session)
+        assertEquals(id, session.mac!!.state.value.unsent.single().id)
+        sync(session)
+        assertEquals(false, session.library!!.entry(id)!!.archived)
+        assertTrue(mac.notes.isEmpty())
+        assertEquals(1, mac.changes.size)
+    }
+
+    @Test fun anEditDuringTheNoteKeepsThePhoneCopy() = runTest {
+        val session = phone()
+        val id = session.markedEpisode()
+        val library = session.library!!
+        mac.episodeReply = MacShare.Done("passed", "mac-a", true)
+        mac.onNote = {
+            library.save(id, 1, "改过的标题", "新写的内容")
+            MacShare.Noted()
+        }
+        sync(session)
+        assertEquals("改过的标题", library.entry(id)!!.title)
+        assertEquals(false, library.entry(id)!!.archived)
     }
 
     @Test fun whatIsDoneOnThePhoneGoesToTheMac() = runTest {
