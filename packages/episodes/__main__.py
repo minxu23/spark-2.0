@@ -145,7 +145,7 @@ def digests(task):
     if not choice:
         raise Failure("model_unavailable")
     return digest.write(
-        task["prompts"], task["checks"], lambda prompt, limit: models.complete(choice, prompt, limit, wait=900),
+        task["prompts"], task["checks"], lambda prompt, limit: models.complete(choice, prompt, limit, wait=900, once=True),
         "\n".join((choice["provider"], choice.get("base", ""), choice["model"])), 16000,
         saved=task.get("steps"), keep=lambda key, value: say(step=key, value=value), progress=progress)
 

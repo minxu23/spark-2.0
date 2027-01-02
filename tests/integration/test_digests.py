@@ -1,6 +1,7 @@
 """大会总结, 节目总结 and 专题汇总 by the member's own model. Every text and answer here is made up."""
 import json
 import unittest
+from unittest import mock
 
 from packages.episodes import digest as writer
 from packages.episodes.captions import Failure
@@ -144,11 +145,20 @@ class Digests(Server):
         self.put("第三期", "发布: 2026-03-01\n\n" + note("第三期一句话", "第三期的要点"))
         offer = self.plan()
         self.assertEqual((offer["update"], offer["sent"], offer["replaces"]), (True, 1, True))
+        made = self.call(self.alice, "reader", kind="doc", id=first)["rev"]
         self.start()
         sent = self.step()["prompts"][0]
         self.assertIn("原总结", sent)
         self.assertNotIn("第一期的要点", sent)
-        self.assertEqual([page["id"] for page in self.view()["pages"]], [first])
+        page, = self.view()["pages"]
+        self.assertNotEqual(page["id"], first)
+        # The replaced one is in the trash with its words, and counts as untouched when it is taken back.
+        self.call(self.alice, "restore", id=first, rev=made + 1)
+        self.assertIn("依据 2 期", self.body(first))
+        self.assertEqual(len(self.view()["pages"]), 2)
+        self.refused("nothing_new", self.alice, "digest_plan", category="播客", source=SHOW, kind="show")
+        self.call(self.alice, "archive", id=first, rev=self.call(self.alice, "reader", kind="doc", id=first)["rev"])
+        first = page["id"]
         self.assertEqual(self.call(self.alice, "read", id=first)["title"], SHOW)
         # Once the member has changed the page, no second one is made beside it: they decide first.
         rev = self.call(self.alice, "reader", kind="doc", id=first)["rev"]
@@ -217,6 +227,60 @@ class Digests(Server):
         self.assertEqual(writer.write(["p"], ["show"], lambda prompt, limit: next(replies), "m", 1)["answers"], [OVERVIEW])
         with self.assertRaises(Failure):
             writer.write(["p"], ["overview"], lambda prompt, limit: '{"overview": 1', "m", 1)
+
+    def test_nothing_the_member_wrote_is_sent(self):
+        text = unannotated = digests.unannotated(
+            "## 本期要点\n\n- 要点^[外层 [内层] 尾巴]甲\n- 备注：私话一\n\n## 我的笔记\n\n私话二\n\n### 小节\n\n私话三\n\n## 整理稿\n\n正文")
+        self.assertNotIn("私话", text)
+        self.assertNotIn("尾巴", unannotated)
+        self.assertIn("要点甲", text)
+        self.assertIn("正文", text)
+
+    def test_the_paid_call_is_sent_once(self):
+        from packages.episodes import __main__ as stages
+        seen = []
+        with mock.patch.object(stages.models, "complete", lambda choice, prompt, limit, **more: seen.append(more) or OVERVIEW):
+            stages.digests(dict(model=dict(provider="anthropic", model="m"), prompts=["p"], checks=["show"]))
+        self.assertTrue(seen[0]["once"])
+
+    def test_an_answer_that_makes_no_page_is_not_kept(self):
+        for number in (1, 2):
+            self.put(f"议题{number}", note("一句话", "要点"), category="会议", source="示例大会")
+        where = dict(category="会议", source="示例大会", kind="meeting")
+        self.start(**where)
+
+        def run(task, note):
+            for number, answer in enumerate(('{"overview": [], "trends": []}', '{"talks": [], "themes": []}')):
+                note(dict(step=str(number) * 64, value=answer))
+            return dict(answers=['{"overview": [], "trends": []}', '{"talks": [], "themes": []}'])
+        self.assertTrue(digests.step(self.space, Worker(digest=run)))
+        self.assertEqual(self.view(category="会议", source="示例大会")["tasks"][0]["error"], "model_answer")
+        self.assertEqual(self.steps(), 0)
+        self.start(**where)
+        self.assertEqual(self.step()["steps"], {})
+
+    def test_steps_go_with_their_task_and_a_rewrite_is_its_own_task(self):
+        self.episodes()
+        key = self.start()["id"]
+        with self.space.transaction() as c:
+            c.execute("INSERT INTO digest_steps VALUES(?,?,?)", (key, "a" * 64, "x"))
+        self.assertNotEqual(self.start(full=True)["id"], key)
+        self.call(self.alice, "digest_cancel", id=key)
+        self.assertEqual(self.steps(), 0)
+
+    def test_summaries_and_articles_take_turns(self):
+        from packages.foundation import articles
+        order = []
+        with mock.patch.object(digests, "step", lambda *a: order.append("digest") or True), \
+                mock.patch.object(articles, "step", lambda *a: order.append("article") or True):
+            for _ in range(8):
+                self.space.step(Worker(), "summarize")
+        self.assertIn("article", order)
+        self.assertIn("digest", order)
+
+    def steps(self):
+        with self.space.transaction() as c:
+            return c.execute("SELECT count(*) FROM digest_steps").fetchone()[0]
 
     def test_guests_see_nothing(self):
         guest = self.space.call("join", self.space.call("invite", "owner-token-" + "x" * 32, {"role": "guest"})["invitation"], {})["token"]
