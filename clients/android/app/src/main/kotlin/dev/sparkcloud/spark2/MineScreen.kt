@@ -95,7 +95,7 @@ private fun AllSettings(session: MobileSession, connection: Connection, place: P
         Meta("阅读进度、划线和笔记按资料库保存。清除本机记录前，请先导出需要保留的笔记。")
     }
     Group("关于 Spark") {
-        Line("版本", "${BuildConfig.VERSION_NAME} Beta ${BuildConfig.VERSION_CODE}")
+        Line("版本", BuildConfig.VERSION_NAME)
         Line("占用空间", size?.let { bytesText(it.bytes) }.orEmpty())
         Line("开源许可") { place.over = Place.Over.Licenses }
     }
