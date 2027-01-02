@@ -11,6 +11,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,8 @@ class Clip(
     val podcast: String? = null,
     val selection: Boolean = false,
     val studyPlaylist: Boolean = false,
+    /** Already in the page text, unlike files shared by the person. */
+    val placedPictures: Set<String> = emptySet(),
 ) {
     val linkOnly get() = !selection && address != null && text.isEmpty() && files.isEmpty() && podcast == null
     /** The text of the document. A page that was not read says so, so its link is never taken for the whole article. */
@@ -58,7 +61,7 @@ class Clip(
                 parts += "原网页：$address"
                 if (text.isEmpty() && files.isEmpty()) parts += LocalLibrary.PLACEHOLDER
             }
-            parts += files.map { "![[${it.name}]]" }
+            parts += files.filterNot { it.name in placedPictures }.map { "![[${it.name}]]" }
             return parts.joinToString("\n\n")
         }
 }
@@ -172,6 +175,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     class Trashed(val id: String, val title: String, val rev: Int, val updated: Long)
     class Content(val title: String, val body: String, val rev: Int)
 
+    internal val removedPictures = RemovedPictures(root)
     private val documents = File(root, "Documents")
     /** The research projects of this phone, which its pages ask for in the way of a service. */
     internal val studies = PhoneResearch(File(root, PhoneResearch.FOLDER), clock)
@@ -342,7 +346,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         if (clip.files.sumOf { it.data.size.toLong() } + clip.text.length > MOST_BYTES) throw Problem(Problem.Kind.TOO_LARGE)
         if (clip.address == null && clip.files.isEmpty() && !SparkText.hasVisibleText(clip.text)) throw Problem(Problem.Kind.EMPTY)
         val names = safeNames(clip.files.map { it.name })
-        val named = Clip(clip.title, clip.address, clip.text, clip.remark, clip.files.zip(names) { file, name -> NamedFile(name, file.data) }, clip.id, clip.isGuess, selection = clip.selection)
+        val named = Clip(clip.title, clip.address, clip.text, clip.remark, clip.files.zip(names) { file, name -> NamedFile(name, file.data) }, clip.id, clip.isGuess, selection = clip.selection, placedPictures = clip.placedPictures)
         return work {
             if (original != null) {
                 val old = entries[original.id]
@@ -372,7 +376,6 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             val title = clip.title.trim().firstPoints(TITLE_LIMIT)
             val words = if (keepBody && names == clip.files.map { it.name }) clip.text else named.body
             val mark = digest(title, words)
-            val body = if (paper == null) words else words + "\n\n" + UNREAD
             var id = clip.id
             entries[id]?.let { known ->
                 if (known.collected == mark) return@work id
@@ -380,12 +383,16 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                 id = name(id + mark)
                 if (id in entries) return@work id
             }
+            val attachments = named.files.map(::attached)
+            val unwanted = if (clip.placedPictures.isEmpty()) emptySet() else removedPictures.known()
+            val dropped = attachments.filter { it.name in clip.placedPictures && it.digest in unwanted }.map { it.name }.toSet()
+            val body = if (paper == null) PictureRemoval.without(dropped, words) else words + "\n\n" + UNREAD
             create(Entry(id = id, title = title, rev = 1, created = clock(), updated = clock(),
                          // The words of a video are not on its page.
                          category = if (podcast != null) "播客" else if (paper != null) Paper.CATEGORY else if (clip.address == null) "随手记" else "剪藏",
                          source = podcast ?: clip.address?.let(WebAddress::host).orEmpty().take(200), singleEpisode = podcast != null, studyPlaylist = podcast != null && clip.studyPlaylist,
-                         summary = excerpt(body), files = named.files.map(::attached), page = (paper?.let { "file:$it" } ?: clip.address?.takeIf { clip.text.isEmpty() && clip.files.isEmpty() && WebAddress.video(it) == null })?.let { Entry.Page(it, guess = title.takeIf { clip.isGuess }) },
-                         link = clip.address, collected = mark, excerptOnly = !keepBody && (clip.selection || clip.files.isNotEmpty() && clip.text.isEmpty())), body, named.files.map { it.data })
+                         summary = excerpt(body), files = attachments.filterNot { it.name in dropped }, page = (paper?.let { "file:$it" } ?: clip.address?.takeIf { clip.text.isEmpty() && clip.files.isEmpty() && WebAddress.video(it) == null })?.let { Entry.Page(it, guess = title.takeIf { clip.isGuess }) },
+                         link = clip.address, collected = mark, excerptOnly = !keepBody && (clip.selection || clip.files.isNotEmpty() && clip.text.isEmpty())), body, named.files.filterNot { it.name in dropped }.map { it.data })
             id
         }
     }
@@ -438,14 +445,15 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val id = "feed-" + FeedItem.stamp(of.id + "\n" + item.stamp)
         val link = item.link.ifEmpty { null }
         val title = item.title.firstPoints(TITLE_LIMIT)
+        val text = removedPictures.unwelcome(item.text)
         val page = link?.takeIf { !item.isWhole }
         // Many shows name themselves as the author.
         val facts = ArticleFacts(item.author.takeIf { it.isNotEmpty() && it != of.title }, item.published, item.seconds.takeIf { it > 0 })
-        val begin = if (page == null) "" else excerpt(item.text)
-        val given = item.text.takeIf { page != null && it.length > begin.length }
-        val body = listOf(facts.line, if (begin.isEmpty()) "" else "> $begin", link?.let { "原网页：$it" }.orEmpty(), if (page == null) item.text else PLACEHOLDER)
+        val begin = if (page == null) "" else excerpt(text)
+        val given = text.takeIf { page != null && it.length > begin.length }
+        val body = listOf(facts.line, if (begin.isEmpty()) "" else "> $begin", link?.let { "原网页：$it" }.orEmpty(), if (page == null) text else PLACEHOLDER)
             .filter { it.isNotEmpty() }.joinToString("\n\n")
-        create(Entry(id = id, title = title, rev = 1, created = clock(), updated = at, category = of.kind, source = of.title, summary = excerpt(item.text),
+        create(Entry(id = id, title = title, rev = 1, created = clock(), updated = at, category = of.kind, source = of.title, summary = excerpt(text),
                      page = page?.let { Entry.Page(it) }, link = link, author = facts.author, published = item.published, feed = of.id, seconds = facts.seconds,
                      audio = item.audio.ifEmpty { null }, video = item.video.ifEmpty { null }, transcript = item.transcript.ifEmpty { null },
                      from = of.places, hasGiven = given != null), body, emptyList(), listOfNotNull(given?.let { GIVEN to it.toByteArray() }).toMap())
@@ -556,8 +564,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val isPlain = entry.title.isEmpty() || entry.title == page.address || entry.title == WebAddress.host(page.address) || entry.title == WebAddress.linkTitle(page.address) || entry.title == page.guess ||
             file(page.address)?.let { entry.title in listOf(it, Paper.titleOfFile(it), it.dropLast(4)) } == true
         val name = if (isPlain && SparkText.hasVisibleText(title)) title.trim().firstPoints(TITLE_LIMIT) else entry.title
-        val more = add(files, id)
-        var body = old.replaceRange(place, place + missing.length, text)
+        val unwanted = if (files.isEmpty()) null else removedPictures.known()
+        val dropped = files.filter { !unwanted.isNullOrEmpty() && fingerprint(it.data) in unwanted }.map { it.name }.toSet()
+        val more = add(files.filterNot { it.name in dropped }, id)
+        val cleaned = removedPictures.unwelcome(PictureRemoval.without(dropped, text), unwanted)
+        var body = old.replaceRange(place, place + missing.length, cleaned)
         // What is known already stands there.
         val line = ArticleFacts(facts.author.takeIf { entry.author == null }, facts.published.takeIf { entry.published == null }).line
         // What the person wrote beside the link is not lost with the title.
@@ -634,6 +645,50 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             }.rev
             else -> replace(entry, clean, body) { it.copy(isEdited = true) }.rev
         }
+    }
+
+    internal class RemovedPicture(val id: String, val before: String, val after: String, val file: IndexedValue<Entry.Attached>?, val recorded: List<String>)
+
+    private val heldBack = mutableMapOf<String, Long>()
+
+    internal suspend fun isHeldBack(id: String) = lock.withLock { heldBack[id]?.let { it > System.nanoTime() } == true }
+
+    internal suspend fun letGo(id: String) = lock.withLock { heldBack.remove(id) }
+
+    internal suspend fun removePicture(id: String, source: String): RemovedPicture? = work {
+        val entry = entries[id]?.takeUnless { it.archived } ?: return@work null
+        val before = text(entry)
+        val after = PictureRemoval.removing(source, before) ?: return@work null
+        val name = ArticleBlock.attachment(source)
+        val picture = entry.files.withIndex().firstOrNull { it.value.name == name }
+        // A plain link can still open the attachment. Leave the bytes in place for undo.
+        val gone = picture?.takeUnless { (_, file) ->
+            // A literal percent sign elsewhere in the article is not part of an encoded name.
+            val decoded = after.replace(Regex("(?:%[0-9A-Fa-f]{2})+")) { ArticleBlock.percentDecoded(it.value) }
+            after.contains(file.name, ignoreCase = true) || decoded.contains(file.name, ignoreCase = true)
+        }
+        replace(entry, entry.title, after) {
+            it.copy(updated = entry.updated, summary = entry.summary, isEdited = true,
+                    files = if (gone == null) entry.files else entry.files - gone.value)
+        }
+        heldBack[id] = System.nanoTime() + TimeUnit.SECONDS.toNanos(35)
+        val address = PictureRemoval.plain(source).takeIf { it.startsWith("http") }
+        RemovedPicture(id, before, after, gone, removedPictures.add(picture?.value?.digest, address))
+    }
+
+    internal suspend fun restorePicture(removed: RemovedPicture): Boolean = work {
+        heldBack.remove(removed.id)
+        val entry = entries[removed.id]?.takeUnless { it.archived } ?: return@work false
+        if (text(entry) != removed.after) return@work false
+        val files = entry.files.toMutableList()
+        removed.file?.let { (index, file) ->
+            if (files.none { it.name == file.name }) files.add(index.coerceAtMost(files.size), file)
+        }
+        replace(entry, entry.title, removed.before) {
+            it.copy(updated = entry.updated, summary = entry.summary, isEdited = true, files = files)
+        }
+        removedPictures.remove(removed.recorded)
+        true
     }
 
     suspend fun setArchived(id: String, archived: Boolean) = work {

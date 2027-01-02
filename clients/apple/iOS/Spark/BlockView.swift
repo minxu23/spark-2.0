@@ -228,6 +228,12 @@ private struct PictureView: View {
                     .accessibilityLabel("正在读取图片")
             }
         }
+        // Holding a picture takes it out, such as an advertisement that was collected with the article.
+        .contextMenu {
+            if page.canRemovePictures {
+                Button("删除这张图片", systemImage: "trash", role: .destructive) { Task { await page.removePicture(source) } }
+            }
+        }
         .task(id: page.pictures) {
             guard page.pictures == .ready, picture == nil, let data else { return }
             let decoded = await Task.detached { decodePicture(data, pixels: 2400) }.value

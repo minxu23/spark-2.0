@@ -25,6 +25,7 @@ import SparkMobile
     private let tools: Tools
     /// A list is read once for the many episodes that are chosen from it.
     private var lists = [URL: (read: Date, entries: [FeedParser.Entry])]()
+    private var last: LocalLibrary?
 
     init(defaults: UserDefaults, tools: Tools = Tools()) { (self.defaults, self.tools) = (defaults, tools) }
 
@@ -43,16 +44,12 @@ import SparkMobile
 
     func perform(_ item: BatchTask.Item, _ action: BatchTask.Action, _ location: LibraryLocation) async -> PersonalBatches.Outcome {
         // A window that shows this library and is at work goes first.
-        guard ServiceExit.jobs.allObjects.allSatisfy({ $0.service.location != location || !$0.busy }) else { return .later("Mac 正在收录或整理。") }
+        guard ServiceExit.jobs.allObjects.allSatisfy({ $0.service.location != location || !$0.busy }) else { return .busy }
         guard let url = URL(string: item.link) else { return .failed("链接无法读取。") }
         let jobs = LibraryJobs(location, defaults: defaults)
-        guard jobs.accepts(location) else { return .later("资料库现在打不开。") }
-        let folder = open(location.folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
-        guard folder >= 0 else { return .later("资料库现在打不开。") }
-        defer { close(folder) }
-        guard flock(folder, LOCK_EX | LOCK_NB) == 0 else { return .later("资料库正在更新。") }
+        guard jobs.accepts(location) else { return .busy }
         do {
-            let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+            let library = try await load(location)
             if let video = item.video {
                 return try await episode(item, video: video, url: url, action, jobs: jobs, library: library)
             }
@@ -60,11 +57,45 @@ import SparkMobile
                 return try await sound(item, audio: audio, address: address, action, jobs: jobs, library: library)
             }
             return try await page(item, url: url, action, jobs: jobs, library: library)
+        } catch is Busy {
+            return .busy
         } catch {
-            if (error as? LibraryWriter.Failure)?.pauseYouTube == true { return .later("YouTube 要求暂停。") }
-            if error is CancellationError { return .later("已停止。") }
-            return .failed(item.title + "：" + ((error as? LocalizedError)?.errorDescription ?? "没有完成。"))
+            return Self.outcome(of: error, item.title)
         }
+    }
+
+    /// Which failures pass by themselves.
+    static func outcome(of error: any Error, _ title: String) -> PersonalBatches.Outcome {
+        let note = title + "：" + ((error as? LocalizedError)?.errorDescription ?? "没有完成。")
+        if let failure = error as? LibraryWriter.Failure {
+            if failure.pauseYouTube { return .youtube }
+            if failure.isTransient || failure.sourceIssue == .unavailable || failure.sourceIssue == .pending { return .again(note) }
+        }
+        if let failure = error as? URLError, ![.badURL, .unsupportedURL, .dataLengthExceedsMaximum].contains(failure.code) {
+            return .again(title + "：网络不通，稍后再试。")
+        }
+        if error is CancellationError { return .again("已停止。") }
+        return .failed(note)
+    }
+
+    private struct Busy: Error {}
+
+    /// The library is held only while something is written into it, never while a page, a caption or a model is waited for.
+    private func locked<T>(_ location: LibraryLocation, _ body: () async throws -> T) async throws -> T {
+        let folder = open(location.folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard folder >= 0 else { throw Busy() }
+        defer { close(folder) }
+        guard flock(folder, LOCK_EX | LOCK_NB) == 0 else { throw Busy() }
+        try Task.checkCancellation()
+        return try await body()
+    }
+
+    /// Only what changed since the last article is read again.
+    private func load(_ location: LibraryLocation) async throws -> LocalLibrary {
+        let old = last?.location == location ? last : nil
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location), replacing: old)
+        last = library
+        return library
     }
 
     private static func hasSummary(_ text: String) -> Bool {
@@ -81,15 +112,22 @@ import SparkMobile
         let kind = item.kind == "会议" ? "会议" : "播客"
         let feed = Subscription(title: item.source.isEmpty ? item.title : item.source, kind: kind, url: url, format: "youtube")
         let topic = MeetingTopic(id: video, title: item.title)
-        guard let row = try MeetingCollection.rows([topic], feed: feed, library: library)[video] else { return .failed(item.title + "：以前记为没有内容。") }
+        guard var row = try MeetingCollection.rows([topic], feed: feed, library: library)[video] else { return .failed(item.title + "：以前记为没有内容。") }
         let target = jobs.target(.episode), summarizes = action == .process
         var current = library
-        if row.selectable {
-            // The words are kept first and the model comes after, as when it is done in two goes on the Mac.
-            let isWhole = try await EpisodeWriter.save(row, feed: feed, library: library, mode: .subtitles, timedSubtitles: tools.subtitles)
+        if row.selectable, let address = row.url {
+            // The words are fetched first, then written, and the model comes after, as when it is done in two goes on the Mac.
+            let words = try await tools.subtitles(address)
+            let isWhole: Bool? = try await locked(library.location) {
+                let fresh = try await load(library.location)
+                guard let found = try MeetingCollection.rows([topic], feed: feed, library: fresh)[video], found.selectable else { return nil }
+                return try await EpisodeWriter.save(found, feed: feed, library: fresh, mode: .subtitles, timedSubtitles: { _ in words })
+            }
             if !summarizes { return .done }
-            guard isWhole else { return .failed(item.title + "：视频已保存，没有取到字幕。") }
-            current = try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: library)
+            guard isWhole != false else { return .failed(item.title + "：视频已保存，没有取到字幕。") }
+            current = try await load(library.location)
+            guard let saved = try MeetingCollection.rows([topic], feed: feed, library: current)[video] else { return .failed(item.title + "：以前记为没有内容。") }
+            row = saved
         }
         // Of one that was there already, only a summary that is still missing is written.
         guard summarizes else { return .done }
@@ -122,8 +160,10 @@ import SparkMobile
             return !entry.enclosure.isEmpty && [entry.enclosure, whole ?? ""].contains { BatchTask.Item.mark(ofSound: $0) == audio }
         }
         guard entries.contains(where: isIt) else { return .failed(item.title + "：订阅里已经没有这一期。") }
-        _ = try await LocalTasks.update(feed, library: library, prepare: { $0.filter(isIt) }, read: { _, _ in entries })
-        return action == .collect ? .done : .failed(item.title + "：已收下。纯声音的节目要先有文字稿，请在 Mac 上打开这期整理。")
+        _ = try await locked(library.location) {
+            try await LocalTasks.update(feed, library: load(library.location), prepare: { $0.filter(isIt) }, read: { _, _ in entries })
+        }
+        return action == .collect ? .done : .kept(item.title + "：已收下。纯声音的节目要先有文字稿，请在 Mac 上打开这期整理。")
     }
 
     private struct AlreadyThere: Error {}
@@ -152,7 +192,9 @@ import SparkMobile
                     let found = try await tools.read(address)
                     // A page that moved is saved under the address it moved to. It may be there from before.
                     kept = LinkIntake.pageKey(SitePages.articleURL(address) ?? found.page.url)
-                    there = library.articles.first { Self.key($0) == kept }
+                    // Looked for again after the wait for the page: the person may have collected it meanwhile.
+                    let fresh = try await load(library.location)
+                    there = fresh.articles.first { Self.key($0) == kept || Self.key($0) == asked }
                     if there != nil { throw AlreadyThere() }
                     return found
                 }, pictureFetch: tools.pictureFetch)
@@ -160,7 +202,7 @@ import SparkMobile
             if let there {
                 article = there
             } else {
-                current = try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: library)
+                current = try await load(library.location)
                 article = current.articles.first { Self.key($0) == kept }
             }
         }

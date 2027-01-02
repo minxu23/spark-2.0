@@ -93,6 +93,10 @@ public enum BatchTask {
         public var note: String?
         /// The model is no longer the one that was confirmed, so the rest waits for a new confirmation on the device.
         public var isHeld: Bool
+        /// The items that are done, by their ids.
+        public var finished: [String]?
+        /// It was stopped, on the Mac or by a device, and nothing more of it is done.
+        public var isCancelled: Bool?
         public init(request: String, waiting: Int, done: Int, failed: Int, note: String? = nil, isHeld: Bool = false) {
             (self.request, self.waiting, self.done, self.failed, self.note, self.isHeld) = (request, waiting, done, failed, note, isHeld)
         }
@@ -128,10 +132,16 @@ public struct BatchOutbox: Codable, Sendable, Equatable {
         public var note: String?
         public var done, failed: Int
         public var created: Date
+        /// The person asked for it to stop. Told to the other side when it is reached.
+        public var stopping: Bool?
+        /// The person asked once more for what was not done.
+        public var retrying: Bool?
         public var id: String { submit.request }
     }
 
     public var entries = [Entry]()
+    /// Old requests that the other side is to drop, because they were confirmed anew under another name.
+    public var dropped: [String]?
     public init() {}
 
     public mutating func add(_ submit: BatchTask.Submit, to destination: Destination, peer: String, at date: Date) {
@@ -144,7 +154,7 @@ public struct BatchOutbox: Codable, Sendable, Equatable {
     /// What may go now. A batch for another Mac or library, or for a model that is no longer there, is held instead.
     public mutating func due(destination: Destination, peer: String, conditions: BatchTask.Conditions) -> [BatchTask.Submit] {
         var due = [BatchTask.Submit]()
-        for index in entries.indices where entries[index].destination == destination && entries[index].state == .queued {
+        for index in entries.indices where entries[index].destination == destination && entries[index].state == .queued && entries[index].stopping != true {
             if entries[index].peer != peer {
                 hold(index, "配对的电脑或资料库换了，请核对后重新交。")
             } else if entries[index].submit.conditions != conditions {
@@ -156,14 +166,40 @@ public struct BatchOutbox: Codable, Sendable, Equatable {
         return due
     }
 
-    private mutating func hold(_ index: Int, _ note: String) { (entries[index].state, entries[index].note) = (.held, note) }
+    private mutating func hold(_ index: Int, _ note: String) { (entries[index].state, entries[index].note, entries[index].retrying) = (.held, note, nil) }
+
+    public mutating func retry(_ request: String) { change(request) { if $0.failed > 0, $0.state == .done { $0.retrying = true } } }
+
+    public func toRetry(destination: Destination, peer: String) -> [String] {
+        entries.filter { $0.destination == destination && $0.peer == peer && $0.retrying == true && $0.state == .done }.map(\.id)
+    }
 
     public mutating func sent(_ request: String) { change(request) { ($0.state, $0.note) = (.sent, nil) } }
-    public mutating func refused(_ request: String, _ note: String) { change(request) { ($0.state, $0.note) = (.held, note) } }
+    public mutating func refused(_ request: String, _ note: String) { change(request) { ($0.state, $0.note, $0.retrying) = (.held, note, nil) } }
 
-    /// Those that the other side is asked about.
+    /// Those that the other side is asked about: also finished ones with something left undone, which may be asked for again.
     public func open(destination: Destination, peer: String) -> [String] {
         entries.filter { $0.destination == destination && $0.peer == peer && $0.state == .sent }.map(\.id)
+    }
+
+    /// What another pairing took no longer reports here. It waits for the person and does not seem to go on.
+    public mutating func lose(destination: Destination, peer: String) {
+        for index in entries.indices where entries[index].destination == destination && entries[index].peer != peer && entries[index].state == .sent {
+            // It may be the same Mac, paired again: there it must not go on unwatched.
+            dropped = (dropped ?? []) + [entries[index].id]
+            hold(index, "配对的电脑或资料库换了，这批的进度看不到了。请核对后重新交，或移除。")
+        }
+    }
+
+    /// Keeps the entry until the other side has heard of it. The request may have arrived without an answer.
+    public mutating func stop(_ request: String) { change(request) { ($0.stopping, $0.note, $0.retrying) = (true, nil, nil) } }
+
+    /// What has to be told to stop.
+    public func toStop() -> [String] { entries.filter { $0.stopping == true }.map(\.id) + (dropped ?? []) }
+
+    public mutating func stopped(_ requests: [String]) {
+        entries.removeAll { $0.stopping == true && requests.contains($0.id) }
+        dropped?.removeAll { requests.contains($0) }
     }
 
     /// `asked` are the ones the other side was asked about. One that it no longer knows is held, and does not seem to go on for ever.
@@ -173,19 +209,23 @@ public struct BatchOutbox: Codable, Sendable, Equatable {
         }
         for one in progress {
             change(one.request) {
+                $0.retrying = nil
                 ($0.done, $0.failed, $0.note) = (one.done, one.failed, one.note)
                 $0.state = one.isHeld ? .held : one.isOver ? .done : .sent
+                if one.isCancelled == true { $0.note = "已停止，完成的部分保留。" }
             }
         }
     }
 
     /// The person saw where it goes and which model does it, and agreed again.
     public mutating func confirm(_ request: String, peer: String, conditions: BatchTask.Conditions, as newRequest: String) {
+        // The other side may have the old one: it must not go on beside the new one.
+        if entries.contains(where: { $0.id == request }), dropped?.contains(request) != true { dropped = (dropped ?? []) + [request] }
         change(request) {
             $0.submit.conditions = conditions
             // The other side already has the old one, and refuses the same number with other content.
             $0.submit.request = newRequest
-            ($0.peer, $0.state, $0.note) = (peer, .queued, nil)
+            ($0.peer, $0.state, $0.note, $0.retrying) = (peer, .queued, nil, nil)
         }
     }
 

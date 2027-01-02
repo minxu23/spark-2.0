@@ -97,6 +97,8 @@ public struct ServiceOutbox: Codable, Sendable, Equatable {
         }
     }
 
+    public mutating func remove(item id: String) { items.removeAll { $0.id == id } }
+
     public mutating func remove(_ owner: Owner, _ states: Set<State>) {
         items.removeAll { $0.owner == owner && states.contains($0.state) }
     }
@@ -174,6 +176,12 @@ public final class ServiceBatches {
         try change { $0.remove(Self.owner(of: connection), states) }
     }
 
+    /// One alone, such as one that the service keeps refusing.
+    public func remove(item id: String) throws {
+        guard !isSending else { return }
+        try change { $0.remove(item: id) }
+    }
+
     public func run(_ connection: Connection) async {
         let owner = Self.owner(of: connection)
         guard !isSending, connection.canSubmitEpisodes, let first = outbox.due(owner).first else { return }
@@ -185,10 +193,12 @@ public final class ServiceBatches {
         guard now.isCurrent, let current = now.terms else { problem = now.problem; return }
         do {
             // One pass over each item. Those added while a round is under way are taken along.
-            var tried = Set<String>()
+            var tried = Set<String>(), broken = 0
             while true {
                 try change { $0.hold(owner, unless: current) }
-                guard let item = outbox.due(owner).first(where: { !tried.contains($0.id) }), !connection.ended else { return }
+                // Those that were refused last time go after the others.
+                let due = outbox.due(owner).filter { !tried.contains($0.id) }
+                guard let item = due.first(where: { $0.note == nil }) ?? due.first, !connection.ended else { return }
                 tried.insert(item.id)
                 let isFirst = item.state == .queued
                 // Written down first. If the app ends now, the next round repeats this very request.
@@ -196,11 +206,17 @@ public final class ServiceBatches {
                 do {
                     let task = try await connection.writer.submit(request: item.id, video: item.video, allowAudio: false,
                                                                   model: item.action == .process ? item.terms?.model : nil)
+                    broken = 0
                     try change { $0.update(item.id) { ($0.state, $0.task, $0.note) = (.sent, task, nil) } }
                 } catch let error as Unsaved {
                     throw error
                 } catch {
-                    let stops = try note(error, about: item, isFirst: isFirst)
+                    var stops = try note(error, about: item, isFirst: isFirst)
+                    // Several broken answers in a row are the service, not the videos.
+                    if case .refused(let status, _) = error as? ReadingProblem, status >= 500 {
+                        broken += 1
+                        stops = stops || broken >= 3
+                    }
                     await connection.session?.check(error, from: connection)
                     if stops { return }
                 }
@@ -213,6 +229,11 @@ public final class ServiceBatches {
     /// Returns whether the round ends here.
     private func note(_ error: Error, about item: ServiceOutbox.Item, isFirst: Bool) throws -> Bool {
         guard Inbox.wasNotStored(error, first: isFirst) else {
+            // A definite answer about this request: it stays, under the same name, and the others go on.
+            if case .refused(let status, _) = error as? ReadingProblem, [400, 500, 502].contains(status) {
+                try change { $0.update(item.id) { $0.note = "服务返回错误（\(status)），可能已经收下。下次再核对。" } }
+                return false
+            }
             problem = "没有收到答复，可能已经提交。下次用同一个请求核对，不会重复。"
             return true
         }

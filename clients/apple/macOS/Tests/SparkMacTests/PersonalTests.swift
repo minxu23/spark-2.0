@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SparkCore
 import Testing
@@ -476,6 +477,74 @@ struct PersonalServerTests {
         #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("剪藏/丙.md").path))
     }
 
+    @Test func aPictureTakenOutOnThePhoneLeavesTheMacToo() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("剪藏/甲.md", "---\ntitle: \"甲\"\n---\n\n# 甲\n\n第一段有==重要==的话。\n\n![](<attachments/ad.png>)\n\n![](<attachments/chart.png>)\n\n第二段。\n")
+        try put("剪藏/attachments/ad.png", "广告")
+        try put("剪藏/attachments/chart.png", "图表")
+        let defaults = try #require(UserDefaults(suiteName: testSuite("personal-picture"))), location = try LibraryLocation(folder), clock = clock, root = root
+        let bin = root.appendingPathComponent("Bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: defaults, port: 0, load: Self.offline, now: { clock.now }, discard: {
+            try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent))
+        })
+        defer { share.turnOff() }
+        share.turnOn(location)
+        let session = MobileSession(store: Keeper(), library: SparkMobile.LocalLibrary(phone), mac: Keeper(), send: SparkTransport.send, pause: { _ in try await Task.sleep(for: .milliseconds(50)) })
+        session.openLibrary()
+        try await pair(share, session)
+        let sync = try #require(session.mac), library = try #require(session.library)
+        await settle(sync)
+        func next() async { clock.pass(60); await settle(sync) }
+        let id = try #require(try await library.all().first { $0.title == "甲" }).id
+        let body = try #require(try await library.whole(id)?.body)
+        let name = try #require(PictureRemoval.references(in: body).first).target
+        _ = try #require(try await library.removePicture(id, name, holding: .zero))
+        await next()
+        await next()
+        let written = try String(contentsOf: folder.appendingPathComponent("剪藏/甲.md"), encoding: .utf8)
+        #expect(!written.contains("ad.png") && written.contains("chart.png") && written.contains("==重要=="))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: bin.path) == ["ad.png"])
+        // No second copy, and the picture does not come back.
+        #expect(try await library.all().filter { !$0.archived }.count == 1)
+        #expect(try await library.entry(id)?.files.count == 1)
+    }
+
+    private nonisolated static func drawn(_ side: Int) -> Data {
+        let map = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        return map.representation(using: .png, properties: [:])!
+    }
+
+    /// The phone has fewer pictures than the file names, because a mark that counts visitors does not go there.
+    @Test func aWebPictureTakenOutOnThePhoneIsFoundOnTheMac() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("剪藏/甲.md", "---\ntitle: \"甲\"\n---\n\n# 甲\n\n第一段。\n\n![](https://example.com/dot.png)\n\n![](https://example.com/ad.png)\n\n![](https://example.com/chart.png)\n\n第二段。\n")
+        let defaults = try #require(UserDefaults(suiteName: testSuite("personal-web-picture"))), location = try LibraryLocation(folder), clock = clock
+        let sizes = ["/dot.png": 1, "/ad.png": 60, "/chart.png": 90]
+        let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: defaults, port: 0,
+                                  load: { .init(Self.drawn(sizes[$0.url!.path] ?? 1), $0.url!) }, now: { clock.now })
+        defer { share.turnOff() }
+        share.turnOn(location)
+        let session = MobileSession(store: Keeper(), library: SparkMobile.LocalLibrary(phone), mac: Keeper(), send: SparkTransport.send, pause: { _ in try await Task.sleep(for: .milliseconds(50)) })
+        session.openLibrary()
+        try await pair(share, session)
+        let sync = try #require(session.mac), library = try #require(session.library)
+        await settle(sync)
+        func next() async { clock.pass(60); await settle(sync) }
+        let id = try #require(try await library.all().first { $0.title == "甲" }).id
+        let body = try #require(try await library.whole(id)?.body)
+        let shown = PictureRemoval.references(in: body)
+        #expect(shown.count == 2)
+        let ad = try #require(shown.first).target
+        _ = try #require(try await library.removePicture(id, ad, holding: .zero))
+        await next()
+        await next()
+        let written = try String(contentsOf: folder.appendingPathComponent("剪藏/甲.md"), encoding: .utf8)
+        #expect(!written.contains("ad.png") && written.contains("chart.png") && written.contains("dot.png"))
+        #expect(try await library.all().filter { !$0.archived }.count == 1)
+    }
+
     @Test func twoCopiesOfSparkDoNotShareAPort() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let identity = try PersonalIdentity.load(store)
@@ -645,6 +714,52 @@ extension PersonalShareTests {
         #expect(entry.state == .done && entry.done == 11 && sync.batches.problem == nil)
         #expect(done.ids == items.map(\.id))
         #expect(share.batches?.ledger.tasks.count == 1)
+    }
+
+    /// Stopped from the phone, and left behind by a new pairing: either way the Mac goes no further.
+    @Test func aStoppedOrForsakenBatchGoesNoFurtherOnTheMac() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("剪藏/甲.md", "# 甲\n\n甲的正文。\n")
+        let defaults = try #require(UserDefaults(suiteName: testSuite("personal-stop"))), location = try LibraryLocation(folder), clock = clock
+        let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: defaults, port: 0, load: Self.offline, now: { clock.now })
+        defer { share.turnOff() }
+        let done = Done()
+        // The first item takes until it is stopped.
+        share.performsBatch = { item, _, _ in
+            done.ids.append(item.id)
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+            return .done
+        }
+        share.turnOn(location)
+        let session = MobileSession(store: Keeper(), library: SparkMobile.LocalLibrary(phone), mac: Keeper(), send: SparkTransport.send, pause: { _ in try await Task.sleep(for: .milliseconds(50)) })
+        session.openLibrary()
+        try await pair(share, session)
+        let sync = try #require(session.mac)
+        await settle(sync)
+        let seen = try #require(await sync.batchConditions())
+        func hand(_ name: String) async throws -> String {
+            try sync.handToMac((0..<3).map { .init(link: "https://example.com/\(name)\($0)", title: "合成", kind: "信息", source: "合成来源") }, .collect, seeing: seen.conditions)
+            await settle(sync)
+            return try #require(sync.batches.outbox.entries.last?.id)
+        }
+        let first = try await hand("a")
+        try sync.removeBatch(first)
+        await settle(sync)
+        #expect(sync.batches.outbox.entries.isEmpty && share.batches?.ledger.tasks.map(\.isCancelled) == [true])
+        let calls = done.ids.count
+        _ = try await hand("b")
+        // Paired again with the same Mac.
+        try await pair(share, session)
+        let again = try #require(session.mac)
+        // The new pairing takes a moment to arrive.
+        for _ in 0..<50 where again.batches.outbox.entries.first?.state != .held {
+            try await Task.sleep(for: .milliseconds(100))
+            await settle(again)
+        }
+        await share.batches?.settled()
+        #expect(share.batches?.ledger.tasks.allSatisfy(\.isCancelled) == true)
+        #expect(done.ids.count <= calls + 1)
+        #expect(again.batches.outbox.entries.map(\.state) == [.held])
     }
 
     @MainActor final class Done { var ids = [String]() }

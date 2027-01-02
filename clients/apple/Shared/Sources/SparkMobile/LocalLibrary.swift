@@ -7,6 +7,8 @@ import SparkCore
 /// Each document has a folder of its own. A change writes the new text beside the old one and then replaces
 /// the entry, so a document is there in its old or in its new form and never in between.
 public actor LocalLibrary {
+    /// Until when an article is not sent to the Mac, because what was just done to it can still be taken back.
+    var heldBack = [String: ContinuousClock.Instant]()
     public enum Problem: LocalizedError, Equatable {
         /// The files are protected while the phone is locked.
         case closed
@@ -307,7 +309,7 @@ public actor LocalLibrary {
         changed?()
     }
 
-    private func replace(_ old: Entry, title: String, body: String, _ change: (inout Entry) -> Void = { _ in }) throws -> Entry {
+    func replace(_ old: Entry, title: String, body: String, _ change: (inout Entry) -> Void = { _ in }) throws -> Entry {
         var new = old
         (new.title, new.rev, new.updated, new.summary) = (title, old.rev + 1, Self.now, Self.excerpt(body))
         change(&new)
@@ -392,6 +394,11 @@ public actor LocalLibrary {
         try load()
         var id = item.id.uuidString.lowercased()
         let words = Self.digest(item.title, item.body)
+        // Only pictures of the page. A file that the person shared is taken as it is.
+        let unwanted = RemovedPictures.known(in: root), placed = Set(item.placedPictures ?? [])
+        let dropped = Set(item.files.filter { placed.contains($0.name) && unwanted.contains($0.digest) }.map(\.name))
+        let kept = item.files.filter { !dropped.contains($0.name) }
+        let contents = zip(item.files, files).filter { !dropped.contains($0.0.name) }.map(\.1)
         let single = item.episodeSource != nil && item.address != nil && item.files.isEmpty && item.text.isEmpty
         if single, let url = item.address, item.remark.isEmpty {
             let identity = LinkText.identity(url)
@@ -407,7 +414,7 @@ public actor LocalLibrary {
                item.title.isEmpty || DefaultTitle.standsFor(address, item.title) ||
                item.title == saved.title || item.visibleKind == .link { return saved.id }
             if item.visibleKind == .article, saved.collected == words,
-               saved.files.map(\.digest) == item.files.map(\.digest) { return saved.id }
+               saved.files.map(\.digest) == kept.map(\.digest) { return saved.id }
         }
         if let known = entries[id] {
             // An entry of an earlier version does not say what it was made of.
@@ -416,13 +423,13 @@ public actor LocalLibrary {
             id = Self.name(of: id + words)
             if entries[id] != nil { return id }
         }
-        var page = item.address.flatMap { item.text.isEmpty && item.video == nil ? $0 : nil }, body = item.body
+        var page = item.address.flatMap { item.text.isEmpty && item.video == nil ? $0 : nil }, body = Self.without(dropped, item.body)
         // A PDF alone is a paper, as in Spark 1.0. Beside words or other files it belongs to a note.
         let paper = item.address == nil && item.text.isEmpty && item.files.count == 1 && item.files[0].name.lowercased().hasSuffix(".pdf") ? item.files[0].name : nil
         if let paper { (page, body) = ("file:" + paper, body + "\n\n" + Self.unread) }
         var entry = Entry(id: id, title: item.title.short(300), rev: 1, created: Self.now, updated: Self.now,
                           category: paper != nil ? Paper.category : item.address == nil && item.shared != true ? "随手记" : "剪藏", source: String((item.address.flatMap { URL(string: $0)?.host() } ?? "").prefix(200)),
-                          summary: Self.excerpt(body), files: item.files.map { .init(name: $0.name, digest: $0.digest, size: $0.size) },
+                          summary: Self.excerpt(body), files: kept.map { .init(name: $0.name, digest: $0.digest, size: $0.size) },
                           page: page.map { .waiting($0) }, link: item.address, collected: words, visibleKind: item.visibleKind)
         if single {
             entry.singleEpisode = true
@@ -434,7 +441,7 @@ public actor LocalLibrary {
                 entry.source = String(show.prefix(200))
             }
         }
-        try create(entry, body: body, files: files)
+        try create(entry, body: body, files: contents)
         return id
     }
 
@@ -455,17 +462,18 @@ public actor LocalLibrary {
         let match = EpisodeMatch(item, feed: feed, own: isOwn, others: others)
         guard entries[match.id] == nil, !entries.values.contains(where: match.matches) else { return nil }
         let id = match.id, published = match.published, link = item.link.isEmpty ? nil : item.link
+        let text = unwelcome(item.text)
         let page = item.isWhole ? nil : link
         // Many shows name themselves as the author.
         let facts = ArticleFacts(author: item.author.isEmpty || item.author == feed.title ? nil : item.author, published: published, seconds: item.seconds > 0 ? item.seconds : nil)
-        let begin = page == nil ? "" : Self.excerpt(item.text)
+        let begin = page == nil ? "" : Self.excerpt(text)
         let body = [facts.line, begin.isEmpty ? "" : "> " + begin, link.map { "原网页：" + $0 } ?? "",
-                    page == nil ? item.text : Self.placeholder].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                    page == nil ? text : Self.placeholder].filter { !$0.isEmpty }.joined(separator: "\n\n")
         let entry = Entry(id: id, title: item.title.short(300), rev: 1, created: Self.now, updated: Int(date.timeIntervalSince1970), category: feed.kind,
-                          source: feed.title, summary: Self.excerpt(item.text), page: page.map { .waiting($0) }, feed: feed.id, link: link,
+                          source: feed.title, summary: Self.excerpt(text), page: page.map { .waiting($0) }, feed: feed.id, link: link,
                           published: published, author: facts.author, seconds: facts.seconds,
                           audio: item.audio.isEmpty ? nil : item.audio, video: item.video.isEmpty ? nil : item.video,
-                          given: page != nil && item.text.count > begin.count ? item.text.short(200_000) : nil,
+                          given: page != nil && text.count > begin.count ? text.short(200_000) : nil,
                           transcript: item.transcript.isEmpty ? nil : item.transcript, isGuest: isOwn ? nil : true)
         try create(entry, body: body, files: [])
         return id
@@ -508,7 +516,11 @@ public actor LocalLibrary {
         let file = Self.file(in: address)
         let isPlain = DefaultTitle.standsFor(address, entry.title) || file.map { [$0, Paper.title(file: $0), String($0.dropLast(4))].contains(entry.title) } == true
         let name = isPlain && SparkText.hasVisibleText(title) ? title.short(300) : entry.title
-        let more = try add(files, to: id)
+        let unwanted = RemovedPictures.known(in: root)
+        let dropped = Set(files.filter { unwanted.contains(SparkTransport.fingerprint($0.data)) }.map(\.name))
+        // A page of a subscription keeps its pictures on the web, where only their addresses tell them apart.
+        let text = unwelcome(Self.without(dropped, text))
+        let more = try add(files.filter { !dropped.contains($0.name) }, to: id)
         // What the subscription said about it stands there already.
         let found = ArticleFacts(author: entry.author == nil ? facts.author : nil, published: entry.published == nil ? facts.published : nil)
         var body = old.replacingCharacters(in: place, with: text)
@@ -527,6 +539,16 @@ public actor LocalLibrary {
             if entry.feed != nil { $0.updated = entry.updated }
         }
         return (new.title, new.rev)
+    }
+
+    func unwelcome(_ text: String) -> String { RemovedPictures.unwelcome(text, in: root) }
+
+    /// The text without the pictures of these files.
+    static func without(_ names: Set<String>, _ text: String) -> String {
+        guard !names.isEmpty else { return text }
+        let places = PictureRemoval.references(in: text).enumerated()
+            .filter { ArticleBlock.attachment($0.element.target).map(names.contains) == true }.map(\.offset)
+        return PictureRemoval.removing(at: Set(places), from: text)
     }
 
     /// Puts pictures into an article that named them on the web. Nil when it was changed meanwhile.
@@ -780,7 +802,7 @@ public actor LocalLibrary {
         }.rev
     }
 
-    private static func worked(_ entry: Entry) -> String { entry.request.isEmpty ? "model" : entry.request }
+    static func worked(_ entry: Entry) -> String { entry.request.isEmpty ? "model" : entry.request }
 
     /// Adds answers to the end of an article. Those made of the words of an account must not reach another one.
     func append(_ turns: [FollowUp.Turn], to id: String, accounts: Set<String>) throws -> (title: String, rev: Int)? {

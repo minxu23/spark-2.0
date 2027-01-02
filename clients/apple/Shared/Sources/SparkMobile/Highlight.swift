@@ -99,6 +99,14 @@ public struct Highlight: Codable, Sendable, Equatable, Identifiable {
     /// Whether the service has it, perhaps with older words.
     public var isShared: Bool { agreed != nil }
 
+    /// The same highlight where the numbers of the text before it have changed.
+    func standing(paragraph: Int, leaf: Int) -> Highlight {
+        var moved = Highlight(id: id, section: section, paragraph: paragraph, leaf: leaf, start: start, seal: seal, quote: quote, note: note,
+                              created: created, updated: updated, occurrenceCount: occurrenceCount)
+        (moved.name, moved.agreed, moved.sent, moved.doubled, moved.origin) = (name, agreed, sent, doubled, origin)
+        return moved
+    }
+
     /// A note of another device next to the one of this phone.
     func copy(note: String) -> Highlight {
         Highlight(id: UUID(), section: section, paragraph: paragraph, leaf: leaf, start: start, seal: seal, quote: quote, note: note,

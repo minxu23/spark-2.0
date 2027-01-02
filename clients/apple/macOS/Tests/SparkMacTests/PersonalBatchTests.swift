@@ -11,13 +11,17 @@ import Testing
         var conditions = BatchTask.Conditions(library: "L1", episodeModel: "router · a", articleModel: "router · b")
         var done = [String]()
         var answers = [String: PersonalBatches.Outcome]()
+        /// Held up until it is let go or stopped, as a model that takes long.
+        var slow = Set<String>()
+        var pause = Duration.milliseconds(1)
         init() throws { location = try LibraryLocation(WorkflowTests().root()) }
 
         func batches() throws -> PersonalBatches {
             try PersonalBatches(store, conditions: { [unowned self] _ in conditions }, perform: { [unowned self] item, _, _ in
                 done.append(item.id)
+                while slow.contains(item.id), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
                 return answers[item.id] ?? .done
-            }, pause: .milliseconds(1))
+            }, pause: pause)
         }
     }
 
@@ -81,7 +85,7 @@ import Testing
 
     @Test func aBusyMacTriesAgainAndAFailureIsCounted() async throws {
         let mac = try Mac(), one = submit(mac.conditions, count: 2)
-        mac.answers[one.items[0].id] = .later("忙")
+        mac.answers[one.items[0].id] = .again("忙")
         mac.answers[one.items[1].id] = .failed("合成 1：正文不足，没有整理。")
         let batches = try mac.batches()
         _ = try batches.submit(one, from: "phone", to: mac.location)
@@ -93,12 +97,82 @@ import Testing
         #expect(mac.done.count > 3)
     }
 
+    private func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<600 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(condition())
+    }
+
+    @Test func aStoppedBatchStopsTheCallUnderWayAndDoesNotStartAgain() async throws {
+        let mac = try Mac(), batches = try mac.batches(), one = submit(mac.conditions)
+        mac.slow = [one.items[0].id]
+        _ = try batches.submit(one, from: "phone", to: mac.location)
+        try await wait { !mac.done.isEmpty }
+        batches.cancel([one.request])
+        await batches.settled()
+        let again = try batches.submit(one, from: "phone", to: mac.location)
+        await batches.settled()
+        #expect(mac.done == [one.items[0].id] && again.isCancelled == true && again.isOver && again.done == 0)
+        // Stopped before it ever arrived.
+        let late = submit(mac.conditions)
+        batches.cancel([late.request])
+        #expect(try batches.submit(late, from: "phone", to: mac.location).isCancelled == true)
+        await batches.settled()
+        #expect(mac.done.count == 1)
+    }
+
+    @Test func oneThatWaitsHoldsUpNobodyElseAndANewBatchStartsAtOnce() async throws {
+        let mac = try Mac()
+        mac.pause = .seconds(600)
+        let batches = try mac.batches(), one = submit(mac.conditions, count: 1)
+        mac.answers[one.items[0].id] = .again("忙")
+        _ = try batches.submit(one, from: "phone", to: mac.location)
+        try await wait { mac.done.count == 1 }
+        let other = BatchTask.Submit(request: UUID().uuidString, action: .collect, conditions: mac.conditions,
+                                     items: [.init(link: "https://example.com/other", title: "另一篇", kind: "信息", source: "合成来源")])
+        _ = try batches.submit(other, from: "tablet", to: mac.location)
+        try await wait { batches.progress([other.request], of: "tablet").first?.done == 1 }
+        #expect(batches.progress([one.request], of: "phone").first?.waiting == 1)
+        batches.stop()
+    }
+
+    @Test func afterSixTimesItIsNotedAndCanBeAskedForAgain() async throws {
+        let mac = try Mac(), batches = try mac.batches(), one = submit(mac.conditions, count: 1)
+        mac.answers[one.items[0].id] = .again("模型服务暂时不可用。")
+        _ = try batches.submit(one, from: "phone", to: mac.location)
+        try await wait { batches.progress([one.request], of: "phone").first?.failed == 1 }
+        #expect(mac.done.count == 6)
+        mac.answers = [:]
+        batches.retry([one.request], of: "phone", mac.location)
+        try await wait { batches.progress([one.request], of: "phone").first?.done == 1 }
+    }
+
+    @Test func anotherLibraryOrALongSilenceStopsTheModel() throws {
+        var ledger = BatchLedger()
+        let conditions = BatchTask.Conditions(library: "L1", episodeModel: "router · a", articleModel: "router · b")
+        let one = submit(conditions)
+        _ = try ledger.accept(one, from: "phone", library: "L1")
+        ledger.heard["phone"] = Date(timeIntervalSinceNow: -BatchLedger.unheard - 60)
+        #expect(ledger.next(library: "L1", now: Date(), videos: true) == nil)
+        ledger.heard["phone"] = Date()
+        #expect(ledger.next(library: "L1", now: Date(), videos: true) != nil)
+        ledger.hold(otherThan: "L2")
+        #expect(ledger.progress([one.request], of: "phone").first?.isHeld == true)
+    }
+
+    @Test func onlyFailuresThatPassAreTriedAgain() {
+        func again(_ error: any Error) -> Bool { if case .again = PersonalBatchWork.outcome(of: error, "甲") { true } else { false } }
+        #expect(again(URLError(.notConnectedToInternet)) && again(URLError(.timedOut)))
+        #expect(again(ModelConnection.failure(429)) && again(ModelConnection.failure(503)) && !again(ModelConnection.failure(401)))
+        #expect(again(URLError(.badServerResponse)))
+        #expect(!again(URLError(.badURL)) && !again(LibraryWriter.Failure("正文不足。")))
+    }
+
     @Test func aRemovedDeviceHasNothingDoneForIt() throws {
         var ledger = BatchLedger()
         let conditions = BatchTask.Conditions(library: "L1", episodeModel: "router · a", articleModel: "router · b")
         _ = try ledger.accept(submit(conditions), from: "phone", library: "L1")
         ledger.keep(devices: [])
-        #expect(ledger.next(library: "L1") == nil)
+        #expect(ledger.next(library: "L1", now: Date(), videos: true) == nil)
     }
 }
 
@@ -208,6 +282,10 @@ extension PersonalBatchWorkTests {
         }
         tools.finish = { library, path, original, _, _ in
             await asked.add()
+            // The person can collect by hand meanwhile: the library is not held.
+            let folder = open(library.location.folder.path, O_RDONLY | O_DIRECTORY)
+            #expect(folder >= 0 && flock(folder, LOCK_EX | LOCK_NB) == 0)
+            close(folder)
             if fails { throw LibraryWriter.Failure("模型没有答复。") }
             let done = original.replacingOccurrences(of: "spark_summary: pending", with: "spark_summary: complete")
             try LibraryWriter.write(library.location, path: path, text: done, expected: original)

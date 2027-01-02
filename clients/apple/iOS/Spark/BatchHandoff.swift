@@ -183,9 +183,18 @@ struct BatchQueueSection: View {
                         Text(simplified: state(entry)).font(.footnote).foregroundStyle(Color.tone(.muted))
                         if let note = entry.note { Text(simplified: note).font(.footnote).foregroundStyle(Color.tone(.warm)) }
                         HStack {
-                            if entry.state == .held { Button("核对并重新交") { review(entry.id) } }
+                            if entry.state == .held, entry.stopping != true { Button("核对并重新交") { review(entry.id) } }
+                            if entry.state == .done, entry.failed > 0, entry.retrying != true {
+                                Button("重试没完成的") {
+                                    try? mac.retryBatch(entry.id)
+                                    Task { await mac.run() }
+                                }
+                            }
                             Spacer()
-                            Button(entry.state == .sent ? "不再显示" : "移除", role: .destructive) { try? mac.removeBatch(entry.id) }
+                            Button(entry.stopping == true || entry.state == .done ? "移除" : entry.state == .sent ? "停止" : "取消这批", role: .destructive) {
+                                try? mac.removeBatch(entry.id)
+                                Task { await mac.run() }
+                            }
                         }
                         .buttonStyle(.borderless)
                     }
@@ -209,7 +218,9 @@ struct BatchQueueSection: View {
     }
 
     private func state(_ entry: BatchOutbox.Entry) -> String {
-        switch entry.state {
+        if entry.stopping == true { return "正在停止，连上 Mac 后生效" }
+        if entry.retrying == true { return "等待连上 Mac 后重试" }
+        return switch entry.state {
         case .queued: "等待连上 Mac 后交出"
         case .sent: "Mac 在做：完成 \(entry.done)，未完成 \(entry.failed)，共 \(entry.submit.items.count)"
         case .held: "暂停，等你确认"
@@ -251,6 +262,13 @@ struct ServiceBatchSection: View {
                     HStack(spacing: 24) {
                         Button("现在交出") { Task { await queue.run(connection) } }
                         Button("移除排队的", role: .destructive) { try? queue.remove(connection, [.queued, .asked]) }
+                    }
+                }
+                ForEach(waiting.filter { $0.note != nil }.prefix(5)) { item in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(simplified: "\(item.title)：\(item.note ?? "")")
+                        Spacer()
+                        Button("移除", role: .destructive) { try? queue.remove(item: item.id) }
                     }
                 }
                 if !held.isEmpty {

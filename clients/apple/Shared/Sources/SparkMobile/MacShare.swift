@@ -24,7 +24,7 @@ public enum MacShare {
         case research, researchGet = "research_get", researchPut = "research_put"
         case feeds
         /// A batch that a device hands to the Mac: where it would go, the batch itself, and how far it is.
-        case taskConditions = "task_conditions", taskSubmit = "task_submit", taskStatus = "task_status"
+        case taskConditions = "task_conditions", taskSubmit = "task_submit", taskStatus = "task_status", taskCancel = "task_cancel", taskRetry = "task_retry"
     }
 
     /// One subscription, as both sides need it to begin. What a person changes about it later stays on that side.
@@ -112,6 +112,8 @@ public enum MacShare {
         /// Articles that were deleted on the Mac.
         public var gone: [String]?
         public var supportsReading: Bool?
+        /// Pictures that were taken out on the Mac. What a device collects comes without them.
+        public var dropped: [String]?
 
         public init(library: String, name: String, stamp: String, items: [Row]? = nil, gone: [String]? = nil, supportsReading: Bool? = nil) {
             self.supportsReading = supportsReading

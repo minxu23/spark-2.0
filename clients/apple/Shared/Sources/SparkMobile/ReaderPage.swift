@@ -34,6 +34,9 @@ import SparkCore
     /// The PDF that this text was taken from.
     public private(set) var paper: String?
     public private(set) var pictures = Pictures.none
+    /// The picture that the person has just taken out, while that can be undone.
+    public internal(set) var removedPicture: RemovedPicture?
+    public internal(set) var pictureProblem: String?
     /// The person asks for them, or the text shows them.
     public internal(set) var files = [String: Data]()
 

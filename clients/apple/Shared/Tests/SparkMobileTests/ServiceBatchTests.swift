@@ -116,6 +116,25 @@ import Testing
         #expect(queue.outbox.items.count == 2 && queue.outbox.items.last?.action == .process)
     }
 
+    @Test func oneThatKeepsBeingRefusedStepsAside() async throws {
+        let connection = try await connection(), queue = ServiceBatches(folder: folder)
+        await charge("some/model")
+        try _ = queue.add(videos("abc"), .collect, over: connection, agreed: agreed)
+        await service.set { $0.lost = ["submit"] }
+        await queue.run(connection)
+        await service.set {
+            $0.lost = []
+            let charged = $0.answering
+            $0.answering = { operation, input in
+                operation == "submit" && input["video"] as? String == "aaaaaaaaaaa" ? .refusal(500, "internal") : charged?(operation, input)
+            }
+        }
+        await queue.run(connection)
+        #expect(queue.outbox.items.map(\.state) == [.asked, .sent, .sent] && queue.outbox.items[0].note != nil)
+        try queue.remove(item: queue.outbox.items[0].id)
+        #expect(queue.outbox.items.count == 2)
+    }
+
     @Test func anotherAccountOrAServiceWithoutEpisodesReceivesNothing() async throws {
         let first = try await connection(), queue = ServiceBatches(folder: folder)
         await charge("some/model")

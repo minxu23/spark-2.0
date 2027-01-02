@@ -67,6 +67,50 @@ struct BatchTaskTests {
         #expect(outbox.entries[0].state == .held && outbox.entries[0].note != nil)
     }
 
+    @Test func anotherPairingHoldsWhatWentAndStoppingWaitsForTheMac() {
+        var outbox = BatchOutbox()
+        let one = submit()
+        outbox.add(one, to: .mac, peer: "mac-A", at: .now)
+        outbox.sent(one.request)
+        outbox.lose(destination: .mac, peer: "mac-A-again")
+        #expect(outbox.entries[0].state == .held && outbox.entries[0].note != nil)
+        // Told to stop over the new pairing at once, not only after the person confirms.
+        #expect(outbox.toStop() == [one.request])
+        outbox.confirm(one.request, peer: "mac-A-again", conditions: one.conditions, as: UUID().uuidString)
+        // The old request is to be dropped, so that it does not go on beside the new one.
+        #expect(outbox.toStop() == [one.request])
+        let new = outbox.entries[0].id
+        outbox.stop(new)
+        #expect(outbox.due(destination: .mac, peer: "mac-A-again", conditions: one.conditions).isEmpty)
+        #expect(Set(outbox.toStop()) == [one.request, new])
+        outbox.stopped(outbox.toStop())
+        #expect(outbox.entries.isEmpty && outbox.toStop().isEmpty)
+    }
+
+    @Test @MainActor func aSoundIsNotTakenForAnotherOfTheSameName() {
+        func sound(_ audio: String?, day: Int?) -> MacSync.Sound { .init(audio: audio, title: "第一期", source: "合成节目", published: day.map { $0 * 86400 }) }
+        let old = sound("https://example.com/1.mp3", day: 10)
+        #expect(MacSync.isSameSound(old, sound("https://example.com/1.mp3", day: nil)))
+        #expect(!MacSync.isSameSound(old, sound("https://example.com/2.mp3", day: 10)))
+        #expect(MacSync.isSameSound(old, sound(nil, day: 10)) && !MacSync.isSameSound(old, sound(nil, day: 11)))
+        #expect(!MacSync.isSameSound(old, sound(nil, day: nil)))
+    }
+
+    @Test func aRetryTheMacCannotFindDoesNotLockTheBatch() {
+        var outbox = BatchOutbox()
+        let one = submit()
+        outbox.add(one, to: .mac, peer: "mac-A", at: .now)
+        outbox.sent(one.request)
+        outbox.take([.init(request: one.request, waiting: 0, done: 0, failed: 1)])
+        outbox.retry(one.request)
+        #expect(outbox.toRetry(destination: .mac, peer: "mac-A") == [one.request])
+        outbox.take([], asked: [one.request])
+        let new = UUID().uuidString
+        outbox.confirm(one.request, peer: "mac-A", conditions: one.conditions, as: new)
+        #expect(outbox.toRetry(destination: .mac, peer: "mac-A").isEmpty)
+        #expect(outbox.due(destination: .mac, peer: "mac-A", conditions: one.conditions).map(\.request) == [new])
+    }
+
     @Test func anotherMacOrAnotherModelHoldsTheBatch() {
         var other = seen
         other.articleModel = "router · dearer"

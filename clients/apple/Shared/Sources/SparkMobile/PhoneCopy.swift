@@ -254,7 +254,8 @@ extension PhoneCopy.Article {
         var new = self
         new.body = Self.settled(body)
         var stored = 0
-        let pictures = PagePictures(load: load)
+        var pictures = PagePictures(load: load)
+        pictures.skipsAds = false
         // Every round takes as many as a clip may have.
         for round in 1...8 {
             let count = PagePictures.references(in: new.body).count

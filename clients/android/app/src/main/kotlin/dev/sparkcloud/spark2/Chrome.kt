@@ -181,6 +181,11 @@ fun UndoCapsule(undo: Undo, modifier: Modifier, close: () -> Unit) {
         delay(access?.calculateRecommendedTimeoutMillis(5_000, containsText = true, containsControls = true) ?: 5_000)
         close()
     }
+    UndoBar(undo, modifier, close)
+}
+
+@Composable
+internal fun UndoBar(undo: Undo, modifier: Modifier, close: () -> Unit = {}) {
     Row(modifier.floating(9.dp)
             // A finger beside the words must not reach the article below.
             .pointerInput(Unit) { detectTapGestures {} }.semantics { liveRegion = LiveRegionMode.Polite }.padding(start = 20.dp), verticalAlignment = Alignment.CenterVertically) {

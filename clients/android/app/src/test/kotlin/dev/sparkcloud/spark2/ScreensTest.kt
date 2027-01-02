@@ -483,6 +483,44 @@ let x = 1
         assertTrue("$place ${page.place(ReadingSection.BODY)}", page.place(ReadingSection.BODY)!! in place - 2..place + 2)
     }
 
+    @Test fun longPressRemovesAPictureAndUndoBringsItBack() {
+        start()
+        val bitmap = Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff4477aa.toInt()) }
+        val bytes = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        collect("合成插图", "前文。", listOf(NamedFile("a.png", bytes)))
+        waitFor("合成插图")
+        screen.onAllNodesWithText("合成插图")[0].performClick()
+        fun pictures() = screen.onAllNodesWithContentDescription("图片")
+        wait { pictures().fetchSemanticsNodes().isNotEmpty() }
+        pictures()[0].performTouchInput { longClick() }
+        waitFor("删除这张图片")
+        screen.onNodeWithText("删除这张图片").performClick()
+        waitFor("已删除图片")
+        wait { pictures().fetchSemanticsNodes().isEmpty() }
+        screen.onNodeWithText("撤销").performClick()
+        wait { pictures().fetchSemanticsNodes().isNotEmpty() }
+        screen.onNodeWithText("已删除图片").assertDoesNotExist()
+    }
+
+    @Test fun sharedSavedArticleDoesNotOfferPictureRemoval() {
+        start()
+        val link = "https://article.example/illustration"
+        val bitmap = Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888)
+        val bytes = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        collect("合成插图", "前文。", listOf(NamedFile("a.png", bytes)), link)
+        val library = app.session.openLibrary()!!
+        screen.runOnUiThread {
+            screen.activity.setContent {
+                Themed(colors(Palette.CLOUD, false)) { CollectForm(library, Incoming("合成插图", link), {}) {} }
+            }
+        }
+        waitFor("打开已存文章")
+        screen.onNodeWithText("打开已存文章").performClick()
+        wait { screen.onAllNodesWithContentDescription("图片").fetchSemanticsNodes().isNotEmpty() }
+        screen.onNodeWithContentDescription("图片").performTouchInput { longClick() }
+        screen.onNodeWithText("删除这张图片").assertDoesNotExist()
+    }
+
     @Test fun picturesAndSettingsOpenOverTheArticle() {
         start()
         val square = Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff4477aa.toInt()) }

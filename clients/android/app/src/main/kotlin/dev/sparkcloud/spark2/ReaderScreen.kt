@@ -678,6 +678,7 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     var footnote by remember { mutableStateOf<Pair<ReadingSection, String>?>(null) }
     var formula by remember { mutableStateOf<String?>(null) }
     var undo by remember { mutableStateOf<Undo?>(null) }
+    val picture by page.pictureNotice.collectAsStateWithLifecycle()
     // The highlight that was tapped, by its last part.
     var tapped by remember { mutableStateOf<String?>(null) }
     BackHandler(!covered && tapped != null) { tapped = null }
@@ -738,7 +739,7 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
             val last = shown.joined(id)?.last ?: shown.record.highlights.firstOrNull { it.id == id }
             // Those with a question open the page that asks it.
             if (last == null || last.doubled || last.id in shown.moved || last.id in shown.stuck) mark(last?.id ?: id, emptyList()) else { undo = null; tapped = last.id }
-        }, links, { footnote = section to it }, { formula = it }, if (gathers) ({ ranges -> page.selected(ranges, section)?.let { place.over = Place.Over.Gather(page, section, it) } }) else null), links) { place.over = Place.Over.File(page, it) }
+        }, links, { footnote = section to it }, { formula = it }, if (gathers) ({ ranges -> page.selected(ranges, section)?.let { place.over = Place.Over.Gather(page, section, it) } }) else null), links, { place.over = Place.Over.File(page, it) }, allowPictureRemoval = true)
     }
     val touchText = remember(page, text.section, gathers) { touch(text.section) }
     val touchDigest = remember(page, front?.section, gathers) { touch(front?.section ?: text.section) }
@@ -839,7 +840,7 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     val paper = Spark.colors.paper
     if (!place.shape.isInner) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(foot + 48.dp + 24.dp).background(Brush.verticalGradient(0f to paper.copy(alpha = 0f), 0.4f to paper)))
     tools(middle)
-    if (pairRoom > 0.dp && tapped == null && undo == null) {
+    if (pairRoom > 0.dp && tapped == null && undo == null && picture == null) {
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = foot + barHeight)
             .background(paper).heightIn(min = pairRoom).horizontalScroll(rememberScrollState()).padding(horizontal = 21.dp),
             Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
@@ -854,6 +855,17 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     }
     val above = Modifier.align(Alignment.BottomCenter).padding(horizontal = 21.dp).padding(bottom = foot + barHeight + 12.dp)
     undo?.let { now -> UndoCapsule(now, above) { if (undo === now) undo = null } }
+    picture?.let { notice ->
+        if (undo == null && tapped == null) {
+            val restore: (() -> Unit)? = if (notice.canUndo) ({ session.work { page.restorePicture() } }) else null
+            val bar = if (spoken && notice.problem == null) above.semantics { contentDescription = "已删除图片，可以撤销" } else above
+            UndoBar(Undo(notice.problem ?: "已删除图片", restore), bar)
+        }
+        LaunchedEffect(notice) {
+            delay(if (notice.problem != null) 6_000L else if (spoken) 30_000L else 10_000L)
+            page.forgetRemovedPicture()
+        }
+    }
     tapped?.let { id ->
         val joined = state.joined(id)
         if (joined == null) LaunchedEffect(id) { tapped = null } else MarkCapsule(joined, page.canNote, above, { tapped = null; mark(joined.last.id, emptyList()) }, { tapped = null; joined.quote?.let(context::copy) }) {

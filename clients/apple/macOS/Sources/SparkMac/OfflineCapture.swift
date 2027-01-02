@@ -1,4 +1,5 @@
 import SparkMobile
+import SparkCore
 import AVFoundation
 import CryptoKit
 import Darwin
@@ -251,6 +252,9 @@ enum OfflineCapture {
        let place = reply.value(forHTTPHeaderField: "Location").flatMap({ URL(string: $0, relativeTo: url)?.absoluteURL }) {
       throw MediaMoved(url: place)
     }
+    if let status = (response as? HTTPURLResponse)?.statusCode, status == 429 || status >= 500 {
+      throw LibraryWriter.Failure("下载地址暂时不可用（HTTP \(status)）。", isTransient: true)
+    }
     guard (response as? HTTPURLResponse)?.statusCode == 200,
       response.expectedContentLength <= limit,
       let mime = response.mimeType.map(LibraryAsset.commonType), mime.hasPrefix(type),
@@ -277,6 +281,8 @@ enum OfflineCapture {
   static func images(in text: String, origin: URL, path: String, library: LocalLibrary,
                      refresh: MissingPicture.Load = MissingPicture.loadBrandAsset,
                      fetch: PictureFetch = OfflineCapture.download) async throws -> SavedPictures {
+    // One whose address was taken out before is not even fetched.
+    let text = RemovedPictures.unwelcome(text, in: library.location.folder)
     let lines = text.split(separator:"\n", omittingEmptySubsequences:false)
     let weChat = SitePages.articleURL(origin) != nil
     let pictureLimit = weChat ? 64 : 12
@@ -349,7 +355,11 @@ enum OfflineCapture {
     try Task.checkCancellation()
     let aliases = PagePictureSource.duplicates(keys: keys, data: assets.mapValues(\.data))
     var names = [String:String]()
-    for key in keys where aliases[key] == nil {
+    let advertisements = Set(AdPictures.places(in: text, of: origin) { assets[PagePictureSource.key($0)]?.data }.map { PagePictureSource.key($0) })
+    // What the person took out before does not come again.
+    let unwanted = RemovedPictures.known(in: library.location.folder)
+    let dropped = advertisements.union(assets.filter { unwanted.contains(SparkTransport.fingerprint($0.value.data)) }.keys)
+    for key in keys where aliases[key] == nil && !dropped.contains(key) {
       try Task.checkCancellation()
       guard let asset = assets[key] else {continue}
       do {
@@ -369,6 +379,16 @@ enum OfflineCapture {
     for (i, raw) in lines.enumerated() {
       var line = "", standalone: String?, cursor = raw.startIndex
       for (range,key,alt) in references[i] ?? [] {
+        // A link around the picture goes with it.
+        if dropped.contains(key) {
+          var gone = range
+          if raw[..<range.lowerBound].last == "[", let link = raw[range.upperBound...].prefixMatch(of: /\]\((?:<[^<>]*>|[^)\s]*)\)/) {
+            gone = raw.index(before: range.lowerBound)..<link.range.upperBound
+          }
+          line += raw[cursor..<max(cursor, gone.lowerBound)]
+          cursor = gone.upperBound
+          continue
+        }
         guard let name = names[aliases[key] ?? key] else { continue }
         if raw.trimmingCharacters(in:.whitespaces) == raw[range] { standalone = name }
         let replacement = "![\(alt)](<\(name)>)"
@@ -381,7 +401,7 @@ enum OfflineCapture {
       if !line.trimmingCharacters(in:.whitespaces).isEmpty { previous = standalone }
       result.append(line)
     }
-    let missing = keys.filter { names[aliases[$0] ?? $0] == nil }.count + omitted.count
+    let missing = keys.filter { names[aliases[$0] ?? $0] == nil && !dropped.contains($0) }.count + omitted.count
     return .init(text: result.joined(separator: "\n"), missing: missing)
   }
 

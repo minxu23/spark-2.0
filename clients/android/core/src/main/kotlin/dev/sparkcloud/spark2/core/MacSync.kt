@@ -400,6 +400,7 @@ class MacSync internal constructor(internal val session: MobileSession, internal
 
     private suspend fun take(client: MacClient): Triple<Set<String>, Boolean, Boolean> {
         val list = list(client)
+        list.dropped?.let { withContext(session.background) { library.removedPictures.keepMac(it) } }
         _state.update { it.copy(isWaiting = false) }
         if (list.library != contents.library) {
             val beganEmpty = library.all().none { it.origin == LocalLibrary.MAC }
@@ -753,7 +754,7 @@ class MacSync internal constructor(internal val session: MobileSession, internal
         val atServices = library.heldByServices()
         for (entry in library.all()) {
             coroutineContext.ensureActive()
-            if (entry.id in deferred) continue
+            if (entry.id in deferred || library.isHeldBack(entry.id)) continue
             fun miss() { away += Kept(entry.id, entry.title, emptyList()) }
             try {
                 // A report that a model here made of the Mac's articles is the Mac's too, and has yet to get there.

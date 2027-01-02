@@ -16,6 +16,8 @@ extension MacSync {
         let atServices = await library.heldByServices()
         for entry in try await library.all() {
             try Task.checkCancellation()
+            // It goes with a later round.
+            if await library.isHeldBack(entry.id) { continue }
             do {
                 // A report that a model here made of the Mac's articles is the Mac's too, and has yet to get there.
                 if entry.origin == nil || entry.origin == PhoneCopy.origin && entry.sources != nil && contents.pairs[entry.id] == nil {

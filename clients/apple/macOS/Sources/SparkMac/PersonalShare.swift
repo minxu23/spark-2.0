@@ -70,7 +70,7 @@ import SystemConfiguration
     /// The work on a batch. A test gives a stand-in here, so that nothing is fetched and no model is asked.
     @ObservationIgnored var performsBatch: PersonalBatches.Perform?
     /// What devices handed over to be done here.
-    @ObservationIgnored private(set) var batches: PersonalBatches?
+    private(set) var batches: PersonalBatches?
     @ObservationIgnored private var identity: PersonalIdentity?
     /// How the last look through the library ended.
     @ObservationIgnored private var outcome: Result<Void, any Error>?
@@ -156,7 +156,7 @@ import SystemConfiguration
                 conditions: { PersonalBatchWork.conditions($0, defaults: defaults, library: library) },
                 perform: performsBatch ?? { await work.perform($0, $1, $2) },
                 wrote: { NotificationCenter.default.post(name: .personalWrote, object: $0.folder) })
-            batches?.keep(devices: Set(devices.devices.map(\.id)))
+            batches?.keep(devices: Set(active.map(\.id)))
             batches?.start(location)
         }
         Task {
@@ -374,13 +374,15 @@ import SystemConfiguration
             do { return try .value(PersonalFeeds(location: folder, defaults: defaults).answer(change)) } catch PersonalFeeds.Problem.busy { return .refusal(503, "busy") } catch is PersonalFeeds.Problem {
                 return .refusal(503, "feeds_unavailable")
             }
-        case .taskConditions, .taskSubmit, .taskStatus:
+        case .taskConditions, .taskSubmit, .taskStatus, .taskCancel, .taskRetry:
             guard let batches, let folder else { return .refusal(503, "tasks_unavailable") }
-            batches.keep(devices: Set(devices.devices.map(\.id)))
+            batches.keep(devices: Set(active.map(\.id)))
+            batches.heard(device.id, folder)
             if operation == .taskConditions { return try .value(batches.now(folder)) }
-            if operation == .taskStatus {
-                guard let ask = try? JSONDecoder().decode(BatchTask.Ask.self, from: request.body) else { return .refusal(400, "invalid_request") }
-                batches.start(folder)
+            if operation != .taskSubmit {
+                guard let ask = try? JSONDecoder().decode(BatchTask.Ask.self, from: request.body), ask.requests.count <= 600 else { return .refusal(400, "invalid_request") }
+                if operation == .taskCancel { batches.cancel(ask.requests) }
+                if operation == .taskRetry { batches.retry(ask.requests, of: device.id, folder) }
                 return try .value(BatchTask.Status(tasks: batches.progress(ask.requests, of: device.id)))
             }
             guard let submit = try? JSONDecoder().decode(BatchTask.Submit.self, from: request.body) else { return .refusal(400, "invalid_request") }

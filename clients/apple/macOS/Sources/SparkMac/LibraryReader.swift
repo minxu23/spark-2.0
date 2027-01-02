@@ -58,6 +58,7 @@ struct LibraryReader: View {
         }
             .scrollContentBackground(.hidden)
         .background(paper)
+        .modifier(RemovedPictureBar(workspace: workspace, articleID: article.id))
         .foregroundStyle(Theme.ink)
         .environment(\.colorScheme, night ? .dark : .light)
         .task(id: readable) {
@@ -478,6 +479,8 @@ struct RichArticle: NSViewRepresentable {
         private var appliedFooter: [RelatedLink] = []
         private var handledEpisodeInfoRequest: UUID?
         private var handledColumnRequest: Workspace.ColumnRequest?
+        /// The picture under the last click for a menu. The page says it just before the menu opens.
+        private var pointed: (part: Int, href: String, article: String, at: Date)?
         init(_ parent: RichArticle) {
             self.parent = parent
             handledEpisodeInfoRequest = parent.episodeInfoRequest
@@ -523,7 +526,8 @@ struct RichArticle: NSViewRepresentable {
             config.websiteDataStore = .nonPersistent()
             config.setURLSchemeHandler(fonts, forURLScheme:"spark-type")
             config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"spark")
-            let view = WKWebView(frame:.zero,configuration:config)
+            let view = ReaderWebView(frame:.zero,configuration:config)
+            view.pictureItem = { [weak self] in self?.pictureItem() }
             view.navigationDelegate = self
             view.underPageBackgroundColor = ReaderSurface.color(parent.style.sheet, night: parent.night, palette: parent.palette)
             if let page = RichArticle.page { view.loadHTMLString(page, baseURL:nil) }
@@ -534,6 +538,21 @@ struct RichArticle: NSViewRepresentable {
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             !loaded && action.request.url?.absoluteString == "about:blank" ? .allow : .cancel
         }
+        func pictureItem() -> NSMenuItem? {
+            guard let pointed, Date().timeIntervalSince(pointed.at) < 2, pointed.article == parent.article.id,
+                  parent.workspace.canRemovePicture(of: parent.article) else { return nil }
+            let item = NSMenuItem(title: "删除这张图片", action: #selector(removePointedPicture), keyEquivalent: "")
+            item.target = self
+            item.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
+            return item
+        }
+
+        @objc private func removePointedPicture() {
+            guard let pointed, pointed.article == parent.article.id else { return }
+            let article = parent.article, ws = parent.workspace
+            Task { await ws.removePicture(pointed.href, part: pointed.part, of: article) }
+        }
+
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { parent.failed = true }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             Task { @MainActor [weak self, weak webView] in
@@ -692,6 +711,11 @@ struct RichArticle: NSViewRepresentable {
                    let offset = event["offset"] as? Double, offset.isFinite {
                     ws.recordReaderSpot(article, .init(part:n,block:block,offset:offset,percent:percent,edition:event["edition"] as? String))
                 }
+            case "pictureMenu":
+                if let n = event["part"] as? Int, article.documents.indices.contains(n),
+                   let href = event["href"] as? String, !href.isEmpty, href.utf16.count <= 8192 {
+                    pointed = (n, href, article.id, Date())
+                } else { pointed = nil }
             case "keepPicture":
                 guard let n = event["part"] as? Int, article.documents.indices.contains(n),
                       let href = event["href"] as? String else { replyHandler(nil,"图片引用不完整"); return }
@@ -794,5 +818,17 @@ struct RichArticle: NSViewRepresentable {
             }
             replyHandler(true,nil)
         }
+    }
+}
+
+/// Adds to the menu of the page what only Spark can do with a picture.
+final class ReaderWebView: WKWebView {
+    var pictureItem: (() -> NSMenuItem?)?
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        guard let item = pictureItem?() else { return }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(item)
     }
 }

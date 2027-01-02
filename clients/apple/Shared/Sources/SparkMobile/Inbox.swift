@@ -227,7 +227,7 @@ public struct InboxFolder: Sendable {
                 let existing = zip(Self.names(files.map(\.name)), files).map {
                     LocalLibrary.Entry.File(name: $0, digest: "", size: $1.data.count)
                 }
-                let taken = PagePictures.embedded(page.text, data: page.embedded, beside: existing)
+                let taken = PagePictures.embedded(page.text, data: page.embedded, beside: existing, page: page.address)
                 placed = taken.files.map(\.name)
                 files += taken.files
                 text = [page.kind == .selection ? "" : page.facts.line, taken.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
