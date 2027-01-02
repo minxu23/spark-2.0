@@ -97,7 +97,14 @@ internal object MacShare {
     /** One subscription, as both sides need it to begin. The first of its addresses is the one to ask. */
     @Serializable data class Feed(val addresses: List<String>, val title: String, val kind: String, val group: String, val skipsShorts: Boolean,
         /** Only the Mac says this, and only of a source of 「信息」: it is not checked on its own there. A device follows when this changes. */
-        val manual: Boolean? = null)
+        val manual: Boolean? = null,
+        val shortsChosen: Boolean? = null) {
+        val shorts: Boolean? get() = when (shortsChosen) {
+            true -> skipsShorts
+            false -> null
+            null -> if (skipsShorts && kind != "播客") true else null
+        }
+    }
     /** What the phone did with its subscriptions. With nothing in it, it only asks for the list. [remove] has the addresses of each one that a person left here. */
     @Serializable data class FeedChange(val add: List<Feed> = emptyList(), val remove: List<List<String>> = emptyList(), val shorts: List<Shorts>? = null) {
         @Serializable data class Shorts(val addresses: List<String>, val skips: Boolean)
