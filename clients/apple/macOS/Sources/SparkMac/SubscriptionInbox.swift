@@ -364,7 +364,7 @@ enum EpisodeWriter {
     }
 
     @discardableResult static func save(_ row:FeedResult,feed:Subscription,library:LocalLibrary,mode:EpisodeMode,
-                     extraFields:String="",localModel:String="",translationRoot:URL?=nil,approvedCloud:ModelConnection?=nil,
+                     intro:Bool=false,extraFields:String="",localModel:String="",translationRoot:URL?=nil,approvedCloud:ModelConnection?=nil,
                      checkPodcastWrite:@MainActor @Sendable () throws -> Void = {},
                      progress:@escaping @MainActor @Sendable (String)->Void = {_ in},
                      captionFailure:@MainActor @Sendable (any Error)->Void = {_ in},
@@ -372,10 +372,16 @@ enum EpisodeWriter {
                      timedSubtitles:@escaping @Sendable (URL) async throws -> CaptionTimeline = OfflineCapture.timedSubtitles,
                      transcribe:(@Sendable (URL) async throws -> String)? = nil,
                      video:@Sendable (URL) async throws -> OfflineCapture.Asset = OfflineCapture.video) async throws -> Bool {
-        guard let url=row.url,row.selectable,mode != .link || row.status == .pending else {throw LibraryIssue.changed}
-        let old = row.status == .link ? try LibraryWriter.latest(library.location,path:row.path):nil
+        // `intro` is a file that has nothing of the episode but what the feed said, such as one that a phone brought.
+        // The words go into it, below what is there.
+        guard let url=row.url,row.selectable || intro,mode != .link || row.status == .pending else {throw LibraryIssue.changed}
+        let old = row.status == .link || intro ? try LibraryWriter.latest(library.location,path:row.path):nil
         if row.status == .pending, library.records[row.path] != nil {throw LibraryIssue.changed}
-        if let old {
+        if intro {
+            guard let old,mode == .subtitles,EpisodeContent(old) == .intro,let id=row.video,
+                  library.records[row.path]?.article.documents.count == 1,
+                  library.records[row.path].map({ArrivingEpisode.video(of:$0.article).contains(id)}) == true else {throw LibraryIssue.changed}
+        } else if let old {
             let entry=FeedParser.Entry(title:row.title,link:url.absoluteString,key:"yt:video:"+(row.video ?? ""),published:row.published)
             guard let id=row.video,generated(library,path:row.path,entry:entry,feed:feed),
                   row.episodeSparkID.map({MarkdownIdentity(old).id == $0}) ?? true,
@@ -420,6 +426,11 @@ enum EpisodeWriter {
         try Task.checkCancellation()
         var text=old ?? LibraryWriter.document(row.title,kind:feed.archiveCategory,source:feed.title,body:"[原文](<"+url.absoluteString+">)",link:url.absoluteString,published:row.published)
         var fields=old == nil ? feed.groupField + extraFields : ""
+        // The line of an excerpt gives way to one of the words, which the summary replaces later.
+        if intro,let end=text.range(of:"\n---\n") {
+            let head=text[..<end.lowerBound].split(separator:"\n",omittingEmptySubsequences:false).filter{!$0.hasPrefix("tldr:")}
+            text=head.joined(separator:"\n")+text[end.lowerBound...]
+        }
         var transcriptAttachment: EpisodeTranscript?
         if short,old?.contains("\nshort: true\n") != true {fields+="short: true\n"}
         if let duration=row.duration,duration.wholeMatch(of:/[0-9:.]{1,16}/) != nil,old?.contains("\nduration:") != true {
@@ -453,7 +464,7 @@ enum EpisodeWriter {
             fields+="spark_transcript_sha256: " + LibraryWriter.hash(notes.paragraphs.joined(separator:"\n\n")) + "\n"
             try Task.checkCancellation()
             fields+=usedASR ? "spark_text_source: local_asr\n":"spark_text_source: youtube\n"
-            if !short,old?.contains("\ntldr:") != true,let first=notes.highlights.first {
+            if !short,!text.contains("\ntldr:"),let first=notes.highlights.first {
                 fields+="tldr: "+String(decoding:try JSONEncoder().encode(String(first.prefix(280))),as:UTF8.self)+"\n"
             }
             text+="\n\n"+notes.markdown+"\n"

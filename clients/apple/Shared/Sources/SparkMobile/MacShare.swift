@@ -359,6 +359,8 @@ extension MacShare {
         public var isTrash = false
         public var title = "", body = "", category = "", source = ""
         public var link, author: String?
+        /// What says which episode this is, whatever the title.
+        public var video, audio: String?
         public var published, created, seconds: Int?
         public var summary: String?
         public var files = [Article.File]()
@@ -388,6 +390,8 @@ extension MacShare {
             created = try c.decodeIfPresent(Int.self, forKey: .created)
             seconds = try c.decodeIfPresent(Int.self, forKey: .seconds)
             summary = try c.decodeIfPresent(String.self, forKey: .summary)
+            video = try c.decodeIfPresent(String.self, forKey: .video)
+            audio = try c.decodeIfPresent(String.self, forKey: .audio)
         }
         public init(id: String, request: String, base: String) { (self.id, self.request, self.base) = (id, request, base) }
     }
@@ -405,7 +409,11 @@ extension MacShare {
 
     public struct Done: Codable, Sendable, Equatable {
         public var outcome: Outcome
-        public init(_ outcome: Outcome) { self.outcome = outcome }
+        /// With `passed`: the article of the Mac that is the same episode, so that nothing was added.
+        public var same: String?
+        /// Whether that one holds at least as much, so that the copy of the device can go.
+        public var covers: Bool?
+        public init(_ outcome: Outcome, same: String? = nil, covers: Bool? = nil) { (self.outcome, self.same, self.covers) = (outcome, same, covers) }
     }
 
     /// What was done with an article on the device since both sides last agreed.
