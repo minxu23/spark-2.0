@@ -27,6 +27,26 @@ struct EpisodeManuscriptTests {
         return (loc,try await LocalLibrary.load(LocalLibrary.scan(loc)),path,original)
     }
 
+    /// Collection stores the captions after the library was scanned.
+    @Test func captionsStoredAfterTheScanAreRead() async throws {
+        let (loc,_,path,original) = try await episode()
+        let link = try #require(TranscriptEvidence.reference(original))
+        let file = loc.folder.appendingPathComponent("Spark/播客/" + link)
+        try FileManager.default.removeItem(at:file)
+        let library = try await LocalLibrary.load(LocalLibrary.scan(loc))
+        try Data(Self.captions.utf8).write(to:file)
+        #expect(EpisodeManuscript.paragraphs(try EpisodeDraft(original),original:original,path:path,library:library) != nil)
+    }
+
+    @Test func aRefusalIsNotASummary() async throws {
+        let (loc,library,path,original) = try await episode()
+        await #expect(throws:(any Error).self) {
+            try await EpisodeWriter.completeSummary(library:library,path:path,original:original,model:"fixture",
+                manuscriptAsk:{ prompt,_,_ in prompt.contains("TLDR:") ? "抱歉，我无法处理这段内容。" : Self.answer(prompt) })
+        }
+        #expect(try LibraryWriter.latest(loc,path:path) == original)
+    }
+
     @Test func speakersSummaryAndEditedManuscript() async throws {
         let (loc,library,path,original) = try await episode()
         try await EpisodeWriter.completeSummary(library:library,path:path,original:original,model:"fixture",

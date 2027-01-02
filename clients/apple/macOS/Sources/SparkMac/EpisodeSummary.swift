@@ -16,6 +16,7 @@ extension EpisodeWriter {
         if let truncated=error as? ModelConnection.Truncated {return truncated.localizedDescription}
         if error is DecodingError {return "节目小结格式不完整，请继续整理。"}
         if error is URLError {return "模型连接失败，请检查服务或网络。"}
+        if let said=(error as? LocalizedError)?.errorDescription {return said}
         return "未能完成节目整理，请检查稿件是否有改动。"
     }
 
@@ -54,8 +55,8 @@ extension EpisodeWriter {
             let podcast = draft.header.contains("kind: \"播客\"") || library.records[path]?.article.kind == "播客"
             if podcast, manuscriptAsk != nil || (approvedCloud != nil && podcastPrompt == nil),
                let paragraphs = EpisodeManuscript.paragraphs(draft,original:original,path:path,library:library) {
-                let updated = try await EpisodeManuscript.write(draft,paragraphs:paragraphs,
-                    cache:translationRoot.map { EpisodeManuscript.Answers(root:$0,path:path,model:approvedCloud?.description ?? model) },
+                let cache = translationRoot.map { EpisodeManuscript.Answers(root:$0,path:path,model:approvedCloud?.description ?? model) }
+                let updated = try await EpisodeManuscript.write(draft,paragraphs:paragraphs,cache:cache,
                     progress:progress,check:{
                         try checkPodcastWrite()
                         guard try LibraryWriter.latest(library.location,path:path).utf8.elementsEqual(original.utf8)
@@ -69,6 +70,8 @@ extension EpisodeWriter {
                     try checkPodcastWrite()
                     try LibraryWriter.write(library.location,path:path,text:updated,expected:original)
                 }
+                // Only now: until the article is written, the paid answers may be needed again.
+                await cache?.clear()
                 return
             }
             // Edited titles are not covered by the consent check for sending caption text.

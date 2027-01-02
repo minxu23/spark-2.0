@@ -221,7 +221,7 @@ struct EpisodeCompletionBar: View {
                 Button("取消",role:.cancel) {}
             } message: {
                 Text((item.step == .organize ? "" : "音频只临时下载到本机转写，完成后删除。")
-                     + (confirm.map { "转写正文将分批发送至 " + $0.description + " 翻译和整理，可能产生费用。" } ?? ""))
+                     + (confirm.map { "转写正文（播客另含节目标题、节目名和稿件开头的简介）将分批发送至 " + $0.description + " 翻译和整理，可能产生费用。" } ?? ""))
             }
         }
     }
