@@ -522,7 +522,7 @@ extension LibraryJobs {
                             var expectedRows=plan.rows[feed.id] ?? []
                             // Earlier feeds in this plan may already have published their results.
                             @MainActor func stillAuthorized() -> Bool {
-                                subscriptions.contains(feed) && plan.feeds.contains(feed) &&
+                                subscriptions.contains(where:{ $0.sameChoice(as:feed) }) && plan.feeds.contains(feed) &&
                                 results[feed.id]==expectedRows && episodeTarget==plan.target &&
                                 service.permits(fresh.location) && workspace.jobs === self && !Task.isCancelled
                             }
@@ -608,7 +608,7 @@ extension LibraryJobs {
                                 let role: ModelRole = feed.usesEpisodeModel ? .episode : .summary
                                 let complete=try await EpisodeWriter.save(row,feed:feed,library:fresh,mode:mode,localModel:localModel,translationRoot:translationRoot,
                                     approvedCloud:feed.usesEpisodeModel ? cloud : nil,checkPodcastWrite:{
-                                        guard self.target(role) == selected, self.subscriptions.contains(feed) else { throw LibraryIssue.changed }
+                                        guard self.target(role) == selected, self.subscriptions.contains(where:{ $0.sameChoice(as:feed) }) else { throw LibraryIssue.changed }
                                         try self.checkPodcastWrite(workspace,location:fresh.location,path:row.path)
                                     },progress:{ [self] step in self.importProgress=step+suffix },captionFailure:{ error in
                                         let failure=error as? LibraryWriter.Failure
