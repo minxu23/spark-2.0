@@ -97,12 +97,29 @@ struct CatalogMediaShelf: View {
 
     private var controls: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { modes; Spacer(minLength: 3); scope }
-            VStack(alignment: .leading, spacing: 0) { modes; scope }
+            HStack(spacing: 8) { modes; Spacer(minLength: 3); collect; scope }
+            VStack(alignment: .leading, spacing: 0) { modes; HStack(spacing: 14) { collect; scope } }
         }
         .padding(.horizontal, margin - 9)
         .padding(.vertical, 3)
         .overlay(alignment: .bottom) { Rule().padding(.horizontal, margin) }
+    }
+
+    /// On the page itself: inside the range sheet or the shelf tools it was not found.
+    @ViewBuilder private var collect: some View {
+        if kind == .podcast, connection.isLocal || connection.canWrite {
+            Button(action: collectEpisode) {
+                Label(words("收录单集", "Add episode"), systemImage: "plus")
+                    .labelStyle(.titleAndIcon)
+                    .lineLimit(1).fixedSize()
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.tone(.accent))
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("catalog.podcast.collect")
+        }
     }
 
     private var modes: some View {
