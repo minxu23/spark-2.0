@@ -4,6 +4,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.UnknownHostException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -58,6 +59,8 @@ data class Feed internal constructor(
 
     companion object { val KINDS = listOf("信息", "播客", "会议") }
 }
+
+data class VideoName(val title: String, val channel: String)
 
 /** Finds and reads feeds on the network. The rules are those of `FeedSource.swift`. */
 internal class FeedSource(private val load: Load) {
@@ -160,6 +163,19 @@ internal class FeedSource(private val load: Load) {
         }
         if (!CHANNEL.matches(channel)) throw Failure("没有认出这个频道，请使用频道页或播放列表的地址。")
         return known("$VIDEOS?channel_id=$channel".toHttpUrl(), skipsShorts, whole)
+    }
+
+    suspend fun videoName(video: String): VideoName? {
+        val site = "https://www.youtube.com"
+        val answer = try {
+            withTimeoutOrNull(8_000) { load.load("$site/oembed?format=json&url=$site/watch?v=$video", null, null) }
+        } catch (_: IOException) { null } ?: return null
+        val fields = elementOrNull(String(answer.data)) as? JsonObject ?: return null
+        fun line(key: String) = (fields[key] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+            .replace(Regex("[\r\n\u000B\u000C\u0085\u2028\u2029]"), " ").trim().firstPoints(200)
+        val title = line("title")
+        val channel = line("author_name")
+        return if (title.isEmpty() && channel.isEmpty()) null else VideoName(title, channel)
     }
 
     // YouTube without a feed

@@ -300,7 +300,13 @@ internal fun ColumnScope.MediaShelf(connection: Connection, place: Place, catego
             item { Inset { when {
                 failed -> Note("这里的资料读不出来。")
                 data == null -> Working("正在读取…")
-                else -> Note("暂无${category}资料")
+                else -> Column {
+                    Note("暂无${category}资料")
+                    if (category == "播客" && connection.isLocal) PlainLink("收录单集") {
+                        place.want = Place.Want.EPISODE
+                        place.over = Place.Over.Add
+                    }
+                }
             } } }
         }
         return

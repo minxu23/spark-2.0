@@ -138,6 +138,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
     private val source = FeedSource(load)
+    suspend fun videoName(video: String) = source.videoName(video)
     private val folder = File(library.root, "Feeds")
     private val files = Mutex()
     /** As the files have them. */

@@ -44,6 +44,15 @@ struct CollectTests {
         #expect(workspace.collectKind == nil)
     }
 
+    @Test func oneVideoIsFiledUnderItsChannel() throws {
+        var source = MeetingSource()
+        let url = try #require(URL(string: "https://www.youtube.com/watch?v=abcdefghijk"))
+        try source.add(Data(#"{"id":"abcdefghijk","title":"合成单期","channel":"合成频道"}"#.utf8), from: url)
+        #expect(source.title.isEmpty && source.channel == "合成频道" && source.topics.map(\.title) == ["合成单期"])
+        try source.add(Data(#"{"id":"bcdefghijkl","title":"另一期","channel":"另一频道"}"#.utf8), from: url)
+        #expect(source.channel.isEmpty)
+    }
+
     @Test func linksAreSortedIntoPagesAndEpisodes() {
         let links = LinkIntake("""
             https://example.com/a

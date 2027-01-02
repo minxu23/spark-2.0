@@ -108,6 +108,14 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
         CapturePanel(if (preview) "确认收录这一期" else "收录播客单集", leave) {
             problem?.let { Note(it) }
             if (!preview) {
+                val subscriptions = session.subscriptions
+                val address = episodeUrl
+                LaunchedEffect(address) {
+                    val video = WebAddress.video(address) ?: return@LaunchedEffect
+                    val name = subscriptions?.videoName(video) ?: return@LaunchedEffect
+                    if (title.isBlank()) title = name.title
+                    if (show.isBlank()) show = name.channel
+                }
                 Meta("只收录这一期，不会自动订阅节目。")
                 Field(episodeUrl, { episodeUrl = it; problem = null }, "单集链接", hint = "https://…")
                 Field(show, { show = it }, "节目名称", hint = "填写所属节目")
