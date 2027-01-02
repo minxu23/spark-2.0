@@ -74,7 +74,7 @@ struct SubscriptionCatalogueView: View {
         let collected = catalogue.entries.filter(\.isCollected).count
         AccountNote(t("共 \(catalogue.entries.count) 项，已收 \(collected) 项", "\(catalogue.entries.count) items, \(collected) in library"))
         if catalogue.isPartial {
-            Note(text: t("这次只读到最近的一部分。", "Only the latest items could be read this time."))
+            Note(text: t("清单不完整，只列出这次读到的部分。", "The list is incomplete. Only what could be read is shown."))
         }
         TextField(t("按标题查找", "Search titles"), text: $words)
             .padding(.horizontal, 13).frame(minHeight: 46)
@@ -142,6 +142,7 @@ struct SubscriptionCatalogueView: View {
             catalogue?.markCollected(done.taken)
             selected.subtract(done.taken)
             var parts = [done.created > 0 ? t("收进书架 \(done.created) 项", "\(done.created) collected")
+                         : done.taken.isEmpty ? t("没有收进书架", "Nothing was collected")
                          : t("所选内容已经在书架里", "The selection is already in the library")]
             if done.left > 0 { parts.append(t("\(done.left) 项在废纸篓里，没有收", "\(done.left) in the trash were left out")) }
             if let problem = subscriptions.problem { parts.append(problem) }

@@ -565,8 +565,14 @@ import Testing
         let list = try await feeds.catalogue(of: feed.id)
         #expect(list.entries.count == 30 && !list.isPartial)
         feeds.setPaused(feed.id, false)
+        let asked = web.count(browse)
         await feeds.check()
         #expect(try await titles(session).isEmpty)
+        // The whole list is not asked for twice a day.
+        #expect(web.count(browse) == asked)
+        var old = try #require(feeds.feeds.first)
+        old.wholeAt = .distantPast
+        #expect(feeds.save(old))
         web[browse + "#later"] = .success(page(21...31, more: false))
         await feeds.check()
         #expect(try await titles(session) == ["v31"])
