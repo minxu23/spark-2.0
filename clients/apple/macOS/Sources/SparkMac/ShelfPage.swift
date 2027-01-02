@@ -17,6 +17,7 @@ struct ShelfPage:View {
     @State var meetingEditor: MeetingSelection?
     @State var podcastFilters = false
     @State var podcastBackfill = false
+    @State var showWriting: ShowWritingRequest?
     var gap:CGFloat { min(68,max(32,railWidth*0.2)) }
     @State private var found:Set<String>?
     @State private var lookup:SearchKey?
