@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS feed_reuploads(
 CREATE TRIGGER IF NOT EXISTS forget_reupload AFTER DELETE ON feed_items BEGIN
     DELETE FROM feed_reuploads WHERE source=OLD.source AND id=OLD.id;
 END;
+-- Playlists that were once read to their end. What turns up there later is new.
+CREATE TABLE IF NOT EXISTS feed_whole(source TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS feed_history(
     owner TEXT, id TEXT, ignored INTEGER DEFAULT 0, document TEXT DEFAULT '', failed INTEGER DEFAULT 0,
     PRIMARY KEY(owner,id));
@@ -285,6 +287,7 @@ def ingest(c, target, rows, now):
         boundary = target["checked"] - LATE
         if enabled:
             boundary = min(boundary, enabled)
+    whole_before = bool(c.execute("SELECT 1 FROM feed_whole WHERE source=?", (source,)).fetchone())
     accepted = 0
     previous = None
     first = None
@@ -363,8 +366,18 @@ def ingest(c, target, rows, now):
             # An agenda does not say when the recording came. What it did not list before came since the last check.
             prior = c.execute("SELECT published FROM feed_items WHERE source=? AND id=?", (source, key)).fetchone()
             published = prior["published"] if prior else datetime.fromtimestamp(now, timezone.utc).isoformat() if target["checked"] else ""
+        if item.get("listed"):
+            # The page of a list gives no date. What it did not name before came since it was last read to its end.
+            prior = c.execute("SELECT published,url FROM feed_items WHERE source=? AND id=?", (source, key)).fetchone()
+            published = prior["published"] if prior else datetime.fromtimestamp(now, timezone.utc).isoformat() if whole_before else ""
+            # The feed may have named it as a short one, which its address tells.
+            url = prior["url"] if prior else url
         at = timestamp(published)
-        if at is None or at > now + 300:
+        if item.get("listed") and not published:
+            initial = "backlog"
+        elif item.get("listed") and whole_before:
+            initial = "new"
+        elif at is None or at > now + 300:
             initial = "unknown"
         elif boundary and at > boundary:
             initial = "new"
@@ -410,6 +423,8 @@ def ingest(c, target, rows, now):
             c.executemany("INSERT OR REPLACE INTO feed_reuploads VALUES(?,?,?)",
                           [(source, key, leader) for key in (leader, member)])
     require(not rows or accepted, 400, "invalid_feed")
+    if any(item.get("whole") for item in rows):
+        c.execute("INSERT OR IGNORE INTO feed_whole VALUES(?)", (source,))
     c.execute("""DELETE FROM feed_items WHERE source=? AND rowid IN (
                  SELECT rowid FROM feed_items WHERE source=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)""",
               (source, source, ITEMS_KEPT))

@@ -1,6 +1,7 @@
 """Offline transport and parser tests."""
 import gzip
 from io import BytesIO
+import json
 import os
 import tempfile
 import socket
@@ -141,7 +142,41 @@ class SubscriptionFetchTests(unittest.TestCase):
             self.assertEqual(fetch.discover("https://youtube.com/" + path), [
                 dict(title="Video", url="https://www.youtube.com/watch?v=1", guid="yt:1",
                      published="", summary="Info")])
-            self.assertIn(("/feeds/videos.xml?" + query).encode(), self.stream.sendall.call_args.args[0])
+            self.assertTrue(any(("/feeds/videos.xml?" + query).encode() in call.args[0] for call in self.stream.sendall.call_args_list))
+
+    def test_a_playlist_is_read_to_its_end(self):
+        def row(key, title="T"):
+            return {"lockupViewModel": {"contentType": "LOCKUP_CONTENT_TYPE_VIDEO", "contentId": key,
+                                        "metadata": {"lockupMetadataViewModel": {"title": {"content": title}}}}}
+        more = {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "t"}}}}
+        pages = [{"contents": [row("video1"), row("video2"), more]}, {"contents": [row("video3"), row("gone1", "[Deleted video]")]}]
+        feed = (b'<feed xmlns="urn:atom"><entry><id>yt:1</id><title>One</title>'
+                b'<link href="/watch?v=video1"/></entry></feed>')
+        self.stream.makefile.side_effect = [ok(feed), *(ok(json.dumps(page).encode()) for page in pages)]
+        fetch._LISTS.clear()
+        with patch("packages.foundation.youtube_gate.time.sleep"):
+            rows = fetch.discover("https://youtube.com/playlist?list=PL-x")
+        self.assertEqual([(r["url"][-6:], r.get("listed", False), r["whole"]) for r in rows],
+                         [("video1", False, True), ("video2", True, True), ("video3", True, True)])
+        sent = self.stream.sendall.call_args.args[0]
+        self.assertTrue(sent.startswith(b"POST /youtubei/v1/browse"))
+        self.assertIn(b'"continuation": "t"', sent)
+        # The same day the list is not asked for again.
+        self.stream.makefile.side_effect = [ok(feed)]
+        with patch("packages.foundation.youtube_gate.time.sleep"):
+            self.assertEqual(fetch.discover("https://youtube.com/playlist?list=PL-x"), rows)
+        # A refusal by YouTube leaves what the feed named.
+        fetch._LISTS.clear()
+        self.stream.makefile.side_effect = [ok(feed), BytesIO(b"HTTP/1.1 429 Too Many\r\n\r\n")]
+        with patch("packages.foundation.youtube_gate.time.sleep"):
+            self.assertEqual(len(fetch.discover("https://youtube.com/playlist?list=PL-x")), 1)
+        # A page that cannot be read leaves what the feed and the earlier pages named, and the list is not whole.
+        fetch._LISTS.clear()
+        self.stream.makefile.side_effect = [ok(feed), ok(json.dumps(pages[0]).encode()), ok(b"<html>")]
+        with patch("packages.foundation.youtube_gate.time.sleep"):
+            rows = fetch.discover("https://youtube.com/playlist?list=PL-x")
+        self.assertEqual(len(rows), 2)
+        self.assertFalse(any("whole" in r for r in rows))
 
     def test_handle_uses_only_canonical_feed(self):
         channel = "UC" + "x"*22

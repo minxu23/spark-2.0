@@ -358,7 +358,7 @@ struct RemoteSubscriptionView: View {
           if m.canGather { Text("会议").tag("meeting") }
         }.secondaryPicker()
         if m.kind == "meeting" {
-          Text("填列出全部录像的议程网页，会自动读出分会。也可以填 YouTube 播放列表，但没有分会，而且每次只能读到最新的 15 个视频。")
+          Text("填列出全部录像的议程网页，会自动读出分会。也可以填 YouTube 播放列表，会读出整个列表（服务器是旧版时只有最新15个），但没有分会。")
             .font(.callout).foregroundStyle(Theme.muted)
         }
         Toggle("批量导入", isOn: $m.importing)

@@ -86,6 +86,20 @@ class SubscriptionFlowCases:
             call(*args, **kwargs)
         self.assertEqual((failure.exception.code, failure.exception.reason), (code, reason))
 
+    def test_what_a_playlist_gains_after_it_was_read_whole_is_new(self):
+        source = self.source("list", "podcast")
+        def rows(*keys, whole=True):
+            return [dict(title=key, url="https://www.youtube.com/watch?v=" + key, published="", guid="", summary="",
+                         listed=True, **({"whole": True} if whole else {})) for key in keys]
+        def states(found):
+            self.feeds[source["url"]] = found
+            return {item["title"]: item["state"] for item in self.check(source)["items"]}
+        self.assertEqual(states(rows("v1", "v2", whole=False)), dict(v1="backlog", v2="backlog"))
+        self.assertEqual(states(rows("v1", "v2", "v3")), dict(v1="backlog", v2="backlog", v3="backlog"))
+        self.assertEqual(states(rows("v1", "v2", "v3", "v4")), dict(v1="backlog", v2="backlog", v3="backlog", v4="new"))
+        # What leaves the feed and shows on the list only keeps what was known of it.
+        self.assertEqual(states(rows("v4", "v1"))["v4"], "new")
+
     def test_video_belongs_to_podcast_before_news(self):
         news = self.source("aaa")
         show = self.source("zzz", "podcast")

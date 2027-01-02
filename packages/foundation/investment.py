@@ -995,7 +995,9 @@ def discovered(c, target, known, now):
     if known is None or not target["checked"]:
         return
     fresh = [row for row in c.execute("SELECT * FROM feed_items WHERE source=? ORDER BY published,id", (target["id"],))
-             if row["id"] not in known and not _split(row, target["checked"])]
+             if row["id"] not in known and not _split(row, target["checked"])
+             # Old videos that a list shows for the first time have no date. They were not just published.
+             and not (row["video"] and row["initial"] == "backlog" and not row["published"])]
     if not fresh:
         return
     for row in c.execute("""SELECT t.*,p.rev FROM investment_tracks t JOIN investment_projects p ON p.id=t.project

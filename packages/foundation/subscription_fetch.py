@@ -9,8 +9,9 @@ from .youtube_gate import channel_gate, is_youtube, RateLimited
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
-from http.client import HTTPResponse
+from http.client import HTTPException, HTTPResponse
 from ipaddress import ip_address, ip_network
+import json
 import re
 import socket
 import ssl
@@ -28,6 +29,12 @@ _LIMIT = 2 * 1024 * 1024
 _FEED_LIMIT = 8 * 1024 * 1024
 # Podcasts with decades of episodes fit. A hostile feed must not add more than this at once.
 _ENTRIES = 5000
+_BROWSE = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
+# A playlist gives a hundred videos to a page.
+_PAGES = 20
+# A list that was read to its end is not asked for again for a day. Process memory only.
+_AGAIN = 86400
+_LISTS = {}
 _SLOTS = BoundedSemaphore(16)
 _TRANSITION = tuple(map(ip_network, ("64:ff9b::/96", "2001::/32", "2002::/16")))
 
@@ -75,7 +82,7 @@ class _EnterYouTube(Exception):
     """Return to the caller to wait outside the network worker pool."""
 
 
-def _download(url, end, active, gated, hops, feed, sink=None, most=0):
+def _download(url, end, active, gated, hops, feed, sink=None, most=0, data=None):
     """The body as bytes. With a `sink` it goes there instead, because audio must not fill the memory."""
     limit = most if sink else _FEED_LIMIT if feed else _LIMIT
 
@@ -103,7 +110,9 @@ def _download(url, end, active, gated, hops, feed, sink=None, most=0):
         path = quote(p.path or "/", safe="/%:@!$&'()*+,;=-._~")
         if p.query:
             path += "?" + quote(p.query, safe="/?%:@!$&'()*+,;=-._~")
-        request = (f"GET {path} HTTP/1.1\r\nHost: {authority}\r\n"
+        # Only the page of a list is asked with a body.
+        posted = "" if data is None else f"Content-Type: application/json\r\nContent-Length: {len(data)}\r\n"
+        request = (f"{'GET' if data is None else 'POST'} {path} HTTP/1.1\r\nHost: {authority}\r\n{posted}"
                    "User-Agent: Spark/1.0\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")
         # Connect directly to the validated sockaddr. Keep DNS name for TLS and Host.
         with socket.socket(family, kind, proto) as raw:
@@ -113,7 +122,7 @@ def _download(url, end, active, gated, hops, feed, sink=None, most=0):
             with context.wrap_socket(raw, server_hostname=host) as stream:
                 active[0] = stream
                 stream.settimeout(patience())
-                stream.sendall(request.encode("ascii"))
+                stream.sendall(request.encode("ascii") + (data or b""))
                 with HTTPResponse(stream) as response:
                     response.begin()
                     if is_youtube(host) and response.status in (401, 403, 429):
@@ -121,7 +130,7 @@ def _download(url, end, active, gated, hops, feed, sink=None, most=0):
                     headers = response.headers
                     if response.status in (301, 302, 303, 307, 308):
                         location = headers.get("Location")
-                        if not location:
+                        if not location or data is not None:
                             raise ValueError("Missing redirect target")
                         url = urljoin(url, location)
                         if sink and url.startswith("http://"):
@@ -183,6 +192,86 @@ def save(url, path, most, seconds):
     return bool(headers.get("Content-Length") or headers.get("Transfer-Encoding"))
 
 
+def _videos(answer):
+    """The videos of one page of a playlist in their order, how many rows of videos it had, and what asks for the next."""
+    found, rows, next_page = [], 0, ""
+
+    def token(value):
+        if isinstance(value, dict):
+            command = value.get("continuationCommand")
+            if isinstance(command, dict) and isinstance(command.get("token"), str):
+                return command["token"]
+            value = list(value.values())
+        return next(filter(None, map(token, value)), "") if isinstance(value, list) else ""
+
+    def words(value, *path):
+        for name in path:
+            value = value.get(name) if isinstance(value, dict) else None
+        return value if isinstance(value, str) else ""
+
+    def walk(value):
+        nonlocal rows, next_page
+        if isinstance(value, dict):
+            video, old = value.get("lockupViewModel"), value.get("playlistVideoRenderer")
+            if isinstance(video, dict) and video.get("contentType") == "LOCKUP_CONTENT_TYPE_VIDEO":
+                key = words(video, "contentId")
+                title = words(video, "metadata", "lockupMetadataViewModel", "title", "content")
+            elif isinstance(old, dict):
+                key = words(old, "videoId")
+                runs = (old.get("title") or {}).get("runs") or [{}]
+                title = words(runs[0], "text") or words(old, "title", "simpleText")
+            else:
+                for child in value.values():
+                    walk(child)
+                return
+            rows += 1
+            if re.fullmatch(r"[A-Za-z0-9_-]{5,20}", key) and title not in ("", "[Private video]", "[Deleted video]"):
+                found.append((key, title))
+        elif isinstance(value, list):
+            # The next page stands beside the videos. The page as a whole has a continuation of its own.
+            if any(isinstance(row, dict) and ("lockupViewModel" in row or "playlistVideoRenderer" in row) for row in value):
+                for row in value:
+                    if isinstance(row, dict):
+                        more = row.get("continuationItemRenderer") or row.get("continuationItemViewModel")
+                        next_page = token(more) if more else next_page
+            for child in value:
+                walk(child)
+    walk(answer)
+    return found, rows, next_page
+
+
+def playlist(key):
+    """All that the page of a playlist lists, and whether that is all of it. Its feed names fifteen videos only."""
+    known = _LISTS.get(key)
+    # A list of thousands takes minutes at the gate, which every other check and the subtitles wait on.
+    if known and monotonic() - known[0] < _AGAIN:
+        return known[1], True
+    videos, body = {}, {"browseId": "VL" + key}
+    for page in range(_PAGES):
+        try:
+            body["context"] = {"client": {"clientName": "WEB", "clientVersion": "2.20260101.00.00", "hl": "en"}}
+            _, _, answer = _request(_BROWSE, _TIMEOUT, True, 1, True, json.dumps(body).encode())
+            if len(answer) > _FEED_LIMIT:
+                raise ValueError("Response too large")
+            found, rows, next_page = _videos(json.loads(answer))
+        except Exception:
+            # What the feed and the earlier pages named still counts. The gate has noted a refusal by now.
+            break
+        for video, title in found:
+            videos.setdefault(video, title)
+        if page and not rows or next_page and next_page == body.get("continuation"):
+            break
+        if not next_page:
+            if videos:
+                if len(_LISTS) >= 200:
+                    _LISTS.pop(next(iter(_LISTS)), None)
+                _LISTS[key] = monotonic(), list(videos.items())
+            return list(videos.items()), bool(videos)
+        body = {"continuation": next_page}
+    # Broken off, or longer than Spark reads.
+    return list(videos.items()), False
+
+
 def _fetch(url, feed=False):
     if is_youtube(_target(url)[1]):
         return _request(url, _TIMEOUT, True, 6, feed)
@@ -199,7 +288,7 @@ def _fetch(url, feed=False):
                 raise
 
 
-def _request(url, budget, gated, hops, feed):
+def _request(url, budget, gated, hops, feed, data=None):
     # getaddrinfo has no portable timeout. Bound abandoned resolver threads too.
     result = Future()
     active = [None]
@@ -208,7 +297,8 @@ def _request(url, budget, gated, hops, feed):
         try:
             # The worker retains the gate even if the caller times out.
             with resources:
-                value = _download(url, end, active, gated, hops, feed)
+                more = {} if data is None else dict(data=data)
+                value = _download(url, end, active, gated, hops, feed, **more)
             result.set_result(value)
         except Exception as error:
             result.set_exception(error)
@@ -427,7 +517,8 @@ def meeting(url):
 
 
 def discover(url):
-    base, _, body = _fetch(_feed_url(url), feed=True)
+    feed = _feed_url(url)
+    base, _, body = _fetch(feed, feed=True)
     # Decode before checking declarations so alternate XML encodings cannot bypass it.
     partial = len(body) > _FEED_LIMIT
     xml = getincrementaldecoder("utf-8-sig")().decode(body, final=not partial)
@@ -491,4 +582,15 @@ def discover(url):
         # A feed that starts with its oldest entries would hide every new one.
         if len(dates) < 2 or datetime.fromisoformat(dates[0]) < datetime.fromisoformat(dates[-1]):
             raise ValueError("Response too large")
+    asked = _target(feed)
+    key = parse_qs(asked[0].query).get("playlist_id", [""])[0]
+    # A playlist may grow at its end, which its feed never shows. The uploads of a channel come newest first.
+    if asked[1] in ("youtube.com", "www.youtube.com", "m.youtube.com") and key and not key.startswith("UU"):
+        videos, complete = playlist(key)
+        named = {parse_qs(urlsplit(row["url"]).query).get("v", [""])[0] for row in rows}
+        rows += [dict(title=title, url="https://www.youtube.com/watch?v=" + video, published="", guid="", summary="",
+                      listed=True) for video, title in videos if video not in named]
+        if complete:
+            for row in rows:
+                row["whole"] = True
     return rows

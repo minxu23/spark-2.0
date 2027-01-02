@@ -4142,7 +4142,7 @@ function askIntervals(all, interval, back) {
 }
 
 const kindOptions = () => `<option value="info">信息</option><option value="podcast">播客</option>${canGather ? '<option value="meeting">会议</option>' : ""}`;
-const meetingHelp = "会议填列出全部录像的议程网页，会自动读出分会。也可以填 YouTube 播放列表，但没有分会，而且每次只能读到最新的 15 个视频。";
+const meetingHelp = "会议填列出全部录像的议程网页，会自动读出分会。也可以填 YouTube 播放列表，会读出整个列表，但没有分会。";
 
 function sourceForm(source) {
   const fields = source ? canGather && source.kind === "podcast" ?
