@@ -383,7 +383,9 @@ private fun CatalogueScreen(session: MobileSession, subscriptions: Subscriptions
                         if (process && done.articles.isNotEmpty() && session.current.value === connection) {
                             page.message = "正在读取正文…"
                             subscriptions.readPages(done.articles)
-                            if (session.current.value === connection) place.wish.ask(session, place) { done.articles }
+                            if (session.current.value === connection && desk.cataloguePage === page) {
+                                place.wish.ask(session, place) { done.articles }
+                            }
                         }
                         page.message = parts.joinToString("；")
                         page.collecting = false
