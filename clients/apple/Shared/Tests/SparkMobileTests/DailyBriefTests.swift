@@ -80,7 +80,7 @@ import Testing
         await session.episodes?.finished()
         func day(_ moment: Int) -> String { LibraryText.day(Date(timeIntervalSince1970: Double(moment))) }
         let prompt = try #require(world.asked.first)
-        #expect(prompt.contains("《第一期》（早茶，\(day(at - 30 * 86_400)) 发表，\(day(at)) 收到）") && !prompt.contains("《早茶》") && prompt.contains("共 1 篇"))
+        #expect(prompt.contains("《第一期》（早茶，\(day(at - 30 * 86_400)) 发表，\(day(at)) 收到）") && !prompt.contains("《早茶》"))
     }
 
     /// Clippings are mostly longer than a summary, and what counts often stands at their end.
@@ -91,6 +91,34 @@ import Testing
         await session.writeBrief()
         await session.episodes?.finished()
         #expect(world.asked.first?.contains("最后才说的结论。") == true)
+    }
+
+    /// With more articles than a few, one question chooses and the next reads what was chosen further.
+    @Test func manyAreChosenFromFirst() async throws {
+        world.answers {
+            $0.contains("这一步只选题") ? "**重点**：[2] 接入延期\n- 其他：[1][9] 一句话\n闲话 [3]"
+                : "## 今天的重点\n\n1. **接入延期。** 讲透[2]。\n\n## 其他值得看\n\n- 一句话[1]。\n\n## 首页\n\n电网接入延期到2028年[2]。"
+        }
+        let session = try session()
+        for (index, name) in ["甲", "乙", "丙", "丁"].enumerated() {
+            try await add(session, name, name, String(repeating: name, count: 12_000) + "末尾" + name, hoursAgo: Double(index + 1))
+        }
+        await session.writeBrief()
+        await session.episodes?.finished()
+        try #require(world.asked.count == 2)
+        let choosing = world.asked[0], writing = world.asked[1]
+        #expect(choosing.contains("共 4 篇") && choosing.contains("《丙》") && !choosing.contains("末尾乙"))
+        #expect(writing.contains("《乙》") && writing.contains("末尾乙") && writing.contains("《甲》") && !writing.contains("末尾甲") && !writing.contains("《丙》"))
+        #expect(writing.contains("重点：[2] 接入延期\n其他：[1] 一句话"))
+        let brief = try #require(try await briefs(session).first), body = try await session.library!.text(brief)
+        #expect(brief.summary == "电网接入延期到2028年[1]。" && brief.sources == ["乙", "甲"])
+        #expect(body.hasPrefix("电网接入延期到2028年[1]。\n\n## 今天的重点") && !body.contains("首页") && body.contains("一句话[2]。"))
+    }
+
+    @Test func aChoiceWithoutArticlesIsNone() {
+        #expect(PhoneBrief.picked("重点：没有编号\n其他：[1] 甲", count: 2) == nil)
+        #expect(PhoneBrief.picked("重点：[1][2] 甲", count: 2) == .init(main: [0, 1], notes: "重点：[1][2] 甲"))
+        #expect(PhoneBrief.read("## 今天的重点\n\n1. **甲。** 乙[1]。", count: 1) == nil)
     }
 
     @Test func longTextsShareWhatShortOnesLeave() {
@@ -129,7 +157,7 @@ import Testing
         let found = try await library.earlierBriefs(before: day, [])
         #expect(found == ["昨天\n昨天讲过接入延期。"])
         #expect(try await library.earlierBriefs(before: day, ["one"]).count == 2)
-        #expect(PhoneBrief.prompt([], .init(), earlier: found).contains("昨天讲过接入延期。"))
+        #expect(PhoneBrief.writing(PhoneBrief.material([], .init(), earlier: found)).contains("昨天讲过接入延期。"))
     }
 
     @Test func nothingNewCostsNothingAndTheLastWordsStandThere() async throws {

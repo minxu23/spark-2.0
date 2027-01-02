@@ -125,7 +125,7 @@ class DailyBriefTest {
         session.library!!.make(LocalLibrary.Entry(id = "one", title = "第一期", rev = 1, created = at, updated = at, category = "播客", source = "早茶", published = at - 30 * 86_400L), "说的是电网。")
         write(session)
         val prompt = asked.single()
-        assertTrue(prompt, "《第一期》（早茶，${day(at - 30 * 86_400L)} 发表，${day(at)} 收到）" in prompt && "《早茶》" !in prompt && "共 1 篇" in prompt)
+        assertTrue(prompt, "《第一期》（早茶，${day(at - 30 * 86_400L)} 发表，${day(at)} 收到）" in prompt && "《早茶》" !in prompt)
     }
 
     /** Clippings are mostly longer than a summary, and what counts often stands at their end. */
@@ -134,6 +134,29 @@ class DailyBriefTest {
         session.add("a", "甲", "铺垫。".repeat(1500) + "最后才说的结论。", category = "剪藏")
         write(session)
         assertTrue("最后才说的结论。" in asked.single())
+    }
+
+    /** With more articles than a few, one question chooses and the next reads what was chosen further. */
+    @Test fun manyAreChosenFromFirst() = runTest {
+        model = { if ("这一步只选题" in it) "**重点**：[2] 接入延期\n- 其他：[1][9] 一句话\n闲话 [3]" else "## 今天的重点\n\n1. **接入延期。** 讲透[2]。\n\n## 其他值得看\n\n- 一句话[1]。\n\n## 首页\n\n电网接入延期到2028年[2]。" }
+        val session = session()
+        for ((index, name) in listOf("甲", "乙", "丙", "丁").withIndex()) session.add(name, name, name.repeat(12_000) + "末尾$name", hoursAgo = index + 1)
+        write(session)
+        assertEquals(2, asked.size)
+        val (choosing, writing) = asked
+        assertTrue("共 4 篇" in choosing && "《丙》" in choosing && "末尾乙" !in choosing)
+        assertTrue("《乙》" in writing && "末尾乙" in writing && "《甲》" in writing && "末尾甲" !in writing && "《丙》" !in writing && "重点：[2] 接入延期\n其他：[1] 一句话" in writing)
+        val brief = session.briefs().single()
+        assertEquals("电网接入延期到2028年[1]。", brief.summary)
+        assertEquals(listOf("乙", "甲"), brief.sources)
+        val body = session.library!!.content(brief.id).body
+        assertTrue(body, body.startsWith("电网接入延期到2028年[1]。\n\n## 今天的重点") && "首页" !in body && "一句话[2]。" in body)
+    }
+
+    @Test fun aChoiceWithoutArticlesIsNone() {
+        assertNull(PhoneBrief.picked("重点：没有编号\n其他：[1] 甲", 2))
+        assertEquals(PhoneBrief.Pick(listOf(0, 1), emptyList(), "重点：[1][2] 甲"), PhoneBrief.picked("重点：[1][2] 甲", 2))
+        assertNull(PhoneBrief.read("## 今天的重点\n\n1. **甲。** 乙[1]。", 1))
     }
 
     @Test fun longTextsShareWhatShortOnesLeave() {
