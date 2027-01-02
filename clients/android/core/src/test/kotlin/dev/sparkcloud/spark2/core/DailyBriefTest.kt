@@ -180,6 +180,14 @@ class DailyBriefTest {
         assertTrue("细读的原文" in PhoneBrief.writing(material, PhoneBrief.Pick(listOf(0))))
     }
 
+    /** An article from the Mac has its summary in the text. */
+    @Test fun aSummaryInTheTextIsFound() {
+        val told = "### 要点\n" + "要".repeat(80)
+        for (name in listOf("摘要", "单集小结")) assertEquals(told, PhoneBrief.summaryIn("开头\n\n## $name\n\n$told\n\n## 全文\n\n原文"))
+        assertEquals("", PhoneBrief.summaryIn("## 摘要\n\n太短\n\n## 全文\n\n" + "原".repeat(80)))
+        assertEquals("", PhoneBrief.summaryIn("## 市场\n\n" + "原".repeat(80)))
+    }
+
     @Test fun aChoiceWithoutArticlesIsNone() {
         assertNull(PhoneBrief.picked("重点：没有编号\n其他：[1] 甲", 2))
         assertEquals(PhoneBrief.Pick(listOf(0, 1), emptyList(), "重点：[1][2] 甲"), PhoneBrief.picked("重点：[1][2] 甲", 2))

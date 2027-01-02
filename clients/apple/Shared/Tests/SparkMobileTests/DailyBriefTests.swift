@@ -142,6 +142,14 @@ import Testing
         #expect(PhoneBrief.writing(material, .init(main: [0])).contains("细读的原文"))
     }
 
+    /// An article from the Mac has its summary in the text.
+    @Test func aSummaryInTheTextIsFound() {
+        let told = "### 要点\n" + String(repeating: "要", count: 80), long = String(repeating: "原", count: 80)
+        for name in ["摘要", "单集小结"] { #expect(PhoneBrief.summary(in: "开头\n\n## \(name)\n\n\(told)\n\n## 全文\n\n原文") == told) }
+        #expect(PhoneBrief.summary(in: "## 摘要\n\n太短\n\n## 全文\n\n" + long).isEmpty)
+        #expect(PhoneBrief.summary(in: "## 市场\n\n" + long).isEmpty)
+    }
+
     @Test func aChoiceWithoutArticlesIsNone() {
         #expect(PhoneBrief.picked("重点：没有编号\n其他：[1] 甲", count: 2) == nil)
         #expect(PhoneBrief.picked("重点：[1][2] 甲", count: 2) == .init(main: [0, 1], notes: "重点：[1][2] 甲"))

@@ -69,7 +69,8 @@ enum PhoneBrief {
             let original = made.isEmpty || !["播客", "会议"].contains(category) ? whole : ""
             func joined(_ parts: [String], _ most: Int) -> String { ReviewPrompt.cut(parts.filter { !$0.isEmpty }.joined(separator: "\n"), most) }
             // Without a summary its opening would not do: what counts often stands further down.
-            return Words(brief: made.isEmpty ? joined([text.tldr, whole], PhoneBrief.excerpt) : joined([text.tldr, made], PhoneBrief.summed),
+            let told = made.isEmpty ? PhoneBrief.summary(in: whole) : made
+            return Words(brief: told.isEmpty ? joined([text.tldr, whole], PhoneBrief.excerpt) : joined([text.tldr, told], PhoneBrief.summed),
                          whole: joined([text.tldr, made, original], PhoneBrief.whole))
         }
 
@@ -78,6 +79,16 @@ enum PhoneBrief {
             func day(_ moment: Int) -> String { LibraryText.day(Date(timeIntervalSince1970: Double(moment))) }
             return "\(category.isEmpty ? "文章" : category)　《\(title)》（\(source.isEmpty ? "来源不详" : source)，\(published.map { day($0) + " 发表，" } ?? "")\(day(moment)) 收到）"
         }
+    }
+
+    private static let summaries: Set<String> = ["摘要", "内容摘要", "单集小结", "本期小结", "演讲小结", "议题小结", "小结", "导读", "核心结论", "本期要点"]
+
+    /// What the Mac summed up stands in the text itself, under a heading of its own. Empty without one, or when hardly anything is there.
+    static func summary(in text: String) -> String {
+        let lines = text.components(separatedBy: "\n")
+        guard let start = lines.firstIndex(where: { $0.hasPrefix("## ") && summaries.contains($0.dropFirst(3).trimmingCharacters(in: .whitespaces)) }) else { return "" }
+        let found = lines[(start + 1)...].prefix { !$0.hasPrefix("## ") && !$0.hasPrefix("# ") }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return found.unicodeScalars.count < 60 ? "" : found
     }
 
     /// What is read to choose from, and what of those that were chosen.

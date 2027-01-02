@@ -81,7 +81,8 @@ internal object PhoneBrief {
             val original = if (made.isEmpty() || category !in listOf("播客", "会议")) whole else ""
             fun joined(most: Int, vararg parts: String) = DiscussPrompt.cut(parts.filter { it.isNotEmpty() }.joinToString("\n"), most)
             // Without a summary its opening would not do: what counts often stands further down.
-            return Words(if (made.isEmpty()) joined(EXCERPT, own.tldr, whole) else joined(SUMMED, own.tldr, made), joined(WHOLE, own.tldr, made, original))
+            val told = made.ifEmpty { summaryIn(whole) }
+            return Words(if (told.isEmpty()) joined(EXCERPT, own.tldr, whole) else joined(SUMMED, own.tldr, told), joined(WHOLE, own.tldr, made, original))
         }
 
         /** How the lists of the model name it. */
@@ -89,6 +90,17 @@ internal object PhoneBrief {
             fun day(moment: Long) = dev.sparkcloud.spark2.core.day(moment).toString()
             return "${category.ifEmpty { "文章" }}　《$title》（${source.ifEmpty { "来源不详" }}，${published?.let { "${day(it)} 发表，" }.orEmpty()}${day(moment)} 收到）"
         }
+    }
+
+    private val SUMMARIES = setOf("摘要", "内容摘要", "单集小结", "本期小结", "演讲小结", "议题小结", "小结", "导读", "核心结论", "本期要点")
+
+    /** What the Mac summed up stands in the text itself, under a heading of its own. Empty without one, or when hardly anything is there. */
+    internal fun summaryIn(text: String): String {
+        val lines = text.split("\n")
+        val start = lines.indexOfFirst { it.startsWith("## ") && it.drop(3).trim() in SUMMARIES }
+        if (start < 0) return ""
+        val found = lines.drop(start + 1).takeWhile { !it.startsWith("## ") && !it.startsWith("# ") }.joinToString("\n").trim()
+        return if (found.codePointCount(0, found.length) < 60) "" else found
     }
 
     /** What is read to choose from, and what of those that were chosen. */
