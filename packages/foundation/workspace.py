@@ -1041,6 +1041,10 @@ class Workspace:
                 result["attachments"]=assets.read(c,row["id"])
                 result["shared"]=bool(row["team"] or c.execute(
                     "SELECT 1 FROM grants WHERE doc=? AND expires>?",(row["id"],now)).fetchone())
+            # What a summary is about, so that a client does not take it for an article. The name of a source is the owner's alone.
+            about=row["owner"]==me and c.execute("SELECT kind,category,source FROM digest_pages WHERE doc=?",(row["id"],)).fetchone()
+            if about:
+                result["digest"]=dict(about)
             result["archived"]=archived(row["id"])
             return result
 
