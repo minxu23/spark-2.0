@@ -85,10 +85,40 @@ class LocalLibraryTest {
         put("overview", "会议", "示例大会", "overview")
         put("index", "会议", "示例大会", "index")
         put("theme", "会议", "示例大会", "theme")
+        val rows = host.client.shelf().items
+        assertEquals(setOf("sum", "round", "overview"), rows.filter { it.overview == true }.map { it.id }.toSet())
         assertEquals(setOf("one", "index", "theme"), host.ids().toSet())
         assertEquals(listOf("one"), host.ids(unread))
         assertEquals(0, library.tallies(emptyMap(), null)["示例大会"]?.unread)
         assertEquals(1, (library.arrivals(0, 40, emptyMap(), null).single() as Arrival.Batch).count)
+    }
+
+    @Test fun serviceRolesApplyToGuestsAndLocalCopiesOnlyWhileJoined() = runTest {
+        val library = library()
+        val show = "合成节目"
+        library.bring(LocalLibrary.Brought("合成专题", "正文", "播客", show, 500, emptyList(), "me"), "copy", null)
+        val theme = ShelfItem(ResourceKind.DOC, "theme", "合成专题", 1, 500, "播客", show, away = ShelfItem.Away.OWN, overview = true)
+        val summary = theme.copy(id = "summary", title = show, number = 1)
+        val episode = theme.copy(id = "episode", title = "合成单集", overview = null)
+        val meld = Guests.Meld(mapOf("copy" to Guests.Twin(listOf(theme), emptyList(), null)),
+            listOf(summary, episode).associate { Guests.name(it.key) to Guests.Alone(it, emptyList()) })
+        val guests = Guests.Snapshot(meld, emptyMap(), true, 600)
+        val client = ReadingClient(LocalLibrary.ROUTE, "local", library.transport({ emptyMap() }) { guests })
+        assertEquals(1, client.facets().lists?.unread)
+        assertEquals("episode", client.shelf(hideMediaSummaries = true).items.single().id)
+        assertEquals(1, (library.arrivals(0, 40, emptyMap(), guests).single() as Arrival.Batch).count)
+        val group = library.gathered("播客", emptyMap(), guests).single()
+        assertEquals("summary", group.overview?.item?.id)
+        assertEquals("copy", group.roundups.single().item.id)
+        assertEquals("episode", group.talks.single().item.id)
+        assertEquals("copy", library.gathered("播客", emptyMap(), null).single().talks.single().item.id)
+
+        // A theme of a meeting with a copy here is no news either.
+        library.bring(LocalLibrary.Brought("合成议题汇总", "正文", "会议", "示例大会", 500, emptyList(), "me"), "pages", null)
+        val pages = theme.copy(id = "pages", title = "合成议题汇总", category = "会议", source = "示例大会")
+        val both = Guests.Snapshot(Guests.Meld(mapOf("pages" to Guests.Twin(listOf(pages), emptyList(), null)), emptyMap()), emptyMap(), true, 600)
+        val host = ReadingClient(LocalLibrary.ROUTE, "local", library.transport({ emptyMap() }) { both })
+        assertEquals(true, host.shelf().items.single { it.id == "pages" }.overview)
     }
 
     @Test fun allShelfLeavesSummaryOnlyLibraryAvailableToSearchAndCategories() = runTest {

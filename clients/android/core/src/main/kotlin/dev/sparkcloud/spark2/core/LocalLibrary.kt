@@ -477,8 +477,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     /** Those of this phone. What was read on the service counts as read. */
     internal suspend fun unread(sources: Set<String>, own: Map<String, State>, guests: Guests.Snapshot?): List<String> = work {
-        val states = lists(own, guests).second
-        present().filter { it.source in sources && states[it.id]?.read != true && !isNoNews(it) }.map { it.id }
+        val (lists, states) = lists(own, guests)
+        present().filter { it.source in sources && states[it.id]?.read != true && !isNoNews(lists.all.getValue(it.id)) }.map { it.id }
     }
 
     data class BrowsingOptions(val years: List<Int>, val sources: List<ShelfFacets.Count>, val count: Int, val limited: Boolean = false)
@@ -1194,9 +1194,13 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     /** A page about a meeting or a programme, which is no issue of it: its summary, and of a meeting also its list and theme pages. */
     private fun isAbout(entry: Entry, away: Boolean): Boolean {
-        if (entry.source.isEmpty() || entry.category !in GATHERED) return false
-        // The Mac knows its library. Only for what came without a word is it told by the name.
-        MeetingRole.of(entry.role)?.let { if (it == MeetingRole.OVERVIEW || entry.category == "会议") return true }
+        if (entry.category !in GATHERED) return false
+        // A programme theme is not its overview, even if the title matches the old rule.
+        MeetingRole.of(entry.role)?.let {
+            if (it == MeetingRole.OVERVIEW || entry.category == "会议") return true
+            if (it == MeetingRole.THEME) return false
+        }
+        if (entry.source.isEmpty()) return false
         val named = entry.title == entry.source
         val summarizes = entry.category == "播客" && programmeSummaryName(entry.title, entry.source)
         fun says(words: String): Boolean {
@@ -1343,9 +1347,17 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     private inner class Joined(val meld: Guests.Meld) {
         /** What the service has, for the rows that show that. */
         val rows: Map<String, ShelfItem> = meld.guests.mapValues { it.value.row } + meld.twins.mapNotNull { (id, twin) -> twin.later?.let { id to it.copy(away = ShelfItem.Away.VERSION) } }
-        val all: Map<String, Entry> = entries.values.filter { !it.archived }.associate { own -> own.id to (rows[own.id]?.let { own.copy(title = it.title, updated = it.updated) } ?: own) } +
-            meld.guests.mapValues { (name, one) -> one.row.run { Entry(id = name, title = title, rev = rev, created = updated, updated = updated, category = category.orEmpty(), source = source.orEmpty(),
-                                                                         summary = summary.orEmpty(), link = link, author = author, published = published, track = track, number = number) } }
+        val all: Map<String, Entry> = entries.values.filter { !it.archived }.associate { own ->
+            val later = rows[own.id]
+            val role = own.role ?: meld.twins[own.id]?.rows?.firstNotNullOfOrNull { it.writtenRole?.word }
+            own.id to if (later == null && role == own.role) own else own.copy(
+                title = later?.title ?: own.title, updated = later?.updated ?: own.updated, role = role)
+        } + meld.guests.mapValues { (name, one) ->
+            one.row.run {
+                Entry(id = name, title = title, rev = rev, created = updated, updated = updated, category = category.orEmpty(), source = source.orEmpty(),
+                      summary = summary.orEmpty(), link = link, author = author, published = published, track = track, number = number, role = writtenRole?.word)
+            }
+        }
         /** From a name on the service to the one in [all]. */
         val names: Map<String, String> = (meld.twins.flatMap { (id, twin) -> twin.rows.map { Guests.name(it.key) to id } } + meld.guests.flatMap { (name, one) -> (one.others + one.row).map { Guests.name(it.key) to name } }).toMap()
         /** Articles that others shared, also when this phone has its own copy. */
@@ -1366,7 +1378,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         }
 
         fun row(entry: Entry, state: State?): ShelfItem =
-            rows[entry.id]?.copy(read = state?.read == true, starred = state?.starred == true, later = state?.later == true, notes = state?.notes ?: 0) ?: this@LocalLibrary.row(entry, state)
+            rows[entry.id]?.copy(read = state?.read == true, starred = state?.starred == true, later = state?.later == true, notes = state?.notes ?: 0)
+                ?: this@LocalLibrary.row(entry, state).let { row ->
+                    // A copy on this phone keeps what the service says of its page, also where its part alone does not.
+                    if (meld.twins[entry.id]?.rows?.any { it.overview == true } == true) row.copy(overview = true) else row
+                }
     }
 
     private fun lists(own: Map<String, State>, guests: Guests.Snapshot?): Pair<Joined, Map<String, State>> {
@@ -1401,7 +1417,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val (lists, states) = lists(own, guests)
         CloudShelf.of(lists.present().mapNotNull { entry ->
             val row = lists.own(entry.id) ?: return@mapNotNull null
-            CloudShelf.Piece(lists.row(entry, states[entry.id]), row.updated, isNew(entry.id, row, since), entry.track, isAbout(entry, Guests.key(entry.id).isAway))
+            CloudShelf.Piece(lists.row(entry, states[entry.id]), row.updated, isNew(entry.id, row, since), entry.track, isNoNews(entry))
         })
     }
 
@@ -1610,7 +1626,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                 json.encodeToString(lists(states, guests).let { (lists, all) -> shelf(input, lists, all) })
             }
             "shelf_facets" -> json.encodeToString(lists(states, guests).let { (lists, all) -> facets(lists, all) })
-            "brief" -> json.encodeToString(brief(number("today"), states))
+            "brief" -> json.encodeToString(brief(number("today"), states, lists(states, guests).first))
             "reader" -> present(word("id")).let {
                 json.encodeToString(ReaderDocument(ResourceKind.DOC, it.id, it.title, it.rev, it.updated, text(it), "", ReadingSection.BODY, 0, it.author, it.published, it.seconds))
             }
@@ -1634,6 +1650,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         summary = entry.page?.let { page -> page.reason?.let { "没有取到正文：$it" } ?: "正文还没有取到" } ?: entry.summary,
         read = state?.read == true, starred = state?.starred == true, later = state?.later == true, notes = state?.notes ?: 0,
         author = entry.author, published = entry.published, link = entry.link, track = entry.track, number = entry.number,
+        overview = true.takeIf { entry.role == MeetingRole.OVERVIEW.word || entry.category == "播客" && entry.role == MeetingRole.THEME.word },
         singleEpisode = entry.singleEpisode, studyPlaylist = entry.singleEpisode && entry.studyPlaylist, pdfName = entry.files.firstOrNull { it.name.endsWith(".pdf", true) }?.name)
 
     private fun present(order: ShelfOrder = ShelfOrder.NEWEST): List<Entry> = ordered.getOrPut(order) { entries.values.filter { !it.archived }.sortedWith(sorting(order)) }
@@ -1686,7 +1703,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         if (entry.category !in GATHERED) return false
         when (MeetingRole.of(entry.role)) {
             MeetingRole.OVERVIEW -> return true
-            MeetingRole.THEME -> return entry.category == "播客"
+            // A local meeting theme remains a directory page. A role supplied only by the service marks a summary.
+            MeetingRole.THEME -> return entry.category == "播客" || entries[entry.id]?.role == null
             MeetingRole.INDEX -> if (entry.category == "会议") return false
             null -> Unit
         }
@@ -1780,9 +1798,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     }
 
     /** Three that were not read yet. The sources take turns, as on the service. */
-    private fun brief(today: Long, states: Map<String, State>): DailyBrief {
+    private fun brief(today: Long, states: Map<String, State>, lists: Joined): DailyBrief {
         val new = present().filter { it.updated >= today }
-        val rest = new.filter { it.category !in SUMMARIES && !isNoNews(it) }
+        val rest = new.filter { it.category !in SUMMARIES && !isNoNews(lists.all.getValue(it.id)) }
         val unread = rest.filter { states[it.id]?.read != true }
         val groups = unread.groupBy { it.category to it.source }.values
         val chosen = (0 until 3).flatMap { turn -> groups.mapNotNull { it.getOrNull(turn) } }.take(3)

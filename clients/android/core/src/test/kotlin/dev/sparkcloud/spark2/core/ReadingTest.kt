@@ -43,6 +43,19 @@ class ReadingTest {
         assertNull(list.state.value.problem)
     }
 
+    @Test fun markedServicePagesAreNotListedAsNew() = runTest {
+        val show = row("show") + mapOf("category" to "播客", "source" to "合成节目", "title" to "合成节目", "overview" to true)
+        val theme = show + mapOf("id" to "theme", "title" to "合成节目 总结", "number" to 1)
+        val meeting = row("meeting") + mapOf("category" to "会议", "source" to "合成论坛", "title" to "大会总结 合成论坛", "overview" to true)
+        service.shelfPages["|"] = page(show, theme, meeting, next = "more")
+        service.shelfPages["|more"] = page(row("episode") + mapOf("category" to "播客", "source" to "合成节目"))
+        val host = connection()
+        host.shelf.reload()
+        host.today.reload()
+        assertEquals(listOf("episode"), host.shelf.ids)
+        assertEquals(listOf("episode"), host.today.ids)
+    }
+
     @Test fun pagesJoinWithoutRepeatsAndStop() = runTest {
         service.shelfPages["|"] = page(row("a"), row("a", kind = "job"), next = "1")
         service.shelfPages["|1"] = page(row("a"), row("b"), next = "1")

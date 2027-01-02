@@ -99,13 +99,14 @@ class ShelfList internal constructor(
         val guests = connection.guests
         try {
             val hideSummaries = isAllShelf && query.isEmpty() && before.filter == base
+            val hideMarked = keepsOrder || !connection.isLocal && (hideSummaries || before.filter.list == ShelfFilter.Collected.UNREAD)
             suspend fun fetch(cursor: String): ShelfPage {
                 val result = connection.client.shelf(query, 0, cursor, before.filter, order,
                     hideMediaSummaries = connection.isLocal && hideSummaries)
-                if (connection.isLocal || !hideSummaries) return result
+                if (!hideMarked) return result
                 // Older services have no overview filter. Keep their cursor even when a whole page disappears.
                 return result.copy(items = result.items.filterNot {
-                    it.number == null && mediaOverviewTitle(it.category, it.title, it.source) && !isMediaDetailPath(it.id)
+                    it.overview == true || hideSummaries && it.number == null && mediaOverviewTitle(it.category, it.title, it.source) && !isMediaDetailPath(it.id)
                 })
             }
             val page = fetch(after)
@@ -114,7 +115,7 @@ class ShelfList internal constructor(
             // Something arrived in the library of this phone while the person was further down. The place must not be lost.
             val shown = if (after.isEmpty() && connection.isLocal && before.loaded && query == before.query && order == before.order) before.items.size else 0
             val visited = mutableSetOf(after)
-            while ((rows.size < shown || hideSummaries && rows.isEmpty()) && next != null && round == this.round) {
+            while ((rows.size < shown || (hideSummaries || hideMarked) && rows.isEmpty()) && next != null && round == this.round) {
                 if (!visited.add(next) || after.isNotEmpty() && next in cursors) {
                     next = null
                     break
