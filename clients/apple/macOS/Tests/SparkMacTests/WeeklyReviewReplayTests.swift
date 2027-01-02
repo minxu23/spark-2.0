@@ -48,7 +48,10 @@ private final class WeeklyReplayPreferences: UserDefaults {
             title = PeriodicReview.editionTitle(weekly: true, stamp: stamp)
         }
 
-        func numbered(_ number: Int) -> String { String(path.dropLast(3)) + "_\(number).md" }
+        /// The names of an edition in the order in which they are tried: 2 is the one with the time of day.
+        func numbered(_ number: Int, at time: Date? = nil) -> String {
+            DistinctName.candidates(String(path.dropLast(3)), time: time ?? wake, identity: "")[number - 1]
+        }
 
         func library() async throws -> LocalLibrary {
             try await LocalLibrary.load(LocalLibrary.scan(location))
@@ -122,7 +125,7 @@ private final class WeeklyReplayPreferences: UserDefaults {
         let library = try await f.library()
         #expect(try PeriodicReview.generate(library, weekly: false, now: now))
         #expect(try LibraryWriter.latest(f.location, path: path) == handwritten)
-        let suffix = String(path.dropLast(3)) + "_2.md"
+        let suffix = DistinctName.candidates(String(path.dropLast(3)), time: now, identity: "")[1]
         #expect(try LibraryWriter.latest(f.location, path: suffix).contains("当天信息"))
         #expect(try !PeriodicReview.generate(library, weekly: false, now: now))
         let fresh = try await f.library()
@@ -209,6 +212,16 @@ private final class WeeklyReplayPreferences: UserDefaults {
 
         #expect(f.pending == [])
         #expect(try LibraryWriter.latest(f.location, path: path) == text)
+        #expect(!(try await f.library()).records.keys.contains(f.path))
+    }
+
+    @Test func anEditionWrittenWithANumberByAnEarlierBuildStillCounts() async throws {
+        let f = try Fixture()
+        try f.addSource("本周来源")
+        let old = String(f.path.dropLast(3)) + "_2.md"
+        try f.write(old, f.generated(f.tick, items: LibraryWriter.hash("covered")))
+        let library = try await f.library()
+        #expect(try !PeriodicReview.generate(library, weekly: true, now: f.wake, through: f.tick, calendar: f.calendar))
         #expect(!(try await f.library()).records.keys.contains(f.path))
     }
 

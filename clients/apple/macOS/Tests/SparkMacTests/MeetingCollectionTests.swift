@@ -154,7 +154,7 @@ struct MeetingCollectionTests {
         let second = try LibraryWriter.latest(location, path: path)
         #expect(MeetingSummary.untouched(second))
         try LibraryWriter.write(location, path: path, text: second + "\n我的补充\n", expected: second)
-        #expect(try summary.store({ _ in "再新" }, folder: "Spark/会议/示例大会 2026", library: library) { _ in true }.hasSuffix("_大会总结：示例大会 2026_2.md"))
+        #expect(try summary.store({ _ in "再新" }, folder: "Spark/会议/示例大会 2026", library: library) { _ in true }.contains("_大会总结：示例大会 2026（"))
         #expect(try LibraryWriter.latest(location, path: path).contains("我的补充"))
     }
 

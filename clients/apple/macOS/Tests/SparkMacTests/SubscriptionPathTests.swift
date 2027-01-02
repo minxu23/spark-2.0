@@ -31,8 +31,8 @@ struct SubscriptionPathTests {
         let original="Spark/信息/模拟 研究/20261214_模型 评测.md"
         try LibraryWriter.write(location,path:original,text:"# 手写文稿")
         let rows=try LocalTasks.storeResults(feed,library:blank,entries:entries,index:EpisodeIndex(blank))
-        #expect(rows.map(\.path)==["Spark/信息/模拟 研究/20261214_模型 评测_2.md",
-                                  "Spark/信息/模拟 研究/20261214_模型 评测_3.md"])
+        #expect(Set(rows.map(\.path)).count==2)
+        #expect(rows.allSatisfy { $0.path.hasPrefix("Spark/信息/模拟 研究/20261214_模型 评测（") && $0.path.hasSuffix("）.md") })
         #expect(try LibraryWriter.latest(location,path:original)=="# 手写文稿")
         for (row,entry) in zip(rows,entries) {
             #expect(try LibraryWriter.latest(location,path:row.path).contains(entry.body))
@@ -175,7 +175,7 @@ struct SubscriptionPathTests {
                 if checks==2 {try LibraryWriter.write(location,path:original,text:"# 另一份文稿")}
             })
         let row=try #require(rows.first)
-        #expect(row.path.hasSuffix("_2.md"))
+        #expect(row.path != original && row.path.hasSuffix("）.md"))
         #expect(try LibraryWriter.latest(location,path:original)=="# 另一份文稿")
         #expect(try LibraryWriter.latest(location,path:row.path).contains(entry.body))
     }
@@ -194,7 +194,7 @@ struct SubscriptionPathTests {
         let second=try #require(rows.last)
         let folder="Spark/播客/音频节目/"+(legacy ? "transcripts/":"")
         #expect(first.path==folder+"20261214_同名一集.md")
-        #expect(second.path==folder+"20261214_同名一集_2.md")
+        #expect(second.path.hasPrefix(folder+"20261214_同名一集（") && second.path.hasSuffix("）.md"))
         let reopened=try await LocalLibrary.load(LocalLibrary.scan(location))
         let audio=OfflineCapture.Asset(data:Data("合成音频".utf8),ext:"mp3")
         var renamedFeed=feed
@@ -236,7 +236,7 @@ struct SubscriptionPathTests {
         let file=(second as NSString).lastPathComponent
         let expected=Calendar.current.component(.day,from:now)
         #expect(file.hasPrefix("202612\(expected)_"))
-        #expect(file.hasSuffix("_2.md") && file.utf8.count<=255)
+        #expect(file.hasSuffix("）.md") && file.utf8.count<=255)
         #expect(((feed.archiveFolder as NSString).lastPathComponent).utf8.count<=255)
         try LibraryWriter.write(location,path:second,text:"# 第二篇")
         #expect(try LibraryWriter.latest(location,path:first)=="# 第一篇")
@@ -257,7 +257,7 @@ struct SubscriptionPathTests {
         let second=try #require(pending.rows.first{$0.video==entries[1].videoID})
         let manuscriptFolder=package+(legacy ? "transcripts/":"")
         #expect(first.path==manuscriptFolder+"20261214_同名一集.md")
-        #expect(second.path==manuscriptFolder+"20261214_同名一集_2.md")
+        #expect(second.path.hasPrefix(manuscriptFolder+"20261214_同名一集（") && second.path.hasSuffix("）.md"))
         try await EpisodeWriter.save(first,feed:feed,library:blank,mode:.link)
         let video=OfflineCapture.Asset(data:Data("合成视频".utf8),ext:"mp4")
         let name=existingHashName ? video.name : "同名一集-ccf4f379451d.mp4"
@@ -351,8 +351,8 @@ struct SubscriptionPathTests {
         try LibraryWriter.write(location,path:manual,text:"# 人工原稿")
         let first=try await sync.importEpisode(job("T0000000001"),title:"同名报告",kind:feed.kind,feed:feed,published:"2026-12-14")
         let second=try await sync.importEpisode(job("T0000000002"),title:"同名报告",kind:feed.kind,feed:feed,published:"2026-12-14")
-        #expect(EpisodeIndex(first).videos["T0000000001"]=="Spark/会议/大会/系统/transcripts/20261214_同名报告_2.md")
-        #expect(EpisodeIndex(second).videos["T0000000002"]=="Spark/会议/大会/系统/transcripts/20261214_同名报告_3.md")
+        let one=try #require(EpisodeIndex(first).videos["T0000000001"]), two=try #require(EpisodeIndex(second).videos["T0000000002"])
+        #expect(one != two && [one,two].allSatisfy { $0.hasPrefix("Spark/会议/大会/系统/transcripts/20261214_同名报告（") })
         #expect(try LibraryWriter.latest(location,path:manual)=="# 人工原稿")
         await #expect(throws:LibraryWriter.Failure.self) {
             try await sync.importEpisode(job("T0000000001"),title:"改名的报告",kind:feed.kind,feed:feed,published:"2026-12-15")

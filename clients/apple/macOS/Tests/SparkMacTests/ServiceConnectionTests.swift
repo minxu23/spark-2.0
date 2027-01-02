@@ -86,7 +86,7 @@ struct ServiceConnectionTests {
         let prefix = library.prefix + "笔记/服务同步/"
         let occupied = prefix + "同名（服务副本）.md"
         try LibraryWriter.write(root,path:occupied,text:"已有本机笔记")
-        #expect(try sync.accept(doc("occupied")).path == prefix + "同名（服务副本）_2.md")
+        #expect(try sync.accept(doc("occupied")).path.hasPrefix(prefix + "同名（服务副本）（"))
         #expect(try LibraryWriter.latest(root,path:occupied) == "已有本机笔记")
 
         let oldAccount = digest([root.storageID,info.workspace,info.member])

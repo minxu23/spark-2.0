@@ -35,12 +35,8 @@ struct ReviewMarkdownExport: Sendable {
         let day = article.meta.published ?? article.meta.collected ?? article.modified ?? .now
         let stem = LibraryWriter.datedArchiveStem(article.title.isEmpty ? "阅读摘录" : article.title, day: LibraryWriter.dayStamp(day))
             + (notes.isEmpty ? "" : "（含私人批注）")
-        var candidate = stem + ".md"
-        var number = 1
-        while LibraryWriter.occupied(destination, candidate) {
-            number += 1
-            candidate = stem + "_\(number).md"
-        }
+        let names = DistinctName.candidates(stem, time: .now, identity: article.id + UUID().uuidString), place = destination
+        guard let candidate = names.first(where: { !LibraryWriter.occupied(place, $0) }) else { throw DistinctName.taken() }
         filename = candidate
         try checkDestination()
     }
