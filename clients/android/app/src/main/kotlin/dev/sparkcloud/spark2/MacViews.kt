@@ -69,6 +69,7 @@ internal fun MacPanel(session: MobileSession, add: () -> Unit) {
         PlainButton("立即同步") { if (!state.isWorking) scope.launch { mac.run() } }
         PlainButton("断开这台 Mac", Spark.colors.warm) { leaving = true }
     }
+    BatchQueueSection(mac)
     if (state.isPaired && leaving) Question({ leaving = false }, { PlainButton("断开", Spark.colors.warm) { leaving = false; session.work { if (!mac.disconnect()) unheard = true } } },
                           dismissButton = { PlainButton("取消") { leaving = false } }, title = { Text("断开这台 Mac？") }, text = { Text("已经同步到手机上的文章和笔记都留着。再次同步需要重新扫码。") })
 }

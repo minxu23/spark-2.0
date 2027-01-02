@@ -22,8 +22,8 @@ class Inbox internal constructor(private val session: MobileSession, private val
                             val modelCost: Long, val audioUploadBytes: Long, val remaining: Int,
                             val payer: String? = null, val model: String? = null, val provider: String? = null) {
         val ownModel get() = model?.takeIf { paidModel && payer == "member" && it.isNotBlank() }
-        val acceptable get() = result == "private" && !allowAudio && modelCost == 0L && audioUploadBytes == 0L &&
-            remaining > 0 && (!paidModel || ownModel != null)
+        internal val acceptableTerms get() = result == "private" && modelCost == 0L && audioUploadBytes == 0L && (!paidModel || ownModel != null)
+        val acceptable get() = acceptableTerms && !allowAudio && remaining > 0
     }
 
     data class Row(val id: String, val title: String, val address: String?, val revision: Int,
@@ -171,13 +171,15 @@ class Inbox internal constructor(private val session: MobileSession, private val
         refreshRows()
         check(session.connection.value === connection && !connection.ended)
         val result = try {
-            if (whole == null) connection.writer.submitEpisode(asked.request, checkNotNull(asked.episode))
-        else {
-            val label = if (entry.link == null) "随手记" else "剪藏"
-            connection.writer.create(id, whole.title, whole.body, label, entry.link?.let(WebAddress::host).orEmpty(),
-                whole.files, asked.request)
-            id
-        }
+            if (whole == null) {
+                val offer = checkNotNull(asked.episode)
+                connection.writer.submitEpisode(asked.request, offer.video, offer.ownModel)
+            } else {
+                val label = if (entry.link == null) "随手记" else "剪藏"
+                connection.writer.create(id, whole.title, whole.body, label, entry.link?.let(WebAddress::host).orEmpty(),
+                    whole.files, asked.request)
+                id
+            }
         } catch (problem: ReadingProblem) {
             if (saved == null && (problem.kind == ReadingProblem.Kind.UNREACHABLE ||
                     problem.isRefusal(409) || problem.isRefusal(413) || problem.isRefusal(429))) {
@@ -189,5 +191,29 @@ class Inbox internal constructor(private val session: MobileSession, private val
         record(id, asked.copy(receipt = result))
         refreshRows()
         result
+    }
+
+    companion object {
+        // A lost first reply may already have a receipt. Only some repeat refusals rule that out.
+        internal fun wasNotStored(error: ReadingProblem, first: Boolean) = when (error.kind) {
+            ReadingProblem.Kind.UNREACHABLE, ReadingProblem.Kind.CERTIFICATE -> first
+            ReadingProblem.Kind.REFUSED -> if (first) error.status < 500 || error.status == 503 else when (error.status) {
+                429 -> error.reason == "quota_exhausted"
+                409 -> error.reason == "terms_changed"
+                else -> error.status == 413
+            }
+            else -> false
+        }
+
+        internal fun refusal(error: ReadingProblem) = when {
+            error.isRefusal(403) -> "当前身份不能提交资料，没有提交。"
+            error.isRefusal(413) && error.reason == "storage_limit" -> "你的存储空间已满，没有提交。请联系管理员提高上限。"
+            error.isRefusal(413) -> "超过服务允许的大小，没有提交。"
+            error.isRefusal(429) -> "提交次数或空间已用完，没有提交。"
+            error.isRefusal(409) && error.reason in listOf("terms_changed", "episode_terms_changed") -> "处理条件变了，没有提交。请重新核对。"
+            error.isRefusal(503) -> "服务没有开启节目处理，没有提交。"
+            error.kind == ReadingProblem.Kind.UNREACHABLE -> "连不上服务，没有提交。内容还在这台设备上。"
+            else -> "没有提交。" + MobileSession.message(error)
+        }
     }
 }

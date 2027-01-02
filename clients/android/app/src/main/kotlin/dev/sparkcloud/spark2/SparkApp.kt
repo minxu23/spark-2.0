@@ -26,6 +26,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -52,7 +55,20 @@ open class SparkApp : Application() {
         MobileSession(devices, transport, scope, notes = File(filesDir, "Reading"),
                       standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root, relatedBoundaries = ::chineseBoundaries), capture, Pictures, keys, listener(this, { capture.isOffline }) { isInFront }, SiteBrowser(this) { capture.isOffline }, feedReader) { capture.isOffline } }, macStore = macDevices,
                       personalTransport = dev.sparkcloud.spark2.core.PersonalTransport(transport) { usb.port })
-            .also { WorkService.follow(this, it); tidy(it) }
+            .also { mobile ->
+                WorkService.follow(this, mobile)
+                tidy(mobile)
+                scope.launch {
+                    mobile.connection.collect { mobile.work { mobile.runServiceBatches() } }
+                }
+                scope.launch {
+                    mobile.librarySync.collectLatest { sync ->
+                        sync?.state?.map { it.isWorking }?.distinctUntilChanged()?.drop(1)?.collect { working ->
+                            if (!working) mobile.work { mobile.runServiceBatches() }
+                        }
+                    }
+                }
+            }
     }
 
     /** Files that another app was given, and those that stayed behind when the system ended Spark. */
@@ -82,7 +98,16 @@ open class SparkApp : Application() {
         override fun onLost(network: Network) { isOnline.value = false }
 
         // The system also tells of the network that was there all along, just after Spark has begun its work.
-        override fun onAvailable(network: Network) { isOnline.value = true; if (SystemClock.elapsedRealtime() - began > 5_000) { session.work { session.episodes?.resume(); session.writeBrief() }; session.reconnect() } }
+        override fun onAvailable(network: Network) {
+            val returning = !isOnline.value
+            isOnline.value = true
+            val changed = SystemClock.elapsedRealtime() - began > 5_000
+            if (returning || changed) session.work { session.runServiceBatches() }
+            if (changed) {
+                session.work { session.episodes?.resume(); session.writeBrief() }
+                session.reconnect()
+            }
+        }
     }
     val look by lazy { ListLook(getSharedPreferences("look", MODE_PRIVATE)) }
     val appearance by lazy { Appearance(getSharedPreferences("appearance", MODE_PRIVATE), FontShelf(File(filesDir, "Fonts"), assets)) }
@@ -147,6 +172,7 @@ class SparkActivity : ComponentActivity() {
         app.usb.inspect()
         app.vault.back()
         session.resume()
+        session.work { session.runServiceBatches() }
         // Today's brief, when it is time for one. Without a network it waits for one.
         if (app.isOnline.value) session.work { session.writeBrief() }
         WorkService.start(app)

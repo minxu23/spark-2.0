@@ -35,7 +35,7 @@ tasks.test {
     val questions = rootDir.resolve("../apple/Shared/Tests/SparkMobileTests/Fixtures/discuss_query_cases.json")
     val investment = rootDir.resolve("../../contracts/schemas/investment")
     inputs.files(samples, samples.resolveSibling("sync-cases.json"), questions, investment.resolve("records.json"), investment.resolve("samples.json"))
-    inputs.files(samples.resolveSibling("noteworthy.json"), samples.resolveSibling("research-task.json"))
+    inputs.files(samples.resolveSibling("batch-task.json"), samples.resolveSibling("noteworthy.json"), samples.resolveSibling("research-task.json"))
     systemProperty("spark.investment", investment.path)
     systemProperty("spark.questions", questions.path)
     systemProperty("spark.samples", samples.path)

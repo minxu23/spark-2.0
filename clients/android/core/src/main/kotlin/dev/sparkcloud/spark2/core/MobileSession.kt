@@ -574,6 +574,10 @@ class MobileSession(
 
     // The library of this phone
 
+    var batchDevice = BatchLimit.Device.phone
+    val serviceBatches = ServiceBatches(notes)
+    suspend fun runServiceBatches() { connection.value?.let { serviceBatches.run(it) } }
+
     val library: LocalLibrary? get() = standalone?.library
     val inbox: Inbox? by lazy { library?.let { Inbox(this, File(it.root, "Inbox")) } }
 
