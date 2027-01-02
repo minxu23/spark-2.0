@@ -193,10 +193,24 @@ class Research(Shelf):
                 found = {} if case.get("missing") else {"a": (case.get("revision", "r1"), usable)}
                 self.assertEqual(research_tasks.refusal(c, "cloud", case.get("member", "m"), task, case.get("now", 1500), found), case["refusal"])
 
-    def test_nothing_starts_without_the_switch_or_the_rights(self):
+    def test_a_paired_phone_starts_one_within_the_same_limits(self):
         phone = self.call(self.call(self.alice, "pair")["pairing"], "redeem", label="phone")["token"]
-        self.refused("primary_only", phone, "research_start", task=self.task())
-        self.assertIs(self.call(phone, "capabilities")["research"]["topic"], False)
+        found = self.call(phone, "capabilities")["research"]
+        self.assertEqual(found, self.call(self.alice, "capabilities")["research"])
+        self.assertTrue(found["topic"] and found["tracking"])
+        self.assertEqual(found["model"], dict(provider=CHOICE["provider"], name=CHOICE["model"]))
+        self.assertNotIn(KEY, json.dumps(self.call(phone, "capabilities")))
+        task = self.task()
+        self.assertEqual(self.call(phone, "research_start", task=task)["state"], "waiting")
+        # The task is the member's, so the same once more from the Mac is no second one.
+        self.call(self.alice, "research_start", task=task)
+        self.assertEqual([one["task"] for one in self.call(self.alice, "research_list")["items"]], [task["id"].upper()])
+        self.refused("research_consent", phone, "research_start", task={key: part for key, part in self.task().items() if key != "consent"})
+        # The phone still cannot look at the key's settings or change them.
+        for op in ("model_settings", "model_remove"):
+            self.refused("primary_only", phone, op)
+
+    def test_nothing_starts_without_the_switch_or_the_rights(self):
         self.refused("model_unavailable", self.bob, "research_start", task=self.task(token=self.bob, **{"scope": dict(
             space=self.life, member=self.call(self.bob, "capabilities")["member"], materials=self.own(self.bob))}))
         self.space.research = None

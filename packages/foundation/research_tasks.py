@@ -79,15 +79,17 @@ def price_of(space, choice):
     return space.research["price"] if space.research["stated"] else None
 
 
-def capabilities(space, available, role, paired, db, me):
+def capabilities(space, available, role, db, me):
     on = bool(available and space.research and role in ("owner", "member"))
-    choice = chosen(space, db, me) if on and not paired else None
+    choice = chosen(space, db, me) if on else None
     price = price_of(space, choice) if choice else None
-    return dict(version=1, topic=bool(on and not paired and space.own_models), tracking=bool(on and not paired), daily=space.research["daily"] if on else 0,
+    return dict(version=1, topic=bool(on and space.own_models), tracking=on, daily=space.research["daily"] if on else 0,
                 # A smaller limit than this cannot pay for a report.
                 least=worst(price, REPORT * 3, reports.SOURCES, "report") if price else 0,
                 # Dollars for a million tokens of the chosen model, in and out, at most. Empty when it is not known, and then no topic starts.
-                price=list(price or ()))
+                price=list(price or ()),
+                # What the member agrees to, also on a phone, which cannot see the rest of the choice. Never the key or its address.
+                model=dict(provider=choice["provider"], name=choice["model"]) if choice else None)
 
 
 # MARK: The member's side
@@ -174,15 +176,14 @@ def _start(space, db, me, data, now):
     return _view(_own(db, me, task["id"]))
 
 
-def call(space, db, op, user, data, now, paired=False):
+def call(space, db, op, user, data, now):
     me = user["id"]
     require(space.mode in ("team", "cloud"), 403, "local_only")
     require(user["role"] in ("owner", "member"), 403, "read_only")
     db.create_function("doc_hash", 1, reading.doc_hash)
     db.create_function("has_text", 1, reading.has_text)
     if op == "research_start":
-        # A paired device can neither see nor use the key of the member, as with questions.
-        require(not paired, 403, "primary_only")
+        # A paired phone may start one as well. It names material and a limit, and neither sees nor changes the key.
         require(space.research, 503, "research_disabled")
         return _start(space, db, me, data, now)
     if op == "research_list":
