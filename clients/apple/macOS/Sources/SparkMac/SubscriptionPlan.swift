@@ -174,6 +174,17 @@ extension LibraryJobs {
         importSummary=""
         task=Task {
             defer {checkingBatch=false;checksPaused=false;checksOnly=false;busy=false;task=nil;currentFeed=nil;saveStatus()}
+            // Most of a check is waiting for the sites, so a few are asked ahead. YouTube takes its turns at its gate
+            // anyway, and a web section is read in a window.
+            var ahead=[UUID:Task<[FeedParser.Entry],any Error>]()
+            defer {ahead.values.forEach{$0.cancel()}}
+            func answer(of feed:Subscription,at place:Int,library:LocalLibrary) async throws -> [FeedParser.Entry] {
+                for next in feeds[place..<min(place+6,feeds.count)] where !next.isYouTube && next.format != "article" && ahead[next.id]==nil {
+                    ahead[next.id]=Task {try await read(next,library)}
+                }
+                guard let task=ahead[feed.id] else {return try await read(feed,library)}
+                return try await withTaskCancellationHandler {try await task.value} onCancel: {task.cancel()}
+            }
             do {
                 var cursor=0
                 var shelved=0
@@ -198,7 +209,7 @@ extension LibraryJobs {
                         do {
                             let entries:[FeedParser.Entry]
                             var incomplete:String?
-                            do {entries=try await read(feed,fresh)}
+                            do {entries=try await answer(of:feed,at:cursor-1,library:fresh)}
                             catch let partial as FeedSource.IncompleteArticles {
                                 // What did arrive goes to the shelf too, as with the scheduled check.
                                 entries=partial.entries

@@ -107,6 +107,12 @@ final class FeedParser:NSObject, XMLParserDelegate {
         var shortHint:Bool?
         var vtt:String?
         var paidPreview = false
+        /// Known from the page of a list only. It has no date.
+        var listedOnly = false
+        /// The list was read to its end in this check.
+        var wholeRead = false
+        /// A playlist may grow at its end, which its feed never shows.
+        var grows = false
     }
     var entries = [Entry]()
     private(set) var showArtwork: String?

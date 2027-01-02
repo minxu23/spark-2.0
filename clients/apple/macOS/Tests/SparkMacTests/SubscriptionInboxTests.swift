@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
+import enum SparkMobile.YouTubeList
 @testable import SparkMac
 
 @MainActor struct SubscriptionInboxTests {
@@ -246,5 +247,34 @@ extension SubscriptionInboxTests {
             throw YouTubeCaptions.failure("检查频道","HTTP Error "+String(status))
         })
         #expect(jobs.log.contains { $0.contains("第二个频道") && $0.contains("未检查") })
+    }
+}
+
+@MainActor struct WholeListTests {
+    private static func feed(_ numbers:ClosedRange<Int>) -> Data {
+        Data(("<feed xmlns:yt=\"y\">" + numbers.map {
+            "<entry><id>yt:video:V000000000\($0)</id><yt:videoId>V000000000\($0)</yt:videoId><title>合成\($0)</title><link href=\"https://www.youtube.com/watch?v=V000000000\($0)\"/><published>2027-01-01T08:00:00Z</published></entry>"
+        }.joined() + "</feed>").utf8)
+    }
+    private static func entries(_ count:Int,grows:Bool=true) async throws -> [FeedParser.Entry] {
+        try await FeedSource.listing(URL(string:"https://www.youtube.com/feeds/videos.xml?playlist_id=PLsynthetic")!,list:"PLsynthetic",grows:grows,
+            fetch:{_ in feed(1...2)},videos:{_ in ((1...count).map {YouTubeList.Video(id:"V000000000\($0)",title:"合成\($0)")},false)})
+    }
+
+    @Test func aWholeListIsOldAtFirstAndNewWhereItGrows() async throws {
+        let (_,library,_)=try await RoundOne().fixture()
+        let list=Subscription(title:"合成列表",kind:"会议",url:URL(string:"https://www.youtube.com/feeds/videos.xml?playlist_id=PLsynthetic")!,format:"youtube")
+        func check(_ entries:[FeedParser.Entry],_ previous:[FeedResult]) throws -> [FeedResult] {
+            try VideoRefresh(feed:list,entries:entries,previous:previous,library:library,index:EpisodeIndex(library)).rows
+        }
+        let first=try check(try await Self.entries(4),[])
+        #expect(first.count==4)
+        #expect(first.filter{$0.extra==true}.allSatisfy{$0.older==true && $0.uncertain != true})
+        let second=try check(try await Self.entries(5),first)
+        #expect(second.filter{$0.extra==true && $0.older != true}.map(\.title)==["合成5"])
+        #expect(second.first{$0.title=="合成3"}?.older==true)
+        // What only a look at the whole of a channel lists is never new.
+        let channel=try check(try await Self.entries(5,grows:false),first)
+        #expect(channel.filter{$0.extra==true}.allSatisfy{$0.older==true})
     }
 }

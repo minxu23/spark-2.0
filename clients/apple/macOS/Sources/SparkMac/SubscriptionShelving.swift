@@ -23,7 +23,7 @@ extension LibraryJobs {
             // A text without a date that was not there at the last check is new too.
             let undated = !feed.isYouTube && !previous.isEmpty && row.uncertain == true
                 && FeedParser.Entry.day(row.published) == nil
-            let fresh = row.waiting || (isOpen && (undated || (nothingSaved && row.uncertain != true && isRecent(row))))
+            let fresh = row.waiting || (isOpen && (undated || (nothingSaved && row.uncertain != true && row.extra != true && isRecent(row))))
             // What the automatic subtitles will fetch stays for them. A link would keep them from it for good.
             return fresh && !feed.eligible(row, now: now)
         }

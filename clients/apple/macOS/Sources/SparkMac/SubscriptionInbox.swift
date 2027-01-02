@@ -150,6 +150,10 @@ struct FeedResult:Equatable,Codable,Sendable,Identifiable {
     var aliases:[String]?
     var ignoreID:String?
     var uncertain:Bool?
+    /// The list of its source was once read to its end.
+    var listed:Bool?
+    /// Known from the page of that list only.
+    var extra:Bool?
     var waiting:Bool { error == nil && ignored != true && uncertain != true && status == .pending && older != true && awaitingTranscription != true }
     var needsSummary:Bool?
     var vtt:String?
@@ -199,8 +203,10 @@ struct VideoRefresh {
         var count=0,known=0
         let old=previous.filter { $0.selectable || $0.needsSummary == true || entries.isEmpty }.compactMap { row -> FeedParser.Entry? in
             guard let url=row.url,let id=row.video else {return nil}
-            return .init(title:row.title,link:url.absoluteString,key:"yt:video:"+id,published:row.published,
+            var entry=FeedParser.Entry(title:row.title,link:url.absoluteString,key:"yt:video:"+id,published:row.published,
                 duration:row.duration ?? "",shortHint:row.short)
+            entry.listedOnly=row.extra==true
+            return entry
         }
         func eligible(_ entry:FeedParser.Entry)->Bool {
             guard let id=entry.videoID,seen.insert(id).inserted else {return false}
@@ -228,8 +234,12 @@ struct VideoRefresh {
             return 3
         } : incoming
         let candidates=listed+retained
+        let wholeRead=entries.contains{$0.wholeRead}
+        let wasListed=previous.contains{$0.listed==true}
+        // What only the page of a list names has no date and no place in the order of the feed.
         let cutoff=PodcastBacklog(listed,
             newestFirst:feed.isYouTubeChannel,processed:{ entry in
+                guard !entry.listedOnly else {return nil}
                 let record=matched[entry.identity]
                 guard record?.ok==true || archivedPath(entry) != nil else {return nil}
                 if record?.usableDate==false {return ""}
@@ -252,8 +262,10 @@ struct VideoRefresh {
             let original=saved.flatMap{library.records[$0]?.article.originals[$0]}
             let managed=saved.map{EpisodeWriter.generated(library,path:$0,entry:e,feed:feed)} ?? false
             let beforeHistory=historicalDay.flatMap{anchor in FeedParser.Entry.day(e.published).map{$0<anchor}}
+            // Of those, only what a playlist gained since it was last read to its end is new.
             let older = record==nil && history.queued.isDisjoint(with:e.ids(for:feed)) && !retry.contains(id)
-                && (beforeHistory==true || (cutoff?.isOlder(e,position:position) ?? beforeHistory ?? true))
+                && (e.listedOnly ? earlier[id].map{$0.older==true} ?? !(e.grows && wasListed)
+                    : beforeHistory==true || (cutoff?.isOlder(e,position:position) ?? beforeHistory ?? true))
             var needsCaptions=false
             var state=FeedResult.Status.pending
             if saved != nil || record?.ok==true {
@@ -270,7 +282,9 @@ struct VideoRefresh {
             var row=FeedResult(e,path:path,video:id,status:state)
             row.aliases=aliases.sorted()
             if excluded && state == .pending && record?.waiting != true {row.ignored=true}
-            if older && cutoff==nil && beforeHistory==nil && hasAnchor {row.uncertain=true}
+            if older && !e.listedOnly && cutoff==nil && beforeHistory==nil && hasAnchor {row.uncertain=true}
+            if wholeRead || earlier[id]?.listed==true {row.listed=true}
+            if e.listedOnly {row.extra=true}
             row.episodeSparkID = saved.flatMap { library.records[$0]?.article.sparkID }
             if state == .pending && older {row.older=true}
             if state == .pending && record?.waiting==true {row.awaitingTranscription=true}
