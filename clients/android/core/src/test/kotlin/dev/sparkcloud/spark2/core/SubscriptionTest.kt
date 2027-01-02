@@ -80,6 +80,37 @@ class SubscriptionTest {
         return feeds
     }
 
+    @Test fun videoNameReadsOneLinePerFieldAndLimitsBothToTwoHundredCharacters() = runTest {
+        val site = "https://www.youtube.com"
+        val url = "$site/oembed?format=json&url=$site/watch?v=fixture0001"
+        val tail = "字".repeat(200)
+        web[url] = """{"title":"  合成\n标题$tail ","author_name":" 合成\r频道$tail "}"""
+        assertEquals(VideoName("合成 标题" + tail.take(195), "合成 频道" + tail.take(195)), FeedSource(load).videoName("fixture0001"))
+        assertEquals(listOf(url), visits)
+    }
+
+    @Test fun videoNameReturnsAvailableFieldsOrNull() = runTest {
+        val source = FeedSource(load)
+        val site = "https://www.youtube.com"
+        val url = "$site/oembed?format=json&url=$site/watch?v=fixture0001"
+        web[url] = """{"title":"合成标题","author_name":" "}"""
+        assertEquals(VideoName("合成标题", ""), source.videoName("fixture0001"))
+        web[url] = """{"title":"","author_name":"合成频道"}"""
+        assertEquals(VideoName("", "合成频道"), source.videoName("fixture0001"))
+        for (body in listOf("invalid", """{"title":"","author_name":" "}""")) {
+            web[url] = body
+            assertNull(source.videoName("fixture0001"))
+        }
+        web[url] = """{"title":"合成标题","author_name":"合成频道"}"""
+        wait = 8_001
+        assertNull(source.videoName("fixture0001"))
+        wait = 0
+        for (failure in listOf(WebLoader.Refused(404), PageReader.Offline())) {
+            broken[url] = failure
+            assertNull(source.videoName("fixture0001"))
+        }
+    }
+
     @Test fun editedItemMustBeSelectedAgainEvenIfTheFeedReusesItsKey() {
         val original = FeedItem(key = "one", title = "第一次记录", text = "🧪".repeat(161))
         val choice = Subscriptions.Candidate("feed", original)

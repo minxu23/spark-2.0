@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -93,7 +94,13 @@ class TrialApp : SparkApp() {
     val service = TrialService()
     override val transport = service
     var feedRound = 1
+    val videoReply = CompletableDeferred<String>()
     override val feedReader = dev.sparkcloud.spark2.core.WebLoader { address, _ ->
+        if (address.contains("/oembed?")) return@WebLoader when {
+            address.endsWith("fixture0001") -> videoReply.await().toByteArray()
+            address.endsWith("fixture0002") -> """{"title":"第二个视频","author_name":"第二个频道"}""".toByteArray()
+            else -> throw java.io.IOException("offline fixture")
+        }
         if (address == "https://news.example.org/feed") return@WebLoader """
             <rss version="2.0"><channel><title>测量周报</title>
             <item><title>第一轮测量</title><link>https://news.example.org/1</link></item>
@@ -660,6 +667,7 @@ let x = 1
         screen.onNodeWithText("会议").performClick()
         screen.onNodeWithTag("overview-rail").assertDoesNotExist()
         waitFor("暂无会议资料")
+        screen.onNodeWithText("收录单集").assertDoesNotExist()
         screen.onNodeWithTag("browse-rail").assertDoesNotExist()
         assertEquals(root.center.x, dockCentre(), 2f)
         screen.onNode(dockTab and hasText("我的")).performClick()
@@ -4770,6 +4778,72 @@ let x = 1
         } finally {
             org.robolectric.RuntimeEnvironment.setFontScale(previousScale)
         }
+    }
+
+    @Test fun podcastPageOpensEpisodeFormDirectly() {
+        lay("episode", "合成单集", "播客", "合成节目", 500)
+        start()
+        screen.onNodeWithText("书架").performClick()
+        screen.onNodeWithText("播客").performScrollTo().performClick()
+        waitFor("按节目")
+        screen.onNodeWithText("收录单集").assertIsDisplayed().performClick()
+        screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("单集链接")).assertIsDisplayed()
+    }
+
+    private fun openEmptyPodcastForm() {
+        start()
+        screen.onNodeWithText("书架").performClick()
+        screen.onNodeWithText("播客").performScrollTo().performClick()
+        waitFor("暂无播客资料")
+        screen.onNodeWithText("收录单集").assertIsDisplayed().performClick()
+        screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("单集链接")).assertIsDisplayed()
+    }
+
+    @Test fun emptyPodcastPageOpensEpisodeFormDirectly() {
+        openEmptyPodcastForm()
+        screen.onNodeWithText("收录播客单集").assertIsDisplayed()
+    }
+
+    @Test fun pastedVideoFillsEpisodeTitleAndShow() {
+        openEmptyPodcastForm()
+        (app as TrialApp).videoReply.complete("""{"title":"合成视频","author_name":"合成频道"}""")
+        screen.onNode(hasSetTextAction() and hasContentDescription("单集链接"))
+            .performTextReplacement("https://www.youtube.com/watch?v=fixture0001")
+        waitFor("合成视频")
+        screen.onNode(hasContentDescription("单集标题") and hasText("合成视频")).assertExists()
+        screen.onNode(hasContentDescription("节目名称") and hasText("合成频道")).assertExists()
+    }
+
+    @Test fun videoReplyKeepsTitleTypedWhileWaiting() {
+        openEmptyPodcastForm()
+        screen.onNode(hasSetTextAction() and hasContentDescription("单集链接"))
+            .performTextReplacement("https://www.youtube.com/watch?v=fixture0001")
+        screen.onNode(hasSetTextAction() and hasContentDescription("单集标题")).performTextReplacement("手填标题")
+        (app as TrialApp).videoReply.complete("""{"title":"合成视频","author_name":"合成频道"}""")
+        waitFor("合成频道")
+        screen.onNode(hasContentDescription("单集标题") and hasText("手填标题")).assertExists()
+    }
+
+    @Test fun changingVideoIgnoresOldReplyAndKeepsManualShow() {
+        openEmptyPodcastForm()
+        val link = screen.onNode(hasSetTextAction() and hasContentDescription("单集链接"))
+        val watch = "https://www.youtube.com/watch?v="
+        link.performTextReplacement(watch + "fixture0001")
+        screen.onNode(hasSetTextAction() and hasContentDescription("节目名称")).performTextReplacement("手填节目")
+        link.performTextReplacement(watch + "fixture0002")
+        screen.waitForIdle()
+        (app as TrialApp).videoReply.complete("""{"title":"旧视频","author_name":"旧频道"}""")
+        waitFor("第二个视频")
+        screen.onNode(hasContentDescription("节目名称") and hasText("手填节目")).assertExists()
+    }
+
+    @Test fun meetingPageHasNoEpisodeLink() {
+        lay("meeting", "合成议题", "会议", "合成大会", 500)
+        start()
+        screen.onNodeWithText("书架").performClick()
+        screen.onNodeWithText("会议").performScrollTo().performClick()
+        waitFor("按会议")
+        screen.onNodeWithText("收录单集").assertDoesNotExist()
     }
 
     @Test fun filteredMediaSelectionOnlyPicksMatches() {
