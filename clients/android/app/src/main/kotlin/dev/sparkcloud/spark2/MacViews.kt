@@ -50,7 +50,7 @@ internal fun MacPanel(session: MobileSession, add: () -> Unit) {
         val progress = state.progress
         when {
             state.isWaiting -> Working("Mac 正在整理资料库…")
-            progress != null -> Working("正在同步 ${progress.first} / ${progress.second}")
+            progress != null -> Working("正在同步${progress.first} / ${progress.second}")
             state.isWorking -> Working("正在同步…")
         }
         state.problem?.let { Note(it) }

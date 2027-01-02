@@ -23,7 +23,7 @@ fun TaskProgress(service: Connection, place: Place, covered: Boolean) {
         } while (list.state.value.value.orEmpty().any { it.active })
     }
     val count = shown.value.orEmpty().count { it.active && it.state != "paused" }
-    if (count > 0 && shown.problem == null) PlainButton("服务正在整理 ${count} 个节目") {
+    if (count > 0 && shown.problem == null) PlainButton("服务正在整理${count}个节目") {
         place.over = Place.Over.Tasks(service)
     }
 }
@@ -65,7 +65,7 @@ fun ServiceTasksScreen(service: Connection, place: Place) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { ServiceBatchSection(service) }
             item {
-                Meta("${service.service.title} · 最近 100 个任务")
+                Meta("${service.service.title} · 最近100个任务")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     itemsIndexed(listOf("全部", "未完成", "失败或取消", "完成")) { i, label ->
                         PlainButton(if (filter == i) "✓ $label" else label) { filter = i }
@@ -104,6 +104,6 @@ fun ServiceTasksScreen(service: Connection, place: Place) {
     state.offer?.let { offer ->
         Question(tasks::dismiss, { PlainButton("确认提交") { tasks.request(offer.task, JobAction.RETRY, offer) } },
             { PlainButton("取消", run = tasks::dismiss) }, { Text("确认使用付费模型？") },
-            { Text("《${offer.task.name}》将使用 ${listOfNotNull(offer.provider, offer.model).joinToString(" / ")}，模型费用由你的成员账户承担。") })
+            { Text("《${offer.task.name}》将${SparkText.spaced("使用", listOfNotNull(offer.provider, offer.model).joinToString(" / "))}，模型费用由你的成员账户承担。") })
     }
 }

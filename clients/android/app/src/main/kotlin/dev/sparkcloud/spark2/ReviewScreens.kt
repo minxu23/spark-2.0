@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.sparkcloud.spark2.core.SparkText
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.Episodes
 import dev.sparkcloud.spark2.core.Review
@@ -128,13 +129,13 @@ fun WriteScreen(wish: ReviewWish, episodes: Episodes, place: Place, close: () ->
 
 private fun cost(wish: ReviewWish, outlook: Review.Outlook, model: String): String {
     val count = outlook.articles
-    val search = "在${count}篇里检索。先把提到这个主题的几段文字发给 $model 弄清含义，再请它判断最多${Review.MOST_SCREENED}篇的标题和片段是否相关，最后用"
-    val yours = "还有你的读后感、划线和笔记（每篇最多12处）发给 $model，问1次。"
+    val search = "在${count}篇里检索。先把提到这个主题的几段文字${SparkText.spaced("发给", model, "弄清含义")}，再请它判断最多${Review.MOST_SCREENED}篇的标题和片段是否相关，最后用"
+    val yours = "还有你的读后感、划线和笔记（每篇最多12处）${SparkText.spaced("发给", model)}，问1次。"
     return when (wish.kind) {
-        Review.Kind.TAG -> (if (outlook.all > count) "一共${outlook.all}篇，用最近的${count}篇。" else "") + "会把这${count}篇的标题、小结或开头发给 $model，问1次。"
+        Review.Kind.TAG -> (if (outlook.all > count) "一共${outlook.all}篇，用最近的${count}篇。" else "") + "会把这${count}篇的标题、小结或开头${SparkText.spaced("发给", model)}，问1次。"
         Review.Kind.READING, Review.Kind.CLIPS -> (if (outlook.all > count) "一共${outlook.all}篇，用最近的${count}篇。" else "") + "会把这${count}篇的标题、小结或开头，$yours"
         Review.Kind.PICKED -> "会把这${count}篇的正文，${yours}太长的只取前面一部分。" + if (count < wish.articles.size) "其余的没有正文，或者是报告、简报，不用。" else ""
         Review.Kind.TOPIC -> "${search}最多${Review.MOST_ON_TOPIC}篇的小结或开头写。最多问${outlook.questions}次。"
-        Review.Kind.CLAIMS -> if (wish.topic.isBlank()) "会把${count}篇的小结发给 $model，最多问${outlook.questions}次。" else "${search}找到的小结写。最多问${outlook.questions}次。"
+        Review.Kind.CLAIMS -> if (wish.topic.isBlank()) "会把${count}篇的小结${SparkText.spaced("发给", model)}，最多问${outlook.questions}次。" else "${search}找到的小结写。最多问${outlook.questions}次。"
     } + "可能产生费用。"
 }

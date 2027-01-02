@@ -425,7 +425,7 @@ let x = 1
         screen.onNodeWithText("撤销").performClick()
         wait { page.state.value.highlights.size == 1 }
         screen.onNodeWithText("第3节").performClick()
-        screen.onNodeWithText("划线 1").performClick()
+        screen.onNodeWithText("划线1").performClick()
         shot("25-marks")
         screen.onNodeWithText("章节").performClick()
         screen.onNodeWithText("读后感和笔记").assertExists()
@@ -1100,19 +1100,19 @@ let x = 1
         start()
         openSubscriptionDetail("https://audio.example.org/feed", "试验手记")
         screen.onNodeWithText("全部单集").performScrollTo().performClick()
-        waitFor("共 2 项，已收 0 项")
+        waitFor("共2项，已收0项")
         screen.onNodeWithText("复测记录第1期").performClick()
         screen.onNodeWithText("收进书架 · 1").assertIsDisplayed()
         screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
         (app as TrialApp).feedRound = 2
         screen.onNodeWithText("挑选收录").performScrollTo().performClick()
-        waitFor("共 3 项，已收 0 项")
+        waitFor("共3项，已收0项")
         screen.onNodeWithText("收进书架 · 1").assertDoesNotExist()
         screen.onNodeWithText("复测记录第2期").performClick()
         screen.onNodeWithText("收进书架 · 1").performClick()
-        waitFor("共 3 项，已收 1 项")
+        waitFor("共3项，已收1项")
         screen.onNodeWithText("已收").assertIsDisplayed()
-        screen.onNodeWithText("收进书架 1 项").assertIsDisplayed()
+        screen.onNodeWithText("收进书架1项").assertIsDisplayed()
         screen.onNodeWithText("收进书架 · 1").assertDoesNotExist()
     }
 
@@ -1128,17 +1128,17 @@ let x = 1
         }
         openSubscriptionDetail("https://batch.example/feed/$count", "合成清单")
         screen.onNodeWithText("挑选收录").performScrollTo().performClick()
-        waitFor("全选未收的 $count 项")
-        screen.onNodeWithText("全选未收的 $count 项").performClick()
+        waitFor("全选未收的${count}项")
+        screen.onNodeWithText("全选未收的${count}项").performClick()
         val library = app.session.library!!
         val before = runBlocking { library.size().count }
         screen.onNodeWithText(if (process) "收录并整理" else "收进书架 · $count").performClick()
         if (count <= limit) {
-            waitFor("收进书架 $count 项")
+            waitFor("收进书架${count}项")
             screen.onNodeWithText("交给别处处理").assertDoesNotExist()
             assertEquals(before + count, runBlocking { library.size().count })
         } else {
-            waitFor("已选 $count 项。一次超过 $limit 项，这台设备不自己做。")
+            waitFor("已选${count}项。一次超过${limit}项，这台设备不自己做。")
             screen.onNodeWithText("交给别处处理").assertIsDisplayed()
             assertEquals(before, runBlocking { library.size().count })
             assertEquals(0, pages.get())
@@ -1178,7 +1178,7 @@ let x = 1
         }
         screen.onNodeWithText("我的 Mac").performScrollTo().performClick()
         screen.onNodeWithText("交给 Mac 的批量任务").performScrollTo().assertIsDisplayed()
-        screen.onNodeWithText("11 项 · 收录并整理").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithText("11项 · 收录并整理").performScrollTo().assertIsDisplayed()
         shot("batch-mac-queue")
         screen.onNodeWithText("取消这批").performScrollTo().performClick()
         waitFor("正在停止，连上 Mac 后生效")
@@ -1195,14 +1195,14 @@ let x = 1
         trial.includeBatchVideo = true
         batchCatalogue(11, 10)
         screen.onNodeWithText("Spark Team").performClick()
-        waitFor("这台服务只接收 YouTube 视频。10 项文章或纯声音节目不会交出。")
+        waitFor("这台服务只接收 YouTube 视频。10项文章或纯声音节目不会交出。")
         waitFor("翻译和小结用上面的模型")
         shot("batch-service-confirm")
         val operations = trial.operations
         assertTrue("preview" in operations && "submit" !in operations)
         trial.offline = true
         screen.onNodeWithText("交给服务收录并整理").performScrollTo().performClick()
-        waitFor("1 项已排队交给Spark Team")
+        waitFor("1项已排队交给Spark Team")
         val queue = app.session.serviceBatches
         wait { !queue.isSending && queue.outbox.items.size == 1 }
         repeat(3) {
@@ -1210,7 +1210,7 @@ let x = 1
             screen.waitForIdle()
         }
         screen.onNodeWithText("任务中心").performScrollTo().performClick()
-        waitFor("1 项在这台设备上等待交出")
+        waitFor("1项在这台设备上等待交出")
         screen.onNodeWithText("现在交出").assertExists()
         screen.onNodeWithText("移除排队的").assertExists()
         shot("batch-service-queue")
@@ -1256,7 +1256,7 @@ let x = 1
         screen.onNodeWithText("挑选收录").assertIsDisplayed()
         shot("s4-detail-wide")
         screen.onNodeWithText("挑选收录").performClick()
-        waitFor("共 2 项，已收 0 项")
+        waitFor("共2项，已收0项")
         screen.onNodeWithText("复测记录第1期").assertIsDisplayed()
         shot("s5-list-wide")
     }
@@ -1270,7 +1270,7 @@ let x = 1
         screen.onNodeWithText("查找").performClick()
         waitFor("确认新订阅")
         screen.onNodeWithText("列出全部，只挑几项收").performScrollTo().performClick()
-        waitFor("共 2 项，已收 0 项")
+        waitFor("共2项，已收0项")
         assertTrue(app.session.subscriptions!!.state.value.feeds.single().paused)
         screen.onNodeWithText("完成").assertIsDisplayed()
         screen.onNodeWithContentDescription("返回").assertDoesNotExist()
@@ -1345,7 +1345,7 @@ let x = 1
         screen.onNodeWithText("不再折成一行").performClick()
         screen.onNodeWithContentDescription("搜索").performClick()
         screen.onNode(hasSetTextAction()).performTextInput("量子计算机")
-        wait { screen.onAllNodesWithText("1 篇").fetchSemanticsNodes().size == 1 }
+        wait { screen.onAllNodesWithText("1篇").fetchSemanticsNodes().size == 1 }
         waitFor("这里说到量子计算机。")
         shot("43-search")
         screen.onNodeWithText("甲篇").performClick()
@@ -1356,7 +1356,7 @@ let x = 1
         screen.onNodeWithContentDescription("清空").performClick()
         // Clearing the query keeps the source filter. History is shown in global search.
         waitFor("乙篇")
-        screen.onNodeWithText("2 篇").assertIsDisplayed()
+        screen.onAllNodesWithText("2篇").assertCountEquals(2)
         screen.onNodeWithText("甲篇").assertIsDisplayed()
         screen.onNodeWithText("丙篇").assertDoesNotExist()
         wait { "量子计算机" in app.look.searches }
@@ -1442,7 +1442,7 @@ let x = 1
         wait { texts().any { "简介" in it.text } }
         waitFor("可以下载音频")
         screen.onNodeWithText("转写").performClick()
-        waitFor("音频大约 30 MB")
+        waitFor("音频大约30 MB")
         shot("58-listen")
         screen.onNodeWithText("取消").performClick()
         screen.onNodeWithText("整理稿").performClick()
@@ -1738,6 +1738,9 @@ let x = 1
     }
 
     @Test fun shelfExcerptRemovesTransportMetadataOnly() {
+        for (stamp in listOf("2026 年 1 月 2 日 08:30", "2026年1月2日08:30")) {
+            assertEquals("正文", shelfExcerpt("- 生成时间：$stamp\n正文"))
+        }
         assertEquals("", shelfExcerpt("来源：https://example.org/a?x=1\n生成时间：2026-12-21 08:10 | 作者：测试"))
         assertEquals("正文", shelfExcerpt("- 生成时间：2026-12-31\n- 来源：https://example.org\n正文"))
         assertEquals("正文 保留", shelfExcerpt("来源： https://example.org/a\n正文 https://example.org/b 保留"))
@@ -2081,7 +2084,7 @@ let x = 1
         waitFor("阅读大会总结", gone = true)
         screen.onNodeWithText("推荐").performScrollTo().performClick()
         waitFor("我的会议")
-        screen.onNodeWithContentDescription("合成大会 2026，3个议题").performClick()
+        screen.onNodeWithContentDescription("合成大会2026，3个议题").performClick()
         waitFor("选择")
         shot("94-meeting")
         click("选择")
@@ -2103,7 +2106,7 @@ let x = 1
         waitFor("推荐")
         screen.onNodeWithText("推荐").performClick()
         waitFor("我的会议")
-        screen.onNodeWithContentDescription("合成大会 2026，3个议题").performClick()
+        screen.onNodeWithContentDescription("合成大会2026，3个议题").performClick()
         waitFor("选择")
         click("选择")
         click("全选")
@@ -2784,7 +2787,7 @@ let x = 1
         for (n in 1..3) collect("一条贴文 $n", "贴文的内容 $n。", link = "https://x.com/maker/status/$n")
         screen.runOnUiThread { assertNull(app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.OPEN_ROUTER, "maker/trial-model"), "synthetic")) }
         screen.onNodeWithText("书架").performClick()
-        waitFor("11 篇")
+        waitFor("11篇")
         screen.onRoot().performTouchInput { swipeUp() }
         shot("119-shelf")
         // The box to ask in stands on 「今天」 alone.
@@ -3152,9 +3155,9 @@ let x = 1
         screen.onNode(hasText("我的关注") and androidx.compose.ui.test.hasClickAction()).performScrollTo().performClick()
         waitFor("调整")
         screen.onNodeWithText("调整").performScrollTo().performClick()
-        wait { screen.onAllNodesWithText("每日 07:30 提醒。").fetchSemanticsNodes().size == 1 }
+        wait { screen.onAllNodesWithText("每日07:30提醒。").fetchSemanticsNodes().size == 1 }
         screen.onNodeWithText("每周").performScrollTo().performClick()
-        wait { screen.onAllNodesWithText("每周三 07:30 提醒。").fetchSemanticsNodes().size == 1 }
+        wait { screen.onAllNodesWithText("每周三07:30提醒。").fetchSemanticsNodes().size == 1 }
         screen.runOnUiThread { prefs.edit().putString("time", "22:00").remove("nextReminder").apply() }
         wait { screen.onAllNodesWithText("检查时刻在免打扰时段内，提醒顺延。").fetchSemanticsNodes().size == 1 }
         waitFor("提醒尚未安排。")
@@ -3352,48 +3355,48 @@ let x = 1
         screen.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and hasText("书架")).performClick()
         waitFor("收藏与分类")
         click("会议")
-        waitFor("3 场会议")
+        waitFor("3场会议")
         click("OCP Summit 2026")
-        waitFor("2026 年")
+        waitFor("2026年")
         if (mode == "fold") {
-            waitFor("2025 年")
+            waitFor("2025年")
             screen.onNodeWithContentDescription("收起右栏").performClick()
-            waitFor("2025 年", gone = true)
+            waitFor("2025年", gone = true)
         }
-        click("2026 年")
-        waitFor("2025 年")
-        screen.onNodeWithText("2024 年").assertDoesNotExist()
+        click("2026年")
+        waitFor("2025年")
+        screen.onNodeWithText("2024年").assertDoesNotExist()
         captureThemePair(mode, "editions")
-        click("2025 年")
+        click("2025年")
         if (mode != "fold") {
-            waitFor("2026 年", gone = true)
-            click("2025 年")
-        } else waitFor("2025 年")
-        click("2026 年")
+            waitFor("2026年", gone = true)
+            click("2025年")
+        } else waitFor("2025年")
+        click("2026年")
         waitFor("选材")
         click("选材")
         waitFor("供电与散热")
         click("供电与散热")
         waitFor("搜索本场资料")
-        waitFor("本届资料 · 2 篇")
+        waitFor("本届资料 · 2篇")
         screen.onNodeWithText("上届报告").assertDoesNotExist()
         click("本届报告")
-        waitFor("已选 1")
+        waitFor("已选1")
         captureThemePair(mode, "meetPick")
-        click("2025 年")
+        click("2025年")
         waitFor("上届报告")
         click("上届报告")
-        waitFor("已选 2")
+        waitFor("已选2")
         click("切换主题")
         click("算力瓶颈")
-        waitFor("已选 2")
-        click("已选 2")
+        waitFor("已选2")
+        click("已选2")
         click("确认保存")
         waitFor("补充材料")
         waitFor("本届报告")
         waitFor("上届报告")
         click("补充材料")
-        waitFor("已选 0")
+        waitFor("已选0")
         screen.onNodeWithText("确认保存").assertDoesNotExist()
     }
 
@@ -3723,11 +3726,11 @@ let x = 1
                 }
             }
         }
-        waitFor("计算 0 小时")
-        screen.onNodeWithText("计算 0 小时 · 其他 4 小时").assertIsDisplayed()
+        waitFor("计算0小时")
+        screen.onNodeWithText("计算0小时 · 其他4小时").assertIsDisplayed()
         screen.runOnUiThread { values.value = listOf("0.001", "20", "9.25", "0") }
-        waitFor("计算 0.001 小时")
-        screen.onNodeWithText("计算 9.25 小时 · 其他 0 小时").assertIsDisplayed()
+        waitFor("计算0.001小时")
+        screen.onNodeWithText("计算9.25小时 · 其他0小时").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "zh-rCN-w810dp-h760dp-xhdpi")
@@ -3778,7 +3781,7 @@ let x = 1
         press("变化详情")
         waitFor(excerpts.first())
         screen.onNodeWithTag("cycle-chart").assertIsDisplayed()
-        waitFor("合计 9.6 小时")
+        waitFor("合计9.6小时")
         captureThemePair(mode, "change")
         press(excerpts.first())
         waitFor("关联")
@@ -3956,10 +3959,10 @@ let x = 1
         tab("书架")
         waitFor("收藏与分类")
         screen.onAllNodesWithText("播客")[0].performSemanticsAction(SemanticsActions.OnClick)
-        waitFor("2 档节目")
+        waitFor("2档节目")
         screen.onNodeWithText("全部收录").performClick()
         screen.onNodeWithText("零星学习").performClick()
-        waitFor("1 期单集")
+        waitFor("1期单集")
         waitFor("独立收录的访谈")
         screen.onNodeWithText("其他单集").assertDoesNotExist()
         captureThemePair(mode, "singlePlaylist")
@@ -4014,7 +4017,7 @@ let x = 1
         assertEquals("复测记录第1期" to "复测记录第2期", title(1) to title(2))
         assertEquals(id, kotlinx.coroutines.runBlocking { host.known("https://audio.example.org/b") }?.id)
         back()
-        waitFor("1 期单集")
+        waitFor("1期单集")
     }
 
     private fun scaleCapture(mode: String) {
@@ -4026,10 +4029,10 @@ let x = 1
         waitFor("收藏与分类")
         screen.onAllNodesWithText("播客")[0].performSemanticsAction(SemanticsActions.OnClick)
         waitFor("研究现场第1组")
-        waitFor("208 档节目")
+        waitFor("208档节目")
         captureThemePair(mode, "podcastScale")
         screen.onNode(hasSetTextAction()).performTextInput("第208组")
-        waitFor("1 档节目")
+        waitFor("1档节目")
         waitFor("第 208 次测试的记录")
         screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
         waitFor("收藏与分类")
@@ -4293,8 +4296,8 @@ let x = 1
         waitFor("往年实验室")
         capture("sources")
         screen.onNodeWithText("往年实验室").performClick()
-        waitFor("应用（1 篇）")
-        screen.onNodeWithText("应用（1 篇）").performClick()
+        waitFor("应用（1篇）")
+        screen.onNodeWithText("应用（1篇）").performClick()
         waitFor("清除筛选")
         waitFor("往年实验的等待时间")
         screen.onAllNodesWithText(examples[1].second).assertCountEquals(0)
@@ -4416,7 +4419,7 @@ let x = 1
         for (category in listOf("播客", "会议")) {
             val meeting = category == "会议"
             screen.onAllNodesWithText(category)[0].performSemanticsAction(SemanticsActions.OnClick)
-            waitFor(if (meeting) "1 场会议" else "2 档节目")
+            waitFor(if (meeting) "1场会议" else "2档节目")
             if (mode == "fold") {
                 val rail = screen.onNodeWithTag("browse-rail").fetchSemanticsNode().boundsInRoot
                 assertEquals(rail.left / 2f, screen.onNodeWithTag("main-dock").fetchSemanticsNode().boundsInRoot.center.x, 2f)
@@ -4444,7 +4447,7 @@ let x = 1
                 }
                 capture("meetYears")
                 screen.onNodeWithText("2026").performSemanticsAction(SemanticsActions.OnClick)
-                waitFor("1 场会议")
+                waitFor("1场会议")
                 screen.onNodeWithTag("main-dock").assertExists()
             } else {
                 screen.onNodeWithText("固定").assertDoesNotExist()
@@ -4459,7 +4462,7 @@ let x = 1
                 waitFor("全部分类")
                 capture("showTopics")
                 screen.onNodeWithText("已固定").performClick()
-                waitFor("1 档节目")
+                waitFor("1档节目")
                 screen.onAllNodesWithText("show.example.net")[0].performClick()
                 waitFor("取消固定")
                 screen.onNodeWithText("取消固定").performClick()
@@ -4467,7 +4470,7 @@ let x = 1
                 waitFor("没有匹配的内容")
                 if (mode != "fold") screen.onNodeWithText("已固定").performClick()
                 screen.onNodeWithText("工程开发").performClick()
-                waitFor("1 档节目")
+                waitFor("1档节目")
                 screen.onNodeWithText("全部收录").performClick()
                 waitFor("收录范围")
                 capture("podFilter")
@@ -4480,19 +4483,19 @@ let x = 1
                 screen.onNodeWithText("确认收录").assertDoesNotExist()
                 back()
                 back()
-                waitFor("1 档节目")
+                waitFor("1档节目")
                 screen.onNodeWithText("全部收录").performClick()
                 screen.onNodeWithText("单集收录").performClick()
-                waitFor("2 期单集")
+                waitFor("2期单集")
                 capture("singles")
                 screen.onNode(hasSetTextAction()).performTextInput("统一口径")
-                waitFor("1 期单集")
+                waitFor("1期单集")
                 screen.onNodeWithText("单集收录").performClick()
                 waitFor("收录范围")
-                wait { screen.onAllNodes(hasText("单集收录") and hasText("1 期")).fetchSemanticsNodes().isNotEmpty() }
+                wait { screen.onAllNodes(hasText("单集收录") and hasText("1期")).fetchSemanticsNodes().isNotEmpty() }
                 back()
                 screen.onNode(hasSetTextAction()).performTextReplacement("")
-                waitFor("2 期单集")
+                waitFor("2期单集")
                 screen.onNodeWithText(examples[3].second).performClick()
                 wait { texts().any { "统一口径" in it.text } }
                 capture("oneReader")
@@ -4501,7 +4504,7 @@ let x = 1
                 screen.onNodeWithText("按节目").performClick()
                 screen.onNodeWithText("单集收录").performClick()
                 screen.onNodeWithText("已订阅").performSemanticsAction(SemanticsActions.OnClick)
-                waitFor("1 档节目")
+                waitFor("1档节目")
                 capture("podFollowing")
                 screen.onAllNodesWithText("已订阅")[0].performClick()
                 screen.onNodeWithText("未订阅").performSemanticsAction(SemanticsActions.OnClick)
@@ -4511,7 +4514,7 @@ let x = 1
                 screen.onNodeWithText("全部收录").performSemanticsAction(SemanticsActions.OnClick)
             }
             screen.onNodeWithText(if (meeting) "按资料" else "按单集").performClick()
-            waitFor(if (meeting) "2 篇资料" else "3 期单集")
+            waitFor(if (meeting) "2篇资料" else "3期单集")
             if (!meeting) waitFor("单集摘要：比较排队与实际运行时间。")
             capture(if (meeting) "meetingDocs" else "episodesList")
             val title = if (meeting) examples.first { it.first == category }.second else examples.last { it.first == category }.second
@@ -4540,7 +4543,7 @@ let x = 1
             back()
             waitFor(if (meeting) "按会议" else "按节目")
             screen.onNodeWithText(if (meeting) "按会议" else "按节目").performClick()
-            waitFor(if (meeting) "1 场会议" else "2 档节目")
+            waitFor(if (meeting) "1场会议" else "2档节目")
             screen.onAllNodesWithText(if (meeting) "OCP Summit 2026" else "show.example.net")[0].performClick()
             waitFor(if (meeting) "搜索这场会议" else "搜索节目内容")
             val header = screen.onNodeWithTag("media-detail-title").fetchSemanticsNode().boundsInRoot
@@ -4589,9 +4592,9 @@ let x = 1
         screen.onNodeWithText("随手记").performClick()
         waitFor(examples[2].second)
         screen.onNodeWithText(examples[2].second).performClick()
-        waitFor("已选 2")
+        waitFor("已选2")
         capture("select")
-        screen.onNodeWithText("已选 2").performClick()
+        screen.onNodeWithText("已选2").performClick()
         waitFor("确认保存")
         waitFor(examples.first().second)
         capture("basket")
@@ -4640,7 +4643,7 @@ let x = 1
         assertEquals(original, file.state.value.judgements.single().text("statement"))
         screen.activityRule.scenario.recreate()
         waitFor("确认新版本")
-        waitFor("合计 9 小时")
+        waitFor("合计9小时")
         waitFor("补入了验收数据")
         press("保存新版本")
         waitFor("版本记录")
@@ -4649,9 +4652,9 @@ let x = 1
         assertEquals("同组任务", recorded?.scope)
         capture("doneB")
         press("版本记录")
-        waitFor("第 2 版")
+        waitFor("第2版")
         capture("history")
-        press("第 2 版")
+        press("第2版")
         waitFor("恢复这版判断")
         capture("archiveB")
         press("恢复这版判断")
@@ -4690,8 +4693,8 @@ let x = 1
         waitFor("技术")
         capture("subs")
         screen.onAllNodesWithText("播客")[0].performClick()
-        waitFor("待选 2 期")
-        screen.onNodeWithText("待选 2 期").performClick()
+        waitFor("待选2期")
+        screen.onNodeWithText("待选2期").performClick()
         waitFor("观察实验耗时")
         screen.onNodeWithText("核对（0）").assertIsNotEnabled()
         screen.onNodeWithText("全选").performClick()
@@ -4703,11 +4706,11 @@ let x = 1
         waitFor("核对（2）")
         capture("queue")
         screen.onNodeWithText("预览所选").performClick()
-        waitFor("已选 2 篇资料")
+        waitFor("已选2篇资料")
         capture("intakeB")
         goto("今天")
         screen.onNode(tab and hasText("我的")).performClick()
-        waitFor("已选 2 篇资料")
+        waitFor("已选2篇资料")
         screen.onAllNodesWithText("Spark").assertCountEquals(if (mode == "fold") 1 else 0)
         screen.onNodeWithText("查看收录计划").performScrollTo().performClick()
         waitFor("确认收录（2）")
@@ -4729,14 +4732,14 @@ let x = 1
         back()
         screen.onNodeWithText("核对（2）").performClick()
         screen.onNodeWithText("确认收录（2）").performScrollTo().performClick()
-        waitFor("已收录 2 项")
+        waitFor("已收录2项")
         waitFor("观察实验耗时")
         capture("tasks")
         screen.onNodeWithText("查看入库结果").performClick()
         waitFor("在书架中查看")
         capture("receiptB")
         screen.onNodeWithText("查看相同正文").performClick()
-        waitFor("相同正文 · 2 篇")
+        waitFor("相同正文 · 2篇")
         capture("sameTextGroup")
         back()
         screen.onNodeWithText("仅看本次").performClick()
@@ -4748,7 +4751,7 @@ let x = 1
         screen.onNodeWithText("观察实验耗时").performClick()
         wait { texts().any { "记录样例" in it.text } }
         back()
-        waitFor("已收录 2 项")
+        waitFor("已收录2项")
         waitFor("重做一次实验")
         back()
         waitFor("show.example.net")
@@ -4935,11 +4938,11 @@ let x = 1
                 waitFor("节目研究")
                 screen.onNodeWithText("节目研究").performClick()
                 waitFor("工程师")
-                waitFor("节目资料 · 1 篇")
+                waitFor("节目资料 · 1篇")
                 screen.onNodeWithText(episodes.first()).assertDoesNotExist()
                 screen.onNodeWithText("芯片公司的工程师").performClick()
-                waitFor("已选 1")
-                screen.onNodeWithText("已选 1").performClick()
+                waitFor("已选1")
+                screen.onNodeWithText("已选1").performClick()
                 waitFor("确认保存")
                 screen.onNodeWithText("确认保存").performClick()
                 waitFor("补充材料")

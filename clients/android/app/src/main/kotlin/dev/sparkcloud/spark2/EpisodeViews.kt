@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.sparkcloud.spark2.core.SparkText
 import dev.sparkcloud.spark2.core.Episodes
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.ReaderPage
@@ -98,14 +99,14 @@ fun EpisodeBar(page: ReaderPage, episodes: Episodes, place: Place) {
     }
     if (translating) Question({ translating = false }, { PlainButton("翻译") { translating = false; session.work { episodes.translate(id, title) } } },
                                  dismissButton = { PlainButton("取消") { translating = false } }, title = { Text("翻译这一篇？") },
-                                 text = { Text("还没有译文的${offer.untranslated}段会分批发给 ${episodes.assistant.state.value.choice?.model ?: "模型"}，可能产生费用。译文写在每段原文下面，原文不变。") })
+                                 text = { Text("还没有译文的${offer.untranslated}段会分批${SparkText.spaced("发给", episodes.assistant.state.value.choice?.model ?: "模型")}，可能产生费用。译文写在每段原文下面，原文不变。") })
     if (guiding) Question({ guiding = false }, { PlainButton("写导读") { guiding = false; session.work { episodes.start(id, title) } } },
                           dismissButton = { PlainButton("取消") { guiding = false } }, title = { Text("写导读？") },
-                          text = { Text("论文全文会发给 ${episodes.assistant.state.value.choice?.model ?: "模型"}，可能产生费用。导读写在正文前面，正文不变。") })
+                          text = { Text("论文全文会${SparkText.spaced("发给", episodes.assistant.state.value.choice?.model ?: "模型")}，可能产生费用。导读写在正文前面，正文不变。") })
     if (listening) ListenQuestion(offer, { listening = false }) { language -> session.work { episodes.start(id, title, language) } }
 }
 
-private const val DEAF = "这一期只有音频。这台设备不能在本机转写：需要 Android 13 或更新的系统，而且要自带本机语音识别。"
+private const val DEAF = "这一期只有音频。这台设备不能在本机转写：需要 Android 13或更新的系统，而且要自带本机语音识别。"
 
 /** Whether listening is what helps now. The person may have chosen the wrong language before. */
 private fun Episodes.canHear(failed: Episodes.Job, offer: Episodes.Offer?) = canListen && offer?.hasAudio == true && (failed.isWordless || failed.isHeard)
@@ -131,7 +132,7 @@ fun ListenQuestion(offer: Episodes.Offer?, close: () -> Unit, start: (String) ->
             PlainButton("取消", Spark.colors.muted, close)
         }
     }, title = { Text("下载音频并转写？") }, text = {
-        Text((if (size > 0) "音频大约 $size MB，" else "") + "转写在这台设备上完成，要一段时间，最好留在 Spark 里，离开后可能停下，回来接着写。写好后删除音频。选过模型的话，接着写小结和整理稿。" +
+        Text((if (size > 0) "音频大约$size MB，" else "") + "转写在这台设备上完成，要一段时间，最好留在 Spark 里，离开后可能停下，回来接着写。写好后删除音频。选过模型的话，接着写小结和整理稿。" +
              if (isAllowed) "" else "\n\nAndroid 把转写归在「麦克风」权限里，所以会先问你一次。Spark 只读下载的音频，不会打开麦克风。")
     })
 }
@@ -251,7 +252,7 @@ private fun PlanQuestion(episodes: Episodes, plan: Episodes.Plan, close: () -> U
     Question(close, { if (count == 0) PlainButton("好", run = close) else PlainButton("整理") { close(); start() } },
                 dismissButton = if (count == 0) null else ({ PlainButton("取消", run = close) }),
                 title = { Text(if (count == 0) "没有可以整理的文章" else "整理${count}篇？") },
-                text = { Text(if (count == 0) skipped else "文字会一篇一篇发给 ${model.choice?.model ?: "模型"}，可能产生费用。节目写小结和整理稿，文章只写小结。$skipped") })
+                text = { Text(if (count == 0) skipped else "文字会一篇一篇${SparkText.spaced("发给", model.choice?.model ?: "模型")}，可能产生费用。节目写小结和整理稿，文章只写小结。$skipped") })
 }
 
 /** What would be written about several articles, while the person is asked. It outlives the page where it began. */

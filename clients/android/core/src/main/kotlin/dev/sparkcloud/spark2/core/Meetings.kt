@@ -58,7 +58,7 @@ data class Gathering(
 ) {
     val heldOrder = introduction.order(name)
     val whenAndWhere get() = listOf(introduction.date(name), introduction.place).filter(String::isNotBlank).joinToString(" · ")
-    val title get() = name.ifEmpty { "未归类" }
+    val title get() = if (name == "${media.series} ${media.year}") media.title else name.ifEmpty { "未归类" }
     val all get() = talks + shorts + roundups + pages + listOfNotNull(overview)
     val first get() = talks.ifEmpty { all }.minOfOrNull { it.moment } ?: 0
     val last get() = talks.ifEmpty { all }.maxOfOrNull { it.moment } ?: 0
@@ -154,7 +154,7 @@ object Gatherings {
             MediaSource.of(alias ?: raw, meetings, if (alias != null || raw in aliases) "" else piece.item.id)
         }.map { (media, original) ->
             val names = original.map { it.item.source.orEmpty().let { source -> merged[source] ?: source } }.distinct().sorted()
-            val name = names.singleOrNull()?.takeIf { it.isNotEmpty() && '/' !in it && MediaSource.of(it, meetings) == media } ?: media.title
+            val name = names.singleOrNull()?.takeIf { it.isNotEmpty() && '/' !in it && MediaSource.of(it, meetings) == media } ?: listOf(media.series, media.year).filter(String::isNotEmpty).joinToString(" ")
             val otherNames = (names + names.flatMap { aliases[it].orEmpty() }).filter(String::isNotBlank).toSet() - name
             val group = if (names.any { it in aliases }) mergeCopies(original, name) else original
             val talks = mutableListOf<Talk>()

@@ -315,7 +315,7 @@ internal fun CloudPage(connection: Connection, place: Place, covered: Boolean, s
                 else {
                     if (all.isNotEmpty() || sort != null) item("chips") {
                         Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 21.dp), Arrangement.spacedBy(8.dp)) {
-                            for (one in listOf(null) + CloudBatch.Sort.entries) Choice(one?.let { "${it.title} ${known.count(it)}" } ?: "全部", sort == one) { place.cloudSort = one; place.shown = PAGE }
+                            for (one in listOf(null) + CloudBatch.Sort.entries) Choice(one?.let { "${it.title}${known.count(it)}" } ?: "全部", sort == one) { place.cloudSort = one; place.shown = PAGE }
                         }
                     }
                     if (all.isEmpty() && there.last != null) item("empty") { Inset { Note(if (sort == null) "云端还没有文章。" else "这一类还没有内容。") } }

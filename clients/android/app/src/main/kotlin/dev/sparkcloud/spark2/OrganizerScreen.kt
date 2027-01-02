@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.sparkcloud.spark2.core.SparkText
 import dev.sparkcloud.spark2.core.Episodes
 import dev.sparkcloud.spark2.core.Organizer
 import dev.sparkcloud.spark2.core.ResourceKind
@@ -160,7 +161,7 @@ fun OrganizerScreen(organizer: Organizer, episodes: Episodes, place: Place, cove
                             val canSend = !state.isAsking && text.isNotBlank()
                             PlainButton("发送", if (canSend) Spark.colors.accent else Spark.colors.muted) { if (canSend) episodes.withModel(place) { focus.clearFocus(); organizer.ask(organizer.draft) } }
                         }
-                        Meta(if (model == null) "还没有选模型，发送前先选一个。" else "发给 $model，可能产生费用。")
+                        Meta(if (model == null) "还没有选模型，发送前先选一个。" else "${SparkText.spaced("发给", model)}，可能产生费用。")
                     }
                 }
             }

@@ -182,7 +182,7 @@ private fun VersionBar(page: ReaderPage, address: String, view: WebView, active:
         if (message.isNotBlank()) Meta(message)
         val before = preview
         if (before != null) {
-            Meta("来自当前页面 · 仅保存已显示部分。原文 ${original.body.length} 字，新版 ${before.text.length} 字。标记留在原文。")
+            Meta("来自当前页面 · 仅保存已显示部分。原文${original.body.length}字，新版${before.text.length}字。标记留在原文。")
             val prior = original.body.substringAfter("原网页：" + address, original.body).trim()
             val offset = prior.commonPrefixWith(before.text).length
             if (prior == before.text) Meta("正文没有变化") else {

@@ -367,7 +367,7 @@ private fun marked(text: String, words: SearchWords?, before: String = ""): Anno
 }
 
 private val leadUrl = Regex("""(?i)https?://[^\s，。；、<>）]+""")
-private val generatedLead = Regex("""^[-*•]?\s*(?:生成时间|更新时间|收录时间|发布时间)\s*[:：]\s*\d{4}[-年/.]""")
+private val generatedLead = Regex("""^[-*•]?\s*(?:生成时间|更新时间|收录时间|发布时间)\s*[:：]\s*\d{4}(?:[-/.]| ?年)""")
 private val leadLabel = Regex("""^[-*•]?\s*(?:来源|作者|原文链接|原文|标题|链接|网址)\s*[:：]\s*""")
 private val extraSpaces = Regex("""\s{2,}""")
 

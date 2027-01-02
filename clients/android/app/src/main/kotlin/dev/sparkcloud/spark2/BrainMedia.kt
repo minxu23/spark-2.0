@@ -92,11 +92,11 @@ private fun Catalog.filtered(topics: Map<String, String>, topic: String?, pinned
 private fun Catalog.scopeCounts(names: Set<String>, byTalk: Boolean): Map<String, String> {
     val sources = groups
     val grouped = sources.groupBy { group -> group.name in names || group.aliases.any { it in names } }
-    fun count(groups: List<Gathering>) = if (byTalk) "${groups.sumOf { it.talks.size + it.shorts.size }} 期" else "${groups.size} 档"
+    fun count(groups: List<Gathering>) = if (byTalk) "${groups.sumOf { it.talks.size + it.shorts.size }}期" else "${groups.size}档"
     val singles = sources.sumOf { group -> group.talks.count { it.item.singleEpisode } + group.shorts.count { it.item.singleEpisode } }
     val playlist = entries.count { it.talk.item.studyPlaylist }
     return mapOf("" to count(sources), "已订阅" to count(grouped[true].orEmpty()),
-        "未订阅" to count(grouped[false].orEmpty()), "单集收录" to "$singles 期", "零星学习" to "$playlist 期")
+        "未订阅" to count(grouped[false].orEmpty()), "单集收录" to "${singles}期", "零星学习" to "${playlist}期")
 }
 
 @Composable
@@ -177,7 +177,7 @@ internal fun ColumnScope.BrainMedia(connection: Connection, place: Place, catego
                 val count = when (total) {
                     null -> category
                     0 -> "没有匹配的内容"
-                    else -> "$total " + when {
+                    else -> total.toString() + when {
                         meeting && byTalk -> "篇资料"
                         meeting -> "场会议"
                         byTalk -> "期单集"
@@ -233,7 +233,7 @@ internal fun ColumnScope.BrainMedia(connection: Connection, place: Place, catego
                                 }
                                 Text(title, Modifier.weight(1f), style = Spark.body, fontWeight = FontWeight.Medium)
                                 if (group.name in pins) Meta("已固定 · ")
-                                Meta(if (meeting) "${group.all.distinctBy { it.key }.size} 篇" else "${group.talks.size + group.shorts.size} 期")
+                                Meta(if (meeting) "${group.all.distinctBy { it.key }.size}篇" else "${group.talks.size + group.shorts.size}期")
                             }
                             val latest = group.latest ?: group.shorts.firstOrNull() ?: group.overview
                             val line = listOfNotNull(topics[group.name]?.takeUnless { it == "未分类" }, latest?.title).joinToString(" · ")
@@ -250,15 +250,15 @@ internal fun ColumnScope.BrainMedia(connection: Connection, place: Place, catego
             val scroll = place.railScroll.getOrPut(scope) { androidx.compose.foundation.ScrollState(0) }
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = railBottom())) {
                 if (meeting) {
-                    SideLine("全部年份", "${index.sources.size} 场", isNow = filter.isEmpty()) { place.chooseScope(prefix, ""); close() }
+                    SideLine("全部年份", "${index.sources.size}场", isNow = filter.isEmpty()) { place.chooseScope(prefix, ""); close() }
                     val years = remember(index) { index.sources.groupingBy { it.media.year }.eachCount() }
-                    options.forEach { value -> SideLine(value, "${years[value] ?: 0} 场", isNow = filter == value) { place.chooseScope(prefix, value); close() } }
+                    options.forEach { value -> SideLine(value, "${years[value] ?: 0}场", isNow = filter == value) { place.chooseScope(prefix, value); close() } }
                 } else {
                     val counts = remember(result, topics, byTalk) {
                         val rows = if (byTalk) result?.entries.orEmpty().map { it.group } else result?.groups.orEmpty()
                         rows.groupingBy { topics.getValue(it.name) }.eachCount()
                     }
-                    val unit = if (byTalk) " 期" else " 档"
+                    val unit = if (byTalk) "期" else "档"
                     SideLine("全部分类", counts.values.sum().toString() + unit, isNow = caption == null) { place.clearTopic(prefix); close() }
                     val fixed = if (byTalk) result?.entries.orEmpty().count { it.group.name in pins } else result?.groups.orEmpty().count { it.name in pins }
                     SideLine("已固定", fixed.toString() + unit, isNow = pinned) { place.clearTopic(prefix); place.picks[prefix + "pinned"] = "yes"; close() }
