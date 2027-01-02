@@ -156,7 +156,9 @@ struct SubscriptionPlan:Equatable {
             }
             let calls=mode == .link ? 0:items.filter{feed.isYouTube && !(feed.kind=="播客" && $0.short==true)}.count
             let model=calls==0 ? "无需模型":!feed.usesEpisodeModel && target.provider != .local ? "本机整理":target.provider.rawValue+" "+target.model
-            return "\(feed.title) · 本机 · \(items.count) 篇 · 视频缺稿 \(missing) · \(model) · 预计模型调用约 \(calls) 次 · 保存时忽略 \(skipped.count) · 恢复 \(restored.count)"
+            let asked = calls > 0 && feed.usesEpisodeModel && target.provider != .local
+                ? CallBudget.notice(episodes: calls, target: target) : "预计模型调用约 \(calls) 次"
+            return "\(feed.title) · 本机 · \(items.count) 篇 · 视频缺稿 \(missing) · \(model) · \(asked) · 保存时忽略 \(skipped.count) · 恢复 \(restored.count)"
         }.joined(separator:"\n")
     }
 }
