@@ -59,7 +59,11 @@ android {
 
     testOptions.unitTests.isIncludeAndroidResources = true
     // Folders of the library have Chinese names, which Java cannot write where no language is set.
-    testOptions.unitTests.all { it.environment("LC_ALL", "C.UTF-8") }
+    testOptions.unitTests.all {
+        it.environment("LC_ALL", "C.UTF-8")
+        // All screen tests run in one process, which the default heap does not hold.
+        it.maxHeapSize = "2g"
+    }
 
     // The fonts are read where they lie in the package. Unpacked into memory, the first article would wait for them.
     androidResources.noCompress += listOf("ttf", "otf")

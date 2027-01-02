@@ -36,6 +36,7 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -2048,8 +2049,9 @@ let x = 1
         pair()
         screen.runOnUiThread { app.session.librarySync.value!!.turn(false) }
         screen.onNodeWithText("书架").performClick()
-        waitFor("云端")
         waitFor("4篇")
+        screen.onNodeWithText("收藏与分类").performClick()
+        waitFor("云端")
         shot("90-shelf-cloud")
         screen.onNodeWithText("云端").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("2026合成大会")
@@ -2077,6 +2079,7 @@ let x = 1
         waitFor("全部资料")
         screen.onNodeWithText("会议").performScrollTo().performClick()
         waitFor("阅读大会总结", gone = true)
+        screen.onNodeWithText("推荐").performScrollTo().performClick()
         waitFor("我的会议")
         screen.onNodeWithContentDescription("合成大会 2026，3个议题").performClick()
         waitFor("选择")
@@ -2097,6 +2100,8 @@ let x = 1
         click("书架")
         waitFor("全部资料")
         click("会议")
+        waitFor("推荐")
+        screen.onNodeWithText("推荐").performClick()
         waitFor("我的会议")
         screen.onNodeWithContentDescription("合成大会 2026，3个议题").performClick()
         waitFor("选择")
@@ -2152,7 +2157,7 @@ let x = 1
         pair()
         waitFor("收藏与分类")
         screen.onNodeWithText("收藏与分类").performClick()
-        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("公共订阅与广场"))
+        screen.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("公共订阅与广场"))
         shot("a0-shelf")
         waitFor("公共订阅与广场")
         screen.onNodeWithText("公共订阅与广场").performSemanticsAction(SemanticsActions.OnClick)
@@ -2554,7 +2559,7 @@ let x = 1
         start()
         click("我的")
         waitFor("保险箱")
-        click("保险箱")
+        screen.onNodeWithText("保险箱").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         waitFor("选择压缩包")
         shot("b0-vault-empty")
         screen.runOnUiThread { app.session.work { app.vault.bring(object : dev.sparkcloud.spark2.core.Vault.Source { override fun entries() = files.asSequence().map { (name, data) -> dev.sparkcloud.spark2.core.Vault.Source.Entry(name) { data.inputStream() } } }) } }
@@ -2649,7 +2654,10 @@ let x = 1
         // What another device wrote about an article shows on its page. This one stays on the service.
         service.marks("gift", """{"m1":{"section":"body","state":"moved","paragraph":1,"start":0,"end":3,"quote":"第二段","note":"别的手机写的","updatedAt":5}}""")
         screen.onNodeWithText("今天").performClick()
-        screen.onNodeWithText("同事分享的文章").performClick()
+        // The page is still being laid out when the tab is tapped.
+        waitFor("同事分享的文章")
+        // It stands under 值得关注 and under 新到.
+        screen.onAllNodesWithText("同事分享的文章").onFirst().performClick()
         wait { texts().any { "说说同步" in it.text } }
         waitFor("正在读取", gone = true)
         shot("73-service-page")
@@ -4305,6 +4313,7 @@ let x = 1
         waitFor("往年实验的等待时间")
         screen.onNodeWithText("取消").performClick()
         for ((label,key) in listOf("剪藏" to "clips", "随手记" to "jots", "论文" to "papers", "信息" to "articles", "简报" to "digests")) {
+            if (label == "简报" && mode == "phone") screen.onNodeWithTag("sibling-tabs").performScrollToNode(hasText(label))
             screen.onAllNodesWithText(label)[0].performSemanticsAction(SemanticsActions.OnClick)
             if (label == "信息") {
                 waitFor("news.example.com")
@@ -4820,15 +4829,18 @@ let x = 1
         waitFor("全部资料")
         fun top(name: String) = screen.onAllNodesWithText(name).fetchSemanticsNodes().first().positionInRoot
         val tabs = listOf("全部", "剪藏", "随手记", "播客", "会议", "论文", "信息", "简报")
-        val locations = tabs.map(::top)
+        val locations = tabs.dropLast(1).map(::top)
         assertEquals(locations.sortedBy { it.x }, locations)
         assertEquals(1, locations.map { it.y }.distinct().size)
+        screen.onNodeWithTag("sibling-tabs").performScrollToNode(hasText("简报"))
+        assertTrue(top("简报").x > top("信息").x)
+        assertEquals(top("信息").y, top("简报").y)
         screen.onNodeWithText("收藏与分类").performClick()
         val links = listOf("星标", "稍后再读", "保险箱", "主题", "报告", "废纸篓")
         val heights = links.map { top(it).y }
         assertEquals(heights.sorted(), heights)
         shot("110-shelf-order")
-        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(hasText("废纸篓"))
+        screen.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("废纸篓"))
         shot("111-shelf-bottom")
     }
 
@@ -4868,7 +4880,7 @@ let x = 1
             val meeting = category == "会议"
             screen.onAllNodesWithText(category)[0].performSemanticsAction(SemanticsActions.OnClick)
             waitFor(if (meeting) "按会议" else "按节目")
-            screen.onNodeWithText("推荐").performClick()
+            screen.onNodeWithText("推荐").performScrollTo().performClick()
             val title = if (meeting) "我的会议" else if (wide) "我的播客" else "我的节目"
             waitFor(title)
             fun capture(stage: String) {
@@ -4882,7 +4894,7 @@ let x = 1
             if (wide) {
                 val banner = screen.onNodeWithTag("media-banner").fetchSemanticsNode().boundsInRoot
                 assertAlignedWithHeading(banner.top, title)
-                val metadata = screen.onAllNodes(hasText(if (meeting) "OCP Summit 2026 · 主会场" else "硅谷101 · ", substring = true),
+                val metadata = screen.onAllNodes(hasText(if (meeting) "OCP Summit 2026" else "硅谷101"),
                     useUnmergedTree = true).fetchSemanticsNodes().minBy { it.positionInRoot.x }
                 val heading = screen.onNodeWithText("最近更新").fetchSemanticsNode()
                 assertEquals(heading.positionInRoot.x, metadata.positionInRoot.x, 1f)
@@ -4892,8 +4904,12 @@ let x = 1
             screen.onNodeWithContentDescription(first).performClick()
             waitFor(if (meeting) "搜索这场会议" else "搜索节目内容")
             if (wide) {
-                screen.onNodeWithText("推荐阅读").assertIsDisplayed()
-                screen.onNodeWithText(if (meeting) "其他会议" else "其他节目").assertIsDisplayed()
+                // A meeting that was held more than once has its editions beside it.
+                if (meeting) screen.onAllNodesWithText("历届").onFirst().assertIsDisplayed()
+                else {
+                    screen.onNodeWithText("推荐阅读").assertIsDisplayed()
+                    screen.onNodeWithText("其他节目").assertIsDisplayed()
+                }
                 screen.onNodeWithContentDescription(first).assertDoesNotExist()
             }
             val heading = screen.onNodeWithTag("media-detail-title").fetchSemanticsNode().boundsInRoot
@@ -5106,6 +5122,7 @@ let x = 1
         screen.onNodeWithContentDescription("OCP APAC Summit 2026，3个议题").performClick()
         waitFor("阅读大会总结")
         shot("121-meeting")
+        click("分会与日期")
         screen.onNodeWithText("散热").performClick()
         waitFor("presented by Ann Lee")
         shot("122-track")
@@ -5126,7 +5143,7 @@ let x = 1
         repeat(2) { screen.onNodeWithContentDescription("返回").performClick() }
         screen.onNodeWithText("播客").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("按节目")
-        screen.onNodeWithText("推荐").performClick()
+        screen.onNodeWithText("推荐").performScrollTo().performClick()
         waitFor("我的节目")
         shot("124-podcasts")
         screen.onNodeWithText("全部单集").performScrollTo().performClick()
