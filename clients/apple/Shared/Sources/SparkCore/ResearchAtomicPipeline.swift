@@ -193,10 +193,24 @@ extension ResearchPipeline {
             if index == 0, text.range(of: "^\\s*该(文|材料|报告|演讲|访谈|帖)", options: .regularExpression) != nil {
                 return (index, "段首指代没有先行词，须写明资料或说话方。")
             }
+            if text.range(of: "审阅资料|反证原文|绑定原句", options: .regularExpression) != nil {
+                return (index, "审阅用语读者看不懂，须写明资料或说话方。")
+            }
             if text.range(of: "(有关|关于)[^，。；：]{0,20}的原话(是|为)", options: .regularExpression) != nil {
                 return (index, "引述没有写明说话方。")
             }
             return nil
+        }
+    }
+
+    /// "资料8" is how the packets number sources; a reader needs the title.
+    /// The label is cut before any full stop, which would split the clause.
+    static func readerLabels(_ text: String, titles: [String]) -> String {
+        text.replacing(/资料\s*([0-9]+)(?![0-9.%万亿条份篇个张段天次G-Za-z])(\s*《)?/) { match in
+            if match.2 != nil { return "《" }
+            guard let n = Int(match.1), titles.indices.contains(n - 1) else { return String(match.0) }
+            let short = titles[n - 1].prefix { !"。！？!?；;，,：:｜|\n《》".contains($0) }.prefix(24)
+            return short.isEmpty ? String(match.0) : "《\(short)》"
         }
     }
 
@@ -382,6 +396,7 @@ extension ResearchPipeline {
                 Objection(evidence:$0.passage,issue:$0.summary,chapter:0,basis:bank.text(for:$0.anchors))
             })
         }
+        let titles = corpus.sources.map(\.title)
         func buildUnit(id: String, section: Int, revision: Int, allowed: Set<String>, dependencies: [String], input: (kind: String, observations: [AtomicObservationInput], analysis: String?)) -> (unit: Unit, ungrounded: [String], proof: [[ResearchVersions.SentenceAnchor]])? {
             let validObs = input.observations.compactMap { obs -> (text: String, cards: [AtomicFactCard])? in
                 let cleanText = obs.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -410,19 +425,21 @@ extension ResearchPipeline {
                 let bad = SentenceBank.ungroundedNumbers(in: entry.text, against: boundTexts)
                 ungrounded += bad
                 if SentenceBank.reversesDirection(entry.text, against: boundTexts) { ungrounded.append("方向相反") }
-                obsTexts.append(entry.text)
-                appendProof(entry.text, entry.cards.flatMap(\.anchors))
+                let shown = Self.readerLabels(entry.text, titles: titles)
+                obsTexts.append(shown)
+                appendProof(shown, entry.cards.flatMap(\.anchors))
                 for card in entry.cards {
                     allPassages.insert(card.passage)
                     for a in card.anchors where anchorSeen.insert(a).inserted { allAnchors.append(a) }
                 }
             }
             let cleanAnalysis = input.analysis?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let finalAnalysis = (cleanAnalysis?.isEmpty == false) ? cleanAnalysis : nil
-            if let finalAnalysis {
+            let rawAnalysis = (cleanAnalysis?.isEmpty == false) ? cleanAnalysis : nil
+            let finalAnalysis = rawAnalysis.map { Self.readerLabels($0, titles: titles) }
+            if let rawAnalysis, let finalAnalysis {
                 guard input.kind != "事实", !finalAnalysis.contains("[E") else { return nil }
                 appendProof(finalAnalysis, allAnchors)
-                ungrounded += SentenceBank.ungroundedNumbers(in: finalAnalysis, against: allSourceTexts)
+                ungrounded += SentenceBank.ungroundedNumbers(in: rawAnalysis, against: allSourceTexts)
             }
             let combined = (obsTexts + (finalAnalysis.map { [$0] } ?? [])).map { fragment in
                 fragment.last.map { "。；！？".contains($0) } == true ? fragment : fragment + "。"
@@ -509,7 +526,7 @@ extension ResearchPipeline {
                 let instructions = """
                 \(direction)
                 只写第\(number)章「\(task)」，\(assignment)。依据本批一手记录和独立资料做对照，交代具体条件、实际观测和局限。每段围绕一个问题。
-                observations 中每条只写原文直接支持的观测，注明实际主体和范围，引述写明说话方、倍数写明衡量什么，段首不用“该文”一类无所指的指代，原句写的是趋势或打算（越来越、正在、有望、将）就照写趋势或打算，cardIDs 只能填可见的 F 号或 X 号，二手观点须归属原作者。任何数字和方向均须与所引原句一致。引用 X 号的段落须另有观点或假设分析。
+                observations 中每条只写原文直接支持的观测，注明实际主体和范围，引述写明说话方、倍数写明衡量什么，段首不用“该文”一类无所指的指代，不写“资料8”“审阅资料”“反证原文”这类编号或审阅用语（写作者名或《资料标题》），原句写的是趋势或打算（越来越、正在、有望、将）就照写趋势或打算，cardIDs 只能填可见的 F 号或 X 号，二手观点须归属原作者。任何数字和方向均须与所引原句一致。引用 X 号的段落须另有观点或假设分析。
                 分析单独写在 analysis，只做推断，不得引入本段观测里没有的名称、数字或发现。推论的 analysisKind 仅填观点或假设。没有分析才填无且 analysis 为 null。dependsOn 只列本批必要前提段号，从 1 开始，通常为空。
                 结论式标题，建议每批 3 至 5 段。仅输出 {"chapter":\(number),"title":"结论式标题","paragraphs":[{"observations":[{"text":"事实观测。","cardIDs":["F1"]}],"analysis":"有边界的推论。","analysisKind":"观点","dependsOn":[]}]}。
                 """
@@ -698,7 +715,7 @@ extension ResearchPipeline {
                 let values: [Verdict] = try await request(stage, """
                     \(direction)
                     逐条核对每一句与绑定原文。主体、指标、单位、方向、条件、对照均须一致。区分实测和归因，标明推论的前提。原句前的资料标题只用于核对主体归属。
-                    parts 每项填 problem：通过填 none；原文没有这个内容，或主体、数值、方向、条件与原句不符，填 unsupported；内容有原文支持，只是说话方、出处、衡量对象没写清，或与本段另一项重复，填 wording。原句写的是趋势、变化或打算（越来越、正在、逐渐、有望、将）而句子写成已经如此的，判不通过并填 wording。
+                    parts 每项填 problem：通过填 none；原文没有这个内容，或数值、方向与原句相反或对不上，填 unsupported；主要内容有原文支持，只是说话方、主体归属、基准名或出处写错写宽，多加了原句没有的限定条件，衡量对象没写清，或与本段另一项重复，填 wording。原句写的是趋势、变化或打算（越来越、正在、逐渐、有望、将）而句子写成已经如此的，判不通过并填 wording。
                     “分项”里的每一项（观测 O1… 与推论 A）都在 parts 里给一次结论，通读全段后一次列全所有问题；parts 里不通过的写明原因，通过项的 reason 留空；每条 review 自身的 reason 必填。
                     引述和观点须能从本句或同段前文看出说话方，看不出的判不通过。数值与倍数须看得出衡量的是什么，看不出的判不通过。
                     若提供旧判断和退修理由，须验证新表述已解决原问题。每个 C 编号恰好一项。对每项逐一核对本批全部 X 卡，共 \(packet.count) 张。逐个给出简明具体理由，不添加清单以外编号。若本批无反证，counterStatus 为空数组。
@@ -928,7 +945,7 @@ extension ResearchPipeline {
                     do {
                     return try await self.request(.revise, """
                         \(self.direction)
-                        仅修订所列目标。引述写明说话方、倍数写明衡量什么，段首不用无所指的指代，趋势不写成现状。已删去的句子及其内容不得再写进推论。只能引用该条列出的 F 号或 X 号，用到反证里的事实须单列观测。analysis 只做推断，不引入观测里没有的名称、数字或发现。仅写观测时 analysisKind 填无，analysis 为 null。含推论时填观点或假设。无法解决时不返回该项。
+                        仅修订所列目标。引述写明说话方、倍数写明衡量什么，段首不用无所指的指代，不写“资料8”“审阅资料”“反证原文”这类编号或审阅用语（写作者名或《资料标题》），趋势不写成现状。已删去的句子及其内容不得再写进推论。只能引用该条列出的 F 号或 X 号，用到反证里的事实须单列观测。analysis 只做推断，不引入观测里没有的名称、数字或发现。仅写观测时 analysisKind 填无，analysis 为 null。含推论时填观点或假设。无法解决时不返回该项。
                         {"edits":[{"id":"C1.1","analysisKind":"观点","observations":[{"text":"修正后观测。","cardIDs":["F1"]}],"analysis":"收窄后的推断。"}]}
                         """, repairInput, ask, progress, detail: "定向修订", counterIDs:batch.flatMap(\.counters),jsonSchema: AtomicSchemas.repair) { raw in
                         let values = try self.proseAnswer(AtomicRepairReply.self, raw).edits

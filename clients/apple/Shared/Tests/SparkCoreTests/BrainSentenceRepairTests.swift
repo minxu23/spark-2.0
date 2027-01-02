@@ -189,6 +189,14 @@ import Testing
         #expect(two.observations.map(\.text) == ["一号机功耗下降。","二号机功耗持平。","三号机功耗持平。"])
     }
 
+    @Test func sourceNumbersBecomeTitlesInReportText() {
+        let titles = ["一号机运行记录：冬季？", "冷却复核"]
+        #expect(P.readerLabels("资料1作者认为功耗下降。", titles:titles) == "《一号机运行记录》作者认为功耗下降。")
+        #expect(P.readerLabels("据资料2《冷却复核》称停机。", titles:titles) == "据《冷却复核》称停机。")
+        #expect(P.readerLabels("训练资料8万条，资料9未列出。", titles:titles) == "训练资料8万条，资料9未列出。")
+        #expect(P.wordingFaults(["审阅资料指出功耗下降。"]).map(\.index) == [0])
+    }
+
     @Test func aQuotationWithoutASpeakerNeverPasses() {
         #expect(P.wordingFaults(["该文指出损耗正在下降。"]).map(\.index) == [0])
         #expect(P.wordingFaults(["运行记录写明一号机功耗下降。","有关冷却侧的原话是“几乎到了拐点”。"]).map(\.index) == [1])
