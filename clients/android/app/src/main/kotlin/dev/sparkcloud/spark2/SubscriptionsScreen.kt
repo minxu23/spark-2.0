@@ -239,7 +239,7 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
     if (adding) AddFeedScreen(subscriptions, state, pick = { desk.cataloguePage = CataloguePosition(it) }) { adding = false }
 }
 
-private fun detail(feed: Feed, tally: LocalLibrary.Tally?): String = if (feed.paused) "已暂停" else feed.failure
+private fun detail(feed: Feed, tally: LocalLibrary.Tally?): String = if (feed.paused) "已暂停" else if (feed.manual && feed.failure == null) "手动更新" else feed.failure
     ?: if (tally == null) feed.kind + if (feed.checked == null) "，还没有检查" else "，还没有内容" else "${tally.count}篇，${if (isToday(tally.latest)) "今天" else shortDay(tally.latest)}更新"
 
 /** One subscription: its articles, its name and what it leaves out. */
@@ -250,17 +250,18 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
     var group by rememberSaveable(feed.id) { mutableStateOf(feed.group) }
     var skipsShorts by rememberSaveable(feed.id) { mutableStateOf(feed.skipsShorts) }
     var paused by rememberSaveable(feed.id) { mutableStateOf(feed.paused) }
+    var manual by rememberSaveable(feed.id) { mutableStateOf(feed.manual) }
     var removing by rememberSaveable(feed.id) { mutableStateOf(false) }
     desk.cataloguePage?.let { page -> return CatalogueScreen(session, subscriptions, place, desk, page, feed.title) }
     BackHandler { if (removing) removing = false else close() }
     Box(Modifier.fillMaxSize()) {
         Box(if (removing) Modifier.clearAndSetSemantics {} else Modifier) {
-            val isSame = paused == feed.paused && title == feed.title && kind == feed.kind && group == feed.group && skipsShorts == feed.skipsShorts
+            val isSame = paused == feed.paused && manual == feed.manual && title == feed.title && kind == feed.kind && group == feed.group && skipsShorts == feed.skipsShorts
             BrainDetail(place, "订阅设置", "返回", close, if (isSame || title.isBlank()) null else ({
                 PlainButton("保存") {
                     val old = feed.title
                     session.work {
-                        subscriptions.change(feed.id, title, kind, group, skipsShorts, paused)
+                        subscriptions.change(feed.id, title, kind, group, skipsShorts, paused, manual)
                         // Its articles stand under the new name now.
                         val new = subscriptions.state.value.feeds.firstOrNull { it.id == feed.id }?.title
                         if (new != null && place.part == ShelfFilter(source = old)) place.part = ShelfFilter(source = new)
@@ -271,7 +272,7 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
                 SideTitle("当前来源")
                 BrainLine(feed.title)
                 Meta(feed.group.ifEmpty { feed.kind })
-                Meta(if (feed.paused) "已暂停" else "订阅中")
+                Meta(if (feed.paused) "已暂停" else if (feed.manual) "手动更新" else "订阅中")
             }) {
                 Page {
                 if (Spark.colors.isCloudPalette) Text(feed.title, style = brainHeadline(place))
@@ -296,6 +297,7 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
                 Meta("改类型只影响以后收到的内容。")
                 if ("youtube.com" in feed.address) Toggle("跳过短视频", "", skipsShorts) { skipsShorts = it }
                 Toggle("暂停订阅", "暂停期间不再检查，已收录内容保留。", paused) { paused = it }
+                Toggle("只手动更新", "打开 Spark 和检查全部时都跳过它，点「现在检查」才检查。", manual) { manual = it }
                 SelectionContainer { Meta(feed.address) }
                 PlainButton("退订", Spark.colors.warm) { removing = true }
                 }

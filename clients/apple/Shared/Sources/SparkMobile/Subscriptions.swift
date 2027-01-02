@@ -315,6 +315,12 @@ extension Connection {
         save(feed)
     }
 
+    public func setManual(_ id: UUID, _ value: Bool) {
+        guard var feed = feeds.first(where: { $0.id == id }), value != feed.manual else { return }
+        feed.isManual = value ? true : nil
+        save(feed)
+    }
+
     public func pending(_ ids: Set<UUID>? = nil) -> [Candidate] {
         feeds.filter { ids?.contains($0.id) ?? true }.flatMap { feed in
             (feed.waiting ?? []).map { Candidate($0, feed) }
@@ -466,7 +472,7 @@ extension Connection {
     public func checkIfDue(now: Date = .now) async {
         // Read in any case, because 「今天」 tells when they were checked. A round that is going on asks them, or was stopped on purpose.
         guard open(), round == nil, !collectingCandidates else { return }
-        let due = !isAutomatic ? [] : feeds.filter { feed in feed.attempted.map { abs(now.timeIntervalSince($0)) >= Self.hour } ?? true }.map(\.id)
+        let due = !isAutomatic ? [] : feeds.filter { !$0.manual }.filter { feed in feed.attempted.map { abs(now.timeIntervalSince($0)) >= Self.hour } ?? true }.map(\.id)
         // A round without sources only puts away what an older version left waiting.
         if !due.isEmpty || hasBacklog { await check(Set(due)) }
     }
@@ -530,7 +536,7 @@ extension Connection {
         guard open() else { return }
         problem = nil
         let shelved = await shelveBacklog()
-        let asked = feeds.filter { !$0.paused && (ids?.contains($0.id) ?? true) }, source = source
+        let asked = feeds.filter { !$0.paused && (ids?.contains($0.id) ?? true) && (!$0.manual || ids?.count == 1) }, source = source
         guard !asked.isEmpty, !Task.isCancelled else {
             if shelved > 0 {
                 result = Self.summary(new: shelved, left: 0, failed: [], of: 1)

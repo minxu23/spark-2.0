@@ -109,6 +109,10 @@ class PageCapture(private val context: Context) : PageReader {
                 if (same < 4 || round < 10) continue
                 if (values[3] == "challenge") throw PageReader.Refused("网页要求完成验证。请打开原网页，或手动粘贴。")
                 if (values[3].isNotEmpty()) throw PageReader.Refused(values[3])
+                // Medium shows a reader who is not signed in only the beginning of a story for members.
+                if (values[1].isNotEmpty() && values[2] == "body" && (visit.passedMedium || WebAddress.isMedium(address)) && membersOnly(view)) {
+                    throw PageReader.Refused("网页只公开了文章的开头，其余部分需要订阅。请打开原网页阅读，或手动粘贴。")
+                }
                 if (values[1].isNotEmpty() && values[2] == "body") return@withTimeoutOrNull PageReader.Page(
                     values[0].take(500), values[1], ArticleFacts(ArticleFacts.name(values.getOrElse(4) { "" }), ArticleFacts.moment(values.getOrElse(5) { "" })))
             }
@@ -118,10 +122,18 @@ class PageCapture(private val context: Context) : PageReader {
         return page ?: throw PageReader.Refused("未提取到可读正文。请检查原网页，或手动粘贴。")
     }
 
+    private suspend fun membersOnly(view: WebView): Boolean = withTimeoutOrNull(20_000) {
+        suspendCancellableCoroutine { done: CancellableContinuation<String?> ->
+            view.evaluateJavascript(MEMBERS_ONLY) { if (done.isActive) done.resume(it) }
+        }
+    }.let { (it ?: throw IOException("the page is busy")) == "true" }
+
     private inner class Visit(val origin: String) : WebViewClient() {
         @Volatile private var failure: Exception? = null
         private var hops = 0
         var finished = false
+            private set
+        var passedMedium = false
             private set
 
         fun check() { failure?.let { throw it } }
@@ -130,6 +142,11 @@ class PageCapture(private val context: Context) : PageReader {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame) return true
             hops += 1
+            if (request.method == "GET" && !passedMedium && !WebAddress.isMedium(origin) && WebAddress.isMediumIdentity(request.url.toString(), origin)) {
+                passedMedium = true
+                finished = false
+                return false
+            }
             if (request.method == "GET" && hops < 8 && WebAddress.isSameSite(origin, request.url.toString())) return false
             refuse("网页跳转到了其他网站，可能需要登录或验证。请打开原网页，或手动粘贴。")
             return true
@@ -138,7 +155,7 @@ class PageCapture(private val context: Context) : PageReader {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val url = request.url.toString()
             if (request.isForMainFrame) {
-                if (WebAddress.isSameSite(origin, url)) return null
+                if (WebAddress.isSameSite(origin, url) || WebAddress.isMediumIdentity(url, origin)) return null
                 refuse("网页跳转到了其他网站，可能需要登录或验证。请打开原网页，或手动粘贴。")
                 return refused()
             }
@@ -167,6 +184,9 @@ class PageCapture(private val context: Context) : PageReader {
     }
 
     private companion object {
+        /** The same words as `memberOnly` in `WebCapture.swift`. */
+        const val MEMBERS_ONLY = """[...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent))
+          || [...document.querySelectorAll('article p, article span, article button, article div')].some(e => e.textContent.trim() === 'Member-only story')"""
         const val UNREADABLE = "网页未成功加载，可能需要登录，或不是网页。请检查地址或手动粘贴。"
     }
 }

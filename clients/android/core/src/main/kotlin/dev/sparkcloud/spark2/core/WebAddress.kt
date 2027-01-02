@@ -92,6 +92,15 @@ object WebAddress {
             first.host.removePrefix("www.") == second.host.removePrefix("www.")
     }
 
+    fun isMedium(address: String): Boolean = address.toHttpUrlOrNull()?.host.orEmpty().let { it == "medium.com" || it.endsWith(".medium.com") }
+
+    /** The one step to medium.com that a publication under its own name asks of a reader without cookies, and that leads straight back. */
+    fun isMediumIdentity(address: String, origin: String): Boolean {
+        val url = address.toHttpUrlOrNull() ?: return false
+        if (!url.isHttps || url.port != 443 || url.host.removePrefix("www.") != "medium.com" || !url.encodedPath.startsWith("/m/global-identity")) return false
+        return isSameSite(origin, url.queryParameter("redirectUrl") ?: return false)
+    }
+
     /** It names a whole site and no page of it. */
     internal fun isSite(address: String): Boolean = address.trim().toHttpUrlOrNull()?.let { it.encodedPath == "/" && it.encodedQuery.isNullOrEmpty() && it.encodedFragment.isNullOrEmpty() } == true
 

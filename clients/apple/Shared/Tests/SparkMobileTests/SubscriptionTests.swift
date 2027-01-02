@@ -84,6 +84,22 @@ import Testing
         #expect(item.category == "信息" && item.source == "海边 & 书房" && item.summary?.hasPrefix("这是正文里的一句话。") == true)
     }
 
+    @Test func aSourceUpdatedByHandIsAskedOnlyOnItsOwn() async throws {
+        let session = session(), feeds = try await subscribed(session)
+        web["https://other.example.com/feed"] = .success(Self.rss([("x", 1)]))
+        let other = try await feeds.look("other.example.com/feed")
+        #expect(await feeds.add(other, title: "另一个", kind: other.kind, group: "", start: 1))
+        let id = try #require(feeds.feeds.first { $0.address.contains("//example.com") || $0.address.hasPrefix("example.com") }).id
+        feeds.setManual(id, true)
+        web["https://example.com/feed"] = .success(Self.rss([("d", 4), ("c", 3), ("b", 2), ("a", 1)]))
+        await feeds.checkIfDue(now: .now.addingTimeInterval(7_200))
+        await feeds.check()
+        await feeds.check(Set(feeds.feeds.map(\.id)))
+        #expect(!(try await titles(session)).contains("d"))
+        await feeds.check([id])
+        #expect(try await titles(session).contains("d"))
+    }
+
     @Test func aShowThatMovesBringsNothingTwice() async throws {
         let session = session()
         session.showLibrary()

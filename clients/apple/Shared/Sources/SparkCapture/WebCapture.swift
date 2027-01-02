@@ -23,6 +23,7 @@ public struct CaptureFailure: LocalizedError, Sendable {
     private var finished = false
     private var origin:URL?
     private var fixtureMode = false
+    private var passedMedium = false
 
     public override init() { super.init() }
 
@@ -90,7 +91,17 @@ public struct CaptureFailure: LocalizedError, Sendable {
         }
         guard action.targetFrame?.isMainFrame == true, let url = action.request.url, Self.valid(url),
               action.request.httpMethod == "GET",
-              let origin, navigation.visit(url, from: origin) else {
+              let origin else {
+            if action.targetFrame?.isMainFrame == true {
+                failure = CaptureFailure("网页跳转到了其他网站，可能需要登录或验证。请打开原网页，或手动粘贴。")
+            }
+            return .cancel
+        }
+        if !passedMedium, CapturePolicy.isMediumIdentity(url, from: origin) {
+            (passedMedium, finished) = (true, false)
+            return .allow
+        }
+        guard navigation.visit(url, from: origin) else {
             if action.targetFrame?.isMainFrame == true {
                 failure = CaptureFailure("网页跳转到了其他网站，可能需要登录或验证。请打开原网页，或手动粘贴。")
             }
@@ -128,7 +139,7 @@ public struct CaptureFailure: LocalizedError, Sendable {
         let view = WKWebView(frame:CGRect(x:0,y:0,width:1280,height:900),configuration:config)
         origin = url
         fixtureMode = fixture != nil
-        navigation = CapturePolicy(); failure=nil; finished=false
+        navigation = CapturePolicy(); failure=nil; finished=false; passedMedium=false
         view.customUserAgent = "Spark/1.0"
         view.navigationDelegate = self
         defer { view.stopLoading(); view.navigationDelegate = nil }
@@ -159,11 +170,22 @@ public struct CaptureFailure: LocalizedError, Sendable {
             if values[3] == "challenge" { throw CapturePolicy.Blocked(status: nil) }
             if !values[3].isEmpty {throw CaptureFailure(values[3])}
             if !values[1].isEmpty && (!requiresBody || values[2] == "body") {
+                // Medium shows a reader who is not signed in only the beginning of a story for members.
+                if requiresBody, passedMedium || CapturePolicy.isMedium(finalURL),
+                   try await view.evaluateJavaScript(Self.memberOnly, in: nil, contentWorld: .defaultClient) as? Bool == true {
+                    throw CaptureFailure(CapturePolicy.paidBeginning)
+                }
                 return Page(title:values[0],markdown:values[1],url:finalURL,author:values.count > 4 ? values[4] : "",published:values.count > 5 ? values[5] : "")
             }
         }
         throw CaptureFailure("未提取到可读正文。请检查原网页，或手动粘贴。")
     }
+
+    /// What the page tells search engines, or the label that Medium puts above such a story.
+    private static let memberOnly = #"""
+    [...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent))
+      || [...document.querySelectorAll('article p, article span, article button, article div')].some(e => e.textContent.trim() === 'Member-only story')
+    """#
 
     private static func values(_ view: WKWebView, _ finalURL: URL, _ requiresBody: Bool, privateSession: Bool = false) async throws -> [String] {
             let values: [String] = try await withCheckedThrowingContinuation { completion in
