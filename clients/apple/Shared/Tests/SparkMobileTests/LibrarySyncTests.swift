@@ -27,6 +27,8 @@ actor ArticleService {
     var restored: String?
     /// Reading these fails.
     var corrupt = Set<String>()
+    /// What the service says a summary is about.
+    var digests = [String: [String: String]]()
     /// Put away and written anew after the list was read, while the numbers are asked for.
     var replacing: (old: String, new: String, article: Article)?
     /// Replies of these operations get lost once.
@@ -102,7 +104,8 @@ actor ArticleService {
             }))
         case "pull":
             return try reply(200, ["items": articles.sorted { $0.key < $1.key }.map { id, article in
-                ["id": id, "title": article.title, "rev": article.rev, "owner": "owner", "archived": article.archived] as [String: Any]
+                ["id": id, "title": article.title, "rev": article.rev, "owner": "owner", "archived": article.archived]
+                    .merging(digests[id].map { ["digest": $0] } ?? [:]) { $1 } as [String: Any]
             }])
         case "read":
             if let reading { await reading() }
@@ -383,7 +386,7 @@ actor ArticleService {
         let stays = what != "nothing"
         #expect(try await library.entry("old")?.archived == !stays)
         #expect(try await library.entry("new")?.archived == false)
-        #expect(sync.held.contains { $0.id == "old" } == stays)
+        #expect(sync.held.filter { $0.id == "old" }.count == (stays ? 1 : 0))
         #expect(await service.articles["old"]?.archived == true)
     }
 
@@ -408,9 +411,34 @@ actor ArticleService {
         #expect(try await library.entry("old")?.archived == false)
         await service.set { $0.corrupt = [] }
         await sync.run(whole: true)
-        await sync.run(whole: true)
         #expect(try await library.entry("old")?.archived == true)
         #expect(try await library.entry("new")?.archived == false)
+    }
+
+    // A summary that an earlier Spark synced says nothing of what it is, and the service has already replaced it.
+    // Also an edit here, on a short round: it stays under its own name and nothing of it is sent.
+    @Test(arguments: ["saved without kind", "edited, short round"]) func aMarkedSummaryOfAnEarlierSparkStays(_ what: String) async throws {
+        await service.set { $0.articles["old"] = .init(title: "示例节目", body: "旧总结", source: "示例节目", overview: what != "saved without kind") }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        if what == "saved without kind" {
+            try #require(session.local).store.set(.starred, true, of: ShelfItem(kind: .doc, id: "old", title: "示例节目", rev: 1, updated: 0))
+        } else {
+            try await edit(session, "old", "手机改的")
+        }
+        await service.set {
+            $0.digests["old"] = ["kind": "show", "category": "播客", "source": "示例节目"]
+            $0.articles["old"]?.archived = true
+            $0.articles["old"]?.rev = 2
+            $0.articles["new"] = .init(title: "示例节目", body: "新总结", source: "示例节目", overview: true)
+        }
+        await sync.run(whole: what == "saved without kind")
+        await sync.run(whole: true)
+        #expect(try await library.entry("old")?.archived == false)
+        #expect(sync.held.filter { $0.id == "old" }.count == 1)
+        #expect(try await library.all().filter { !$0.archived }.map(\.id).sorted() == ["new", "old"])
+        #expect(await service.articles.count == 2)
+        #expect(await service.articles["old"]?.body == "旧总结")
     }
 
     @Test func aLostReplyDoesNotStoreTwice() async throws {

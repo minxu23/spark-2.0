@@ -159,4 +159,10 @@ public struct DocumentContent: Decodable, Sendable, Equatable {
     public let owner: String
     public let attachments: [DocumentAttachment]?
     public let shared: Bool?
+    /// Only of a summary that the service wrote about a programme, a meeting or a theme of the owner.
+    public let digest: Digest?
+
+    public struct Digest: Decodable, Sendable, Equatable {
+        public let kind, category, source: String
+    }
 }
