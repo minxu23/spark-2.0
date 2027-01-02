@@ -46,7 +46,7 @@ import Testing
         #expect(episodes.briefStatus == nil && world.asked.count == 1)
         let prompt = try #require(world.asked.first)
         #expect(prompt.contains("《甲》") && prompt.contains("《乙》") && !prompt.contains("旧的") && !prompt.contains("《报告》"))
-        for words in ["通读全部材料", "主线", "证据", "预测", "一件事一句话", "今天的重点", "支持还是反驳"] {
+        for words in ["通读全部材料", "第一句", "证据", "预测", "只有一件事值得说就写一句", "今天的重点", "支持还是反驳"] {
             #expect(prompt.contains(words))
         }
         #expect(!prompt.contains("选最重要的两件"))
