@@ -175,9 +175,22 @@ struct BatchLedger: Codable, Equatable {
     /// When videos are tried again. Each refusal in a row rests longer, as on the phone.
     private(set) var youtubeRests = Date.distantPast
     @ObservationIgnored private var refusals = 0
+    @ObservationIgnored private var usedEarly = false
+
+    /// Another network may be let in. One try for each rest, however often the network changes.
+    func networkChanged(_ location: LibraryLocation) {
+        guard youtubeRests > Date(), !usedEarly else { return }
+        usedEarly = true
+        early = youtubeRests
+        youtubeRests = .distantPast
+        wake(location)
+    }
+    /// Where the rest stood before the try ahead of time.
+    @ObservationIgnored private var early: Date?
 
     /// The person does not want to wait. A further refusal still rests longer.
     func retryYouTube(_ location: LibraryLocation) {
+        early = nil
         youtubeRests = .distantPast
         wake(location)
     }
@@ -290,12 +303,19 @@ struct BatchLedger: Codable, Equatable {
                 await rest(pause)
                 continue
             case .youtube:
+                // A try ahead of time that fails leaves the rest as it was.
+                if let before = early {
+                    (early, youtubeRests) = (nil, before)
+                    continue
+                }
+                if Date().timeIntervalSince(youtubeRests) > pause * 720, youtubeRests != .distantPast { refusals = 0 }
                 refusals += 1
-                // A quarter of an hour, then twice as long each time, up to four hours.
-                youtubeRests = Date() + pause * Double(15 << min(refusals - 1, 4))
+                usedEarly = false
+                // 2, 5, 15, 30 and 60 minutes, then up to four hours.
+                youtubeRests = Date() + pause * [2, 5, 15, 30, 60, 120, 240][min(refusals, 7) - 1]
                 continue
             }
-            if case .done = outcome, next.item.video != nil { refusals = 0 }
+            if case .done = outcome, next.item.video != nil { (refusals, early) = (0, nil) }
             wrote(location)
         }
     }

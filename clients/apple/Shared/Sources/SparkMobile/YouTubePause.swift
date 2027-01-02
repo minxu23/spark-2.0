@@ -10,8 +10,10 @@ public struct YouTubePause: Codable, Sendable, Equatable {
     /// The person wants no further try without being asked.
     public internal(set) var isStopped = false
     var isLimited: Bool
+    /// A change of network already brought one try within this pause.
+    var usedEarly = false
 
-    static let waits: [TimeInterval] = [900, 1800, 3600, 7200, 14400]
+    static let waits: [TimeInterval] = [120, 300, 900, 1800, 3600, 7200, 14400]
 
     /// What follows a refusal. One that comes long after the last begins anew.
     static func after(_ earlier: YouTubePause?, isLimited: Bool, now: Date = .now) -> YouTubePause {

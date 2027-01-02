@@ -319,15 +319,23 @@ class EpisodeTest {
         session.work.finished()
         assertEquals(3, asked())
         val until = session.work.state.value.youtube!!.until
+        assertEquals(time + 120, until)
+        // One try for another network, and no more within the same pause.
+        repeat(2) {
+            session.work.networkChanged()
+            session.work.finished()
+        }
+        assertEquals(6, asked())
+        assertEquals(until, session.work.state.value.youtube!!.until)
         session.work.retryYouTube()
         runCurrent()
         session.work.finished()
-        assertEquals(6, asked())
-        assertTrue(session.work.state.value.youtube!!.until >= until + 900)
+        assertEquals(9, asked())
+        assertEquals(time + 300, session.work.state.value.youtube!!.until)
         session.work.stopYouTube()
         session.work.resume()
         session.work.finished()
-        assertEquals(6, asked())
+        assertEquals(9, asked())
         offerCaptions()
         session.work.retryYouTube()
         runCurrent()

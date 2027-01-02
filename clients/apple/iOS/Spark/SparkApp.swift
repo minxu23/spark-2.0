@@ -39,7 +39,12 @@ import SwiftUI
                 }
                 .task {
                     // Pages that waited while Spark stayed open.
+                    var network: String?
                     for await path in NWPathMonitor() {
+                        let now = path.availableInterfaces.map(\.name).joined(separator: " ")
+                        let changed = network != nil && network != now && path.status == .satisfied
+                        if path.status == .satisfied { network = now }
+                        if changed { session.episodes?.networkChanged() }
                         session.isOffline = path.status != .satisfied
                         // A cable needs no network.
                         session.mac?.resume()
