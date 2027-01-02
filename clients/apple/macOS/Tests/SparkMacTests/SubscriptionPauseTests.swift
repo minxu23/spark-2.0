@@ -28,6 +28,8 @@ import Testing
         let second=jobs.results[feeds[1].id]
         let mode:EpisodeMode=["机器人验证","字幕待生成"].contains(reason) ? .video:.subtitles
         let plan=SubscriptionPlan(feeds:feeds,rows:jobs.results,selected:selection,scope:[],mode:mode,target:jobs.episodeTarget)
+        // Chosen before and not done: it is not forgotten when something else is run.
+        jobs.leftChosen=["earlier"]
         jobs.collect(selection,mode:mode,workspace:workspace,plan:plan,timedSubtitles:{ _ in
             throw LibraryWriter.Failure(reason,sourceIssue:reason=="限流" ? .limited:(reason=="字幕待生成" ? .pending:.access),pauseYouTube:reason=="机器人验证")
         },video:{_ in
@@ -43,6 +45,14 @@ import Testing
             #expect(jobs.results[feeds[1].id]==second)
             #expect(jobs.importSummary.contains("YouTube 已暂停"))
         }
+        // What never started is still chosen after a relaunch, under the same key, and nothing runs by itself.
+        let again=try #require(Workspace(local:workspace.local ?? library,defaults:defaults).jobs)
+        let paused=reason != "私有视频" && reason != "字幕待生成"
+        // The rows come back with the next check; they are found again by the same keys.
+        let found=try FeedResult.discover(entries[feeds[1].id]!,feed:feeds[1],library:workspace.local ?? library,previous:[],index:EpisodeIndex(library))
+        let waiting=paused ? Set(found.map { $0.choice(feeds[1]) }) : []
+        #expect(again.leftChosen == waiting.union(["earlier"]))
+        #expect(again.task==nil)
         if reason=="字幕待生成" {
             #expect(first.needsCaptions==true)
             let latest=try #require(workspace.local)
