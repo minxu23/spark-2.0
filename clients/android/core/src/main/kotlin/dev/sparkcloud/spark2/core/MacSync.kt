@@ -148,6 +148,8 @@ class MacSync internal constructor(internal val session: MobileSession, internal
         var feeds: MutableMap<String, Set<String>> = mutableMapOf(),
         /** Those that the person left here since, by the same addresses. */
         var feedsLeft: List<Set<String>> = emptyList(),
+        /** Last answer from the Mac for each subscription. */
+        var shorts: MutableMap<String, Boolean> = mutableMapOf(),
     )
 
     internal var contents = Contents()

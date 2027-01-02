@@ -182,7 +182,8 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
                 var broken = 0
                 for (file in list) if (file.name.endsWith(".json") && !file.name.startsWith(".")) {
                     val feed = decodeOrNull<Feed>(String(file.contents() ?: continue))
-                    if (feed != null && file.name == feed.id + ".json") found += feed else broken += 1
+                    if (feed == null || file.name != feed.id + ".json") broken += 1
+                    else found += if (feed.legacySkip) feed.copy(legacySkip = false, shortsChoice = true) else feed
                 }
                 val words = File(folder, "result").contents()?.let { String(it) }
                 State(found.sortedWith(byName()), true, damaged = broken, result = words?.substringAfter('\n'), told = words?.substringBefore('\n')?.toLongOrNull(), isAutomatic = !File(folder, "manual").exists())
@@ -283,9 +284,18 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     suspend fun add(offer: Offer, title: String, kind: String, group: String, start: Int, updates: Boolean = true): Boolean = withContext(NonCancellable) {
         // It has just been asked, so opening Spark must not ask it again while its articles are written.
         val feed = new(title.ifBlank { offer.title }, if (kind in Feed.KINDS) kind else offer.kind, group, offer.address, if (updates) start else 0).copy(feed = offer.found.address, attempted = session.now())
+        val found = if (feed.skipsShorts && offer.found.isChannelUploads) {
+            try {
+                withContext(session.background) { source.find(offer.found.address, skipsShorts = true) }
+            } catch (stop: CancellationException) { throw stop }
+            catch (problem: Exception) {
+                _state.update { it.copy(problem = FeedSource.message(problem)) }
+                return@withContext false
+            }
+        } else offer.found
         if (!open() || known(feed.address) != null || known(offer.found.address) != null || !save(feed)) return@withContext false
         try { follow() } catch (_: LocalLibrary.Problem) {}
-        val new = receive(offer.found, feed.id)
+        val new = receive(found, feed.id)
         if (new.problem != null) _state.update { it.copy(problem = new.problem) }
         if (!updates) {
             val current = feed(feed.id) ?: return@withContext false
@@ -384,10 +394,10 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         session.work { ask(state.value.feeds.filter { it.checked == null }.map { it.id }.toSet()) }
     }
 
-    suspend fun change(id: String, title: String, kind: String, group: String, skipsShorts: Boolean, paused: Boolean? = null, manual: Boolean? = null) = withContext(NonCancellable) {
+    suspend fun change(id: String, title: String, kind: String, group: String, skipsShorts: Boolean? = null, paused: Boolean? = null, manual: Boolean? = null) = withContext(NonCancellable) {
         val old = feed(id) ?: return@withContext
         val name = title.trim().firstPoints(TITLE).ifEmpty { old.title }
-        if (!save(old.copy(title = name, kind = if (kind in Feed.KINDS) kind else old.kind, group = group.trim(), skipsShorts = skipsShorts, paused = paused ?: old.paused, manual = manual ?: old.manual))) return@withContext
+        if (!save(old.copy(title = name, kind = if (kind in Feed.KINDS) kind else old.kind, group = group.trim(), shortsChoice = skipsShorts ?: old.shortsChoice, paused = paused ?: old.paused, manual = manual ?: old.manual))) return@withContext
         try { follow() } catch (problem: LocalLibrary.Problem) { _state.update { it.copy(problem = problem.words) } }
         val folded = session.openLibrary()?.folded
         if (folded != null && old.title in folded.names.value) {
@@ -402,7 +412,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     internal suspend fun bring(row: MacShare.Feed): Feed? {
         val address = row.addresses.firstOrNull()?.let(FeedSource::address) ?: return null
         val feed = new(row.title, if (row.kind in Feed.KINDS) row.kind else Feed.KINDS.first(), row.group, address, 0)
-            .copy(skipsShorts = row.skipsShorts, manual = row.manual == true, macManual = row.manual)
+            .copy(macShorts = row.skipsShorts, manual = row.manual == true, macManual = row.manual)
         return if (save(feed)) feed else null
     }
 
@@ -413,6 +423,11 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         // Nor does its first word, when that is "on its own", undo "by hand" chosen here.
         val takes = !offered && (macManual || old.macManual != null)
         save(old.copy(macManual = macManual, manual = if (takes) macManual else old.manual))
+    }
+
+    internal suspend fun followShorts(id: String, skips: Boolean): Boolean {
+        val old = feed(id) ?: return false
+        return save(old.copy(macShorts = skips, shortsChoice = null))
     }
 
     /** The articles stay in the library. [tells] is false for what the Mac said itself. */
@@ -522,6 +537,10 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
                 for ((place, item) in waiting.withIndex()) {
                     // Left meanwhile.
                     val source = feed(id) ?: break
+                    if (source.skipsShorts && item.isShort) {
+                        done += item
+                        continue
+                    }
                     val at = session.now() - place
                     try {
                         if (library.take(item, source, minOf(item.published ?: at, at)) != null) stored += 1
