@@ -103,7 +103,7 @@ struct TaskPage: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(run.title).font(.system(size: 14.5, weight: .semibold))
-                Text(run.origin + " · " + run.began.formatted(date: .abbreviated, time: .shortened) + " · " + run.stateName).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(run.origin + " · " + run.began.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Locale(identifier: "zh_CN"))) + " · " + run.stateName).font(.system(size: 12)).foregroundStyle(Theme.muted)
                 Spacer()
                 if run.state == .running, run.canPause == true, run.left > 1 {
                     Button("做完这期后暂停") { board.pause(run.id) }.disabled(run.pauseAsked == true)
