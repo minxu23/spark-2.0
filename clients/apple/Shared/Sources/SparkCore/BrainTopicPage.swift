@@ -9,6 +9,7 @@ public struct BrainTopicPage: Sendable {
         public let status: ResearchVersions.Status
         public let confirmed: Bool
         public let claims: Int
+        public var tally: ResearchVersions.Tally? = nil
     }
     public struct Link: Identifiable, Sendable {
         public let id: UUID
@@ -82,7 +83,7 @@ public struct BrainTopicPage: Sendable {
             $0.created == $1.created ? $0.id.uuidString < $1.id.uuidString : $0.created > $1.created
         }.map {
             Edition(id:$0.id,date:$0.created,status:$0.versions?.current?.status ?? .draft,
-                    confirmed:$0.id == current,claims:$0.claims.count)
+                    confirmed:$0.id == current,claims:$0.claims.count,tally:$0.versions?.current?.tally)
         }
         let history = eligible.flatMap { $0.originReviews ?? [] }
         let ledger = BrainOriginLedger(history)

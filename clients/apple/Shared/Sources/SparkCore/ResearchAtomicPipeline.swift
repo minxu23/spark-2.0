@@ -830,6 +830,7 @@ extension ResearchPipeline {
                 review.counterStatus.contains { $0.status == "unclosed" }
         }
         var prior = [String:String]()
+        var aborted = false
         var removed = [String:Int]()
         var removedNote = [String:String]()
         do {
@@ -1071,6 +1072,7 @@ extension ResearchPipeline {
         } catch is EndOfPreview { throw EndOfPreview() }
           catch is CancellationError { throw CancellationError() }
           catch let failure as ResearchFailure where failure.invalidResponse {
+            aborted = true
             journal.log.append("核查中止，未签发。" + (failure.invalidResponse ? "结构异常。" : "需要续研。"))
         }
         try Task.checkCancellation()
@@ -1161,15 +1163,28 @@ extension ResearchPipeline {
         stream.revised(parts, journal: journal)
         var finalParts = parts
         var lead = Front(title: question, summary: [], insights: [])
-        var signed = false
-        if contestedNotes.isEmpty {
+        // Every judgement passed, or most of them did: then only the passed
+        // ones are signed and the rest are printed as assumptions. Below two
+        // thirds, with an empty chapter, or after an interrupted review, the
+        // whole report stays unsigned.
+        let complete = contestedNotes.isEmpty
+        let body = parts.compactMap { part -> Part? in
+            let rows = part.items.filter { !pending.contains($0.id) }
+            return rows.isEmpty ? nil : Part(number:part.number,task:part.task,title:part.title,items:rows)
+        }
+        let chapters = Set(allItems.map(\.section)).union(omitted.compactMap { Int($0.dropFirst().prefix { $0 != "." }) })
+        let mostly = !complete && !aborted && decisions.count == allItems.count
+            && Set(body.map(\.number)) == chapters
+            && body.flatMap(\.items).count * 3 >= (allItems.count + omitted.count) * 2
+        var leadSigned = false
+        if complete || mostly {
             do {
                 // The source sentences, not the counter reader's summary: nobody checked that.
                 let caveats = limits.mapValues { $0.map { bank.text(for:$0.anchors) } }
                 var note = "保持证据边界，逐项关联正文。标有局限的判断，摘要和洞见不得越过其局限。"
                 // One refusal is answered with one rewrite of titles and lead.
-                for attempt in 1...2 where !signed {
-                    let edition = try await atomicEdition(parts, note: note, limits: caveats, ask: ask, progress: progress)
+                for attempt in 1...2 where !leadSigned {
+                    let edition = try await atomicEdition(body, note: note, limits: caveats, ask: ask, progress: progress)
                     let candidate = Self.assemble(edition.parts, front: edition.lead, status: .partial, pending: [], previous: draft)
                     stream.signing(journal)
                     let refused = try await signAtomic(candidate, front: edition.lead, limits: caveats, again: attempt > 1, ask: ask, progress: progress)
@@ -1177,17 +1192,41 @@ extension ResearchPipeline {
                         journal.log.append("终审第\(attempt)次未过：" + refused)
                         note += "\n上次终审未过，须改正：" + String(refused.prefix(1500))
                     } else {
-                        signed = true
-                        finalParts = edition.parts; lead = edition.lead
+                        leadSigned = true
+                        for section in edition.parts {
+                            if let s = finalParts.firstIndex(where: { $0.number == section.number }) { finalParts[s].title = section.title }
+                        }
+                        lead = edition.lead
                     }
                 }
             } catch let failure as ResearchFailure where failure.invalidResponse {
                 journal.log.append("导读或终审结果缺项。")
             }
-            if !signed { contestedNotes.append("标题或导读未通过交叉审阅，保留正文。") }
+            if !leadSigned { contestedNotes.append("标题或导读未通过交叉审阅，保留正文。") }
+        }
+        let signed = leadSigned && complete
+        var held: [String:String]?
+        if leadSigned && !complete {
+            held = Dictionary(uniqueKeysWithValues: contestedNotes.compactMap { note -> (String,String)? in
+                let words = note.split(separator:" ", maxSplits:1).map(String.init)
+                guard words.count == 2, pending.contains(words[0]) else { return nil }
+                var reason = words[1]
+                // An open contradiction is quoted beside the claim it disputes.
+                let open = (decisions[words[0]]?.counterStatus ?? []).filter { $0.status == "unclosed" && !isLimit($0) }
+                for card in open.compactMap({ counterMap[$0.cardID] }) {
+                    reason += "。反证原文：「\(bank.text(for:card.anchors))」 [E\(card.passage)]"
+                }
+                return (words[0], reason)
+            })
+            for s in finalParts.indices {
+                for i in finalParts[s].items.indices where pending.contains(finalParts[s].items[i].id)
+                    && finalParts[s].items[i].confidence == .verified {
+                    finalParts[s].items[i].confidence = nil
+                }
+            }
         }
         try Task.checkCancellation()
-        if !signed {
+        if !leadSigned {
             for s in finalParts.indices {
                 // Headings were written before review, so an unsigned report
                 // keeps the neutral assignment instead of their conclusions.
@@ -1199,25 +1238,33 @@ extension ResearchPipeline {
         }
         // One line per note, naming every judgement it applies to.
         var noted = [String:[String]](), order = [AtomicCounterCard]()
+        // Where each judgement is printed: its chapter paragraph, or the assumptions.
+        var place = [String:String]()
         for (chapter, part) in finalParts.enumerated() {
-            for (n, item) in part.items.enumerated() {
+            for (n, item) in part.items.filter({ held?[$0.id] == nil }).enumerated() {
+                place[item.id] = "第\(chapter+1)章第\(n+1)段"
+            }
+        }
+        for part in finalParts {
+            for item in part.items {
                 for card in limits[item.id] ?? [] {
                     if noted[card.id] == nil { order.append(card) }
                     let opening = item.text.prefix { !"。！？".contains($0) }.prefix(24)
-                    noted[card.id, default: []].append("第\(chapter+1)章第\(n+1)段（\(item.id)）「\(opening)」")
+                    noted[card.id, default: []].append((place[item.id] ?? "待核假设") + "（\(item.id)）「\(opening)」")
                 }
             }
         }
         var limitLines = order.map { "原文：「\(bank.text(for:$0.anchors))」 [E\($0.passage)]　适用于：" + (noted[$0.id] ?? []).joined(separator:"；") }
-        for (chapter, part) in finalParts.enumerated() {
-            for (n, item) in part.items.enumerated() {
+        for part in finalParts {
+            for item in part.items {
                 if let count = removed[item.id] {
-                    limitLines.append("第\(chapter+1)章第\(n+1)段删去 \(count) 句未获原文支持的表述，原句见研究底稿。")
+                    limitLines.append((place[item.id] ?? "待核假设 " + item.id + " ") + "删去 \(count) 句未获原文支持的表述，原句见研究底稿。")
                 }
             }
         }
         let final = Self.assemble(finalParts, front: lead, status: signed ? .published : .partial,
-                                  pending: contestedNotes, previous: draft, limits: limitLines)
+                                  pending: contestedNotes, previous: draft, limits: limitLines, held: held,
+                                  unwritten: held == nil ? [] : omitted.sorted().map { $0 + " 段落修复未通过，没有正文" })
         journal.signingComplete = signed
         journal.versions.append(final)
 
@@ -1231,7 +1278,7 @@ extension ResearchPipeline {
         markdown += shared.report(used)
         let claims = final.items.map { row in
             let title = final.sections.first { $0.number == row.section }?.title ?? (row.id.hasPrefix("S") ? "摘要" : "洞见")
-            return ResearchArchive.Claim(id: row.id, chapter: title, paragraph: row.line, pending: !signed || pending.contains(row.id))
+            return ResearchArchive.Claim(id: row.id, chapter: title, paragraph: row.line, pending: !leadSigned || pending.contains(row.id))
         }
         let notes = "# 原子证据研究底稿\n\n"
             + factCards.map { $0.rendered(using: bank) }.joined(separator: "\n")
