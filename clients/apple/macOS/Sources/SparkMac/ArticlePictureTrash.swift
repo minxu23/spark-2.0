@@ -37,10 +37,17 @@ struct ArticlePictureTrash {
     static func unused(_ target: String, path: String, location: LibraryLocation) -> URL? {
         guard let picture = LibraryAsset.resolve(PictureRemoval.plain(target), from: path) ?? LibraryAsset.resolve(target, from: path),
               LibraryAsset.types[(picture as NSString).pathExtension.lowercased()]?.hasPrefix("image/") == true,
-              (try? LibraryWriter.directory(location, picture, create: false)) != nil else { return nil }
+              (try? folder(of: picture, location: location, create: false)) != nil else { return nil }
         let file = location.folder.appendingPathComponent(picture)
         guard FileManager.default.fileExists(atPath: file.path), !isNamed(file.lastPathComponent, under: location.folder) else { return nil }
         return file
+    }
+
+    /// Checks the way to a picture as the way to a note is checked, and makes it again when asked.
+    private static func folder(of picture: String, location: LibraryLocation, create: Bool) throws {
+        // The check takes only the name of a note, so one beside the picture stands in for it.
+        let beside = ((picture as NSString).deletingLastPathComponent as NSString).appendingPathComponent("note.md")
+        try LibraryWriter.directory(location, beside, create: create).0.close()
     }
 
     /// Whether any note names a file of this name. Names alone are compared, so that a doubt keeps the file.
@@ -62,7 +69,7 @@ struct ArticlePictureTrash {
     static func restore(_ removed: Removed) throws -> Bool {
         guard try LibraryWriter.latest(removed.location, path: removed.path) == removed.after else { return false }
         if let file = removed.file, !FileManager.default.fileExists(atPath: file.was.path) {
-            _ = try LibraryWriter.directory(removed.location, String(file.was.path.dropFirst(removed.location.folder.path.count + 1)), create: true)
+            try folder(of: String(file.was.path.dropFirst(removed.location.folder.path.count + 1)), location: removed.location, create: true)
             try FileManager.default.moveItem(at: file.now, to: file.was)
         }
         try LibraryWriter.write(removed.location, path: removed.path, text: removed.before, expected: removed.after)
