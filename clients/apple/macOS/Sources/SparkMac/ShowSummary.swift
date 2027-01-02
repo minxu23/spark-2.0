@@ -519,12 +519,55 @@ struct ShowSummary: Sendable {
         return FileManager.default.fileExists(atPath: library.location.folder.appendingPathComponent(old).path) ? old : folder + "/专题"
     }
 
-    static func stem(_ title: String) -> String {
+    /// The summary of a programme bears its name, `节目名.md`, and never a number behind it. Where an episode has that name,
+    /// it says what it is behind the name. `replaceable` are old summaries that the new one may take the place of,
+    /// `held` those that have to stay, with why.
+    func summaryPath(_ library: LocalLibrary, replaceable: Set<String>, held: [String: String]) throws -> String {
+        let named = Self.stem(name, limit: 200)
+        for stem in [named, named + " 节目总结"] {
+            let path = folder + "/" + stem + ".md"
+            if let reason = held[path] {
+                throw LibraryWriter.Failure("现有的「\(stem).md」\(reason)，新稿要用这个文件名。请先决定它的去留（例如移到废纸篓）再生成；这次没有改动任何文件。")
+            }
+            if replaceable.contains(path) || !LibraryWriter.occupied(library.location, path) { return path }
+        }
+        throw LibraryWriter.Failure("「\(named).md」和「\(named) 节目总结.md」都被别的文件占用，请先整理。")
+    }
+
+    /// Whether a page made here was changed afterwards. A page of 1.0 bears no seal and does not count.
+    static func changed(_ text: String) -> Bool {
+        split(text)?.front.contains { $0.hasPrefix(mark + ": ") } == true && !untouched(text)
+    }
+
+    /// Whether `markdown`, the text of the file at `from`, links to the file at `path`.
+    static func links(_ markdown: String, from: String, to path: String) -> Bool {
+        let folder = (from as NSString).deletingLastPathComponent
+        func same(_ target: String) -> Bool {
+            let clear = (target.removingPercentEncoding ?? target).precomposedStringWithCanonicalMapping
+            // `..` is taken off here: Foundation leaves it in a path that is not absolute.
+            return [folder + "/" + clear, clear].contains { joined in
+                var parts: [Substring] = []
+                for part in joined.split(separator: "/") where part != "." {
+                    if part == "..", !parts.isEmpty { parts.removeLast() } else { parts.append(part) }
+                }
+                return parts.joined(separator: "/") == path.precomposedStringWithCanonicalMapping
+            }
+        }
+        if markdown.matches(of: /\]\(<([^>\n]+)>\)|\]\(([^)<>\n]+)\)/).contains(where: { same(String($0.1 ?? $0.2 ?? "")) }) { return true }
+        // A wiki link names the file without its ending, with or without its folders.
+        let bare = (path as NSString).deletingPathExtension
+        return markdown.matches(of: /\[\[([^\]\|#\n]+)/).contains { match in
+            let name = match.1.trimmingCharacters(in: .whitespaces).precomposedStringWithCanonicalMapping
+            return name.contains("/") ? bare.hasSuffix(name) : name == (bare as NSString).lastPathComponent && folder == (path as NSString).deletingLastPathComponent
+        }
+    }
+
+    static func stem(_ title: String, limit: Int = 60) -> String {
         let refused = Set("\\/:*?\"<>|#^[]")
         var name = String(title.map { refused.contains($0) || $0.isNewline || $0 == "\t" || $0 == "\0" ? " " : $0 })
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
         while name.hasPrefix(".") { name.removeFirst() }
-        name = String(name.prefix(60))
+        name = String(name.prefix(limit))
         while name.utf8.count > 200 { name.removeLast() }
         return name.isEmpty ? "专题" : name
     }
