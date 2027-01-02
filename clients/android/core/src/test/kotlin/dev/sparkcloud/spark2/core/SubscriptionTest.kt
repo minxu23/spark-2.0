@@ -207,8 +207,11 @@ class SubscriptionTest {
         val feed = feeds.state.value.feeds.single()
         feeds.change(id, feed.title, feed.kind, feed.group, feed.skipsShorts, manual = true)
         assertTrue(feeds.state.value.feeds.single().manual)
+        web[FEED] = rss(listOf("d" to 4, "c" to 3, "b" to 2, "a" to 1))
         feeds.checkIfDue(session.now() + 7_200)
-        assertEquals(2, session.titles().size)
+        assertEquals(listOf("c", "b"), session.titles())
+        feeds.check(setOf(id))
+        assertEquals(listOf("d", "c", "b"), session.titles())
     }
 
     @Test fun aShowThatMovesBringsNothingTwice() = runTest {
