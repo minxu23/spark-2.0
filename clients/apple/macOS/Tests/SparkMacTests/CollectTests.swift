@@ -26,6 +26,24 @@ struct CollectTests {
         }
     }
 
+    /// 「单集收录」丢过入口：播客页打开的收录表单从播客分类开始，存下的单期不订阅节目。
+    @Test func podcastPageCollectsOneEpisodeWithoutSubscribing() async throws {
+        let workspace = try await workspace()
+        workspace.collectEpisode()
+        #expect(workspace.showTools && workspace.toolTab == "网页链接" && workspace.collectKind == "播客")
+        let jobs = try #require(workspace.jobs)
+        var filing = LinkFiling()
+        filing.kind = try #require(workspace.collectKind)
+        jobs.collect(LinkIntake("https://example.com/episode"), filing, workspace: workspace, approval: nil, read: { url in
+            .init(title: "合成单期", markdown: "合成正文。", url: url)
+        })
+        await jobs.waitUntilIdle()
+        #expect(workspace.articles.first { $0.title == "合成单期" }?.kind == "播客")
+        #expect(jobs.subscriptions.isEmpty)
+        workspace.tools("网页链接")
+        #expect(workspace.collectKind == nil)
+    }
+
     @Test func linksAreSortedIntoPagesAndEpisodes() {
         let links = LinkIntake("""
             https://example.com/a
