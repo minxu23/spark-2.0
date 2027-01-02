@@ -1,5 +1,7 @@
 import CoreGraphics
 import Foundation
+import SparkCore
+import enum SparkMobile.RemovedPictures
 import ImageIO
 import UniformTypeIdentifiers
 import Testing
@@ -107,6 +109,20 @@ struct MacPictureCompatibilityTests {
         #expect(!saved.text.contains("https://") && saved.missing == 0)
         #expect(saved.text.components(separatedBy:"attachments/image-").count == 28)
         #expect(try FileManager.default.contentsOfDirectory(atPath:root.appendingPathComponent("Spark/剪藏/2026/attachments").path).count == 27)
+    }
+    @Test func aPictureThatWasTakenOutIsNotSavedAgain() async throws {
+        let root = try WorkflowTests().root()
+        let location = try LibraryLocation(root)
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+        let logo = try Self.makePNG(3), chart = try Self.makePNG(4)
+        RemovedPictures.add([SparkTransport.fingerprint(logo)], in: location.folder)
+        let saved = try await OfflineCapture.images(in: "![](https://example.com/logo.png)\n\n![](https://example.com/chart.png)",
+                                                    origin: URL(string: "https://example.com/a")!, path: "Spark/剪藏/文.md",
+                                                    library: library, fetch: { url, _, _ in
+            OfflineCapture.Asset(data: url.lastPathComponent == "logo.png" ? logo : chart, ext: "png")
+        })
+        #expect(!saved.text.contains("logo") && saved.missing == 0)
+        #expect(saved.text.contains(OfflineCapture.Asset(data: chart, ext: "png").name))
     }
     private nonisolated static func makePNG(_ number: Int) throws -> Data {
         let context = try #require(CGContext(data: nil, width: 50, height: 50, bitsPerComponent: 8,

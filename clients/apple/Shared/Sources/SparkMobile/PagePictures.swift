@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SparkCore
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -49,6 +50,9 @@ struct PagePictures: Sendable {
     var patience = Duration.seconds(45)
     /// Advertisements stay away when an article is collected, not when one of the library goes to a phone.
     var skipsAds = true
+    /// Fingerprints of pictures that the person took out before. Compared as they come from the web,
+    /// because a large one is made smaller before it is kept.
+    var unwanted = Set<String>()
 
     /// In a text that `isNew`, icons leave it and a picture in the middle of a line gets a place of its own, where the reader draws it.
     /// In an article that is there already the notes count the paragraphs, so only pictures that stand alone take part.
@@ -71,7 +75,8 @@ struct PagePictures: Sendable {
         let missing = chosen.filter { found[$0]?.useful != true }
         let fetched = await collect(missing.map { ($0, variants[$0] ?? []) }, of: page, allowPageReload: allowPageReload)
         found.merge(fetched) { _, new in new }
-        return Self.attach(original: original, text: text, references: references, keys: keys, found: found, files: files, isNew: isNew, page: page, skipsAds: skipsAds)
+        return Self.attach(original: original, text: text, references: references, keys: keys, found: found, files: files, isNew: isNew, page: page, skipsAds: skipsAds,
+                           unwanted: unwanted)
     }
 
     /// The share extension has no network. Use exactly the same validation and file naming as the app.
@@ -80,7 +85,7 @@ struct PagePictures: Sendable {
         let refs = references(in: plain)
         var seen = Set<String>()
         let keys = refs.map { PagePictureSource.key($0.address) }.filter { seen.insert($0).inserted }
-        return attach(original: text, text: plain, references: refs, keys: keys, found: loaded(data), files: files, isNew: true, page: page, skipsAds: true)
+        return attach(original: text, text: plain, references: refs, keys: keys, found: loaded(data), files: files, isNew: true, page: page, skipsAds: true, unwanted: [])
     }
 
     private static func loaded(_ data: [String: Data]) -> [String: Loaded] {
@@ -94,7 +99,8 @@ struct PagePictures: Sendable {
     }
 
     private static func attach(original: String, text: String, references: [Reference], keys: [String], found: [String: Loaded],
-                               files: [LocalLibrary.Entry.File], isNew: Bool, page: String?, skipsAds: Bool) -> Taken {
+                               files: [LocalLibrary.Entry.File], isNew: Bool, page: String?, skipsAds: Bool,
+                               unwanted: Set<String>) -> Taken {
         let chosen = keys.prefix(max(0, min(Self.most, InboxFolder.maxFiles - files.count)))
         let aliases = isNew ? PagePictureSource.duplicates(keys: Array(chosen), data: found.filter { $0.value.useful }.mapValues(\.original)) : [:]
 
@@ -105,8 +111,11 @@ struct PagePictures: Sendable {
 
         var taken = Taken(text: text), names = [String: String?]()
         // Only a text that is new here: one that is there already stays as the person has seen it.
-        let advertisements = isNew && skipsAds ? Set(AdPictures.places(in: text, of: page.flatMap { URL(string: $0) }) { found[PagePictureSource.key($0)]?.original }
+        var advertisements = isNew && skipsAds ? Set(AdPictures.places(in: text, of: page.flatMap { URL(string: $0) }) { found[PagePictureSource.key($0)]?.original }
             .map { PagePictureSource.key($0) }) : []
+        if isNew && skipsAds && !unwanted.isEmpty {
+            advertisements.formUnion(found.filter { unwanted.contains(SparkTransport.fingerprint($0.value.original)) }.keys)
+        }
         var used = Set(files.map { $0.name.lowercased() }), number = 0
         var room = min(Self.mostBytes, InboxFolder.maxBytes - files.reduce(0) { $0 + $1.size })
         var written = Set<String>()

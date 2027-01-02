@@ -285,6 +285,8 @@ import WebKit
         // A service takes no more than this for one article. The paper itself goes before the pictures of its web page.
         let file = page.files.first.flatMap { file in known.contains { $0.name == file.name } || known.reduce(file.data.count) { $0 + $1.size } > InboxFolder.maxBytes ? nil : file }
         let beside = known + (file.map { [.init(name: $0.name, digest: "", size: $0.data.count)] } ?? [])
+        var pictures = pictures
+        pictures.unwanted = RemovedPictures.known(in: library.root)
         var taken = if expectedRevision != nil {
             PagePictures.embedded(page.text, data: embedded, beside: beside, page: address)
         } else if entry?.feed == nil {
