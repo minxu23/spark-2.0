@@ -122,8 +122,8 @@ struct ShowSummary: Sendable {
         }
         let text = span >= 365 ? "，跨度约 " + String(format: "%.1f", Double(span) / 365) + " 年" : span >= 60 ? "，跨度约 \(Int((Double(span) / 30).rounded())) 个月" : ""
         if material.count <= 15, span <= 365 { return ("2-4", "3-8", "3-6", "", text) }
-        if material.count <= 50, span <= 730 { return ("3-5", "5-10", "4-8", "节目跨度较长时，说明前后关注重心的变化。", text) }
-        return ("4-6", "8-14", "5-10", "这个节目期数多、延续时间长：按时间说明关注重心怎么演变（大致分几个阶段，各阶段的代表期数）。", text)
+        if material.count <= 50, span <= 730 { return ("3-5", "6-12", "4-8", "节目跨度较长时，说明前后关注重心的变化。", text) }
+        return ("4-6", "10-16", "5-10", "这个节目期数多、延续时间长：按时间说明关注重心怎么演变（大致分几个阶段，各阶段的代表期数）。", text)
     }
 
     private static func date(_ day: String) -> Date? { try? Date(day, strategy: .iso8601.year().month().day()) }
@@ -132,10 +132,10 @@ struct ShowSummary: Sendable {
         let scale = scale
         return """
             ### 内容总结
-            \(scale.overview) 段：这个节目主要讲什么、常见的主持人/嘉宾和形式、最近一段时间关注的重心。\(scale.span)写给想快速了解这个节目的人看——直接说内容，不要评论节目的编排手法或标题风格，不要臆测节目隶属于哪个公司/机构。
+            \(scale.overview) 段：这个节目主要讲什么、常见的主持人/嘉宾和形式、最近一段时间关注的重心。\(scale.span)写给想快速了解这个节目的人看——直接说内容，不要评论节目的编排手法或标题风格，不要臆测节目隶属于哪个公司/机构。第一段之后写归纳：节目反复给出的判断、各阶段想解决的问题、材料里出现过的公司与人物案例；每段点名的单集不超过 3 个，不要成串罗列标题。
 
             ### 长期主线
-            \(scale.lines) 条被反复讨论的主线，按最近的活跃程度排序。每条用 "#### 主线名"，下面 \(scale.sentences) 句话：这条线在讨论什么、最近几期有什么新进展或变化（提到具体期数时用它的标题）、各方的主要观点。
+            \(scale.lines) 条被反复讨论的主线，按最近的活跃程度排序。每条用 "#### 主线名"，下面 \(scale.sentences) 句话：这条线在讨论什么、最近几期有什么新进展或变化（提到具体期数时用它的标题）、各方的主要观点。话题不同就分开成线，哪怕只有一两期（例如某类工具与开发方式、某类人群的心态、某个申请或入门流程），不要为了少列几条而合并。一期只归进它确实在讨论的主线，不要为了前后呼应把它塞进别的主线（正文和主题索引都一样）。不要写“近期没有新增单独的期数”“这类期数多为入门”这种只谈期数的套话，没有可说的就不写。
 
             ### 主题索引
             把上面每条长期主线按下面的格式再列一遍（只列主线名和期数编号，不写分析，不漏任何一条）：
@@ -314,17 +314,35 @@ struct ShowSummary: Sendable {
         "[\(episode.title)](<\(MeetingSummary.relative(episode.path, from: path))>)"
     }
 
-    static func minutes(_ seconds: Int) -> String {
+    /// `9:51` or `1:02:05`, as the pages of 1.0 write it.
+    static func length(_ seconds: Int) -> String {
         guard seconds > 0 else { return "" }
-        let minutes = max(1, seconds / 60)
-        return minutes < 60 ? "\(minutes) 分钟" : "\(minutes / 60) 小时 \(minutes % 60) 分"
+        let hours = seconds / 3600, minutes = seconds % 3600 / 60, rest = String(format: "%02d", seconds % 60)
+        return hours > 0 ? "\(hours):\(String(format: "%02d", minutes)):\(rest)" : "\(minutes):\(rest)"
+    }
+
+    /// Where the programme comes from, as a summary that is there says it.
+    static func source(in text: String) -> String? {
+        text.firstMatch(of: /(?m)^>[ \t]*来源[：:][ \t]*(https?:\/\/[^\s<>]+)/).map { String($0.1) }
+    }
+
+    /// The address a person can open. A feed of a YouTube list stands for the page of that list.
+    static func page(of address: URL) -> String? {
+        guard ["http", "https"].contains(address.scheme) else { return nil }
+        if address.host()?.hasSuffix("youtube.com") == true, address.path() == "/feeds/videos.xml" {
+            let query = URLComponents(url: address, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            if let list = query.first(where: { $0.name == "playlist_id" })?.value { return "https://www.youtube.com/playlist?list=" + list }
+            if let channel = query.first(where: { $0.name == "channel_id" })?.value { return "https://www.youtube.com/channel/" + channel }
+            return nil
+        }
+        return address.absoluteString
     }
 
     /// The list of the episodes is made here, not by the model.
     func pageBody(_ summary: String, at path: String, model: String, date: Date, sent: Int, updated: Bool,
-                  merged: Set<String>) -> String {
+                  merged: Set<String>, source: String? = nil) -> String {
         let long = episodes.filter { !$0.isShort }, short = episodes.filter(\.isShort)
-        var lines = ["> 共 \(long.count) 期 · 更新于 \(Self.stamp(date))  ",
+        var lines = (source.map { ["> 来源：\($0)  "] } ?? []) + ["> 共 \(long.count) 期 · 更新于 \(Self.stamp(date))  ",
                      "> " + (updated ? "沿用原总结，并入 \(sent) 期的小结" : "依据 \(sent) 期的小结生成") + "，模型 \(model)。没有逐字核对原文。", "",
                      "## 节目总结", "", summary, "", "## 全部单集（共 \(long.count) 期）"]
         var month: String?
@@ -334,7 +352,7 @@ struct ShowSummary: Sendable {
                 month = next
                 lines += ["", "### " + next, ""]
             }
-            let length = Self.minutes(episode.seconds)
+            let length = Self.length(episode.seconds)
             lines.append("- " + (episode.day.isEmpty ? "" : episode.day.dropFirst(5) + " · ") + link(episode, from: path)
                          + (length.isEmpty ? "" : "（\(length)）")
                          // A line after the dash says that the summary has the episode. One not sent yet gets none.
