@@ -152,7 +152,132 @@ import Testing
         for _ in 0..<200 where board.runs.first?.items.contains(where: { $0.reason != nil }) != true { try await Task.sleep(for: .milliseconds(5)) }
         #expect(board.runs.first?.state == .running)
         if how == "cancelled" { batches.cancel([id]) } else { batches.stop() }
-        #expect(board.runs.first?.state == .stopped && board.runs.first?.left == 2)
+        try await wait { board.runs.first?.state == .stopped }
+        #expect(board.runs.first?.left == 2)
         batches.stop()
+    }
+
+    private func phone(_ pause: Duration, _ perform: @escaping PersonalBatches.Perform) throws -> (PersonalBatches, RunBoard, LibraryLocation, String) {
+        let location = try LibraryLocation(WorkflowTests().root()), defaults = try defaults()
+        let store = PersonalStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let conditions = BatchTask.Conditions(library: "L1", episodeModel: "router · a", articleModel: "router · b")
+        let batches = try PersonalBatches(store, conditions: { _ in conditions }, perform: perform, pause: pause)
+        let board = LibraryJobs.board(location, defaults: defaults)
+        batches.board = { _ in board }
+        let id = UUID().uuidString
+        _ = try batches.submit(.init(request: id, action: .process, conditions: conditions,
+                                     items: [.init(link: "https://example.com/one", title: "合成", kind: "信息", source: "合成来源")]), from: "phone", to: location)
+        return (batches, board, location, id)
+    }
+
+    private func wait(_ done: () -> Bool) async throws {
+        for _ in 0..<600 where !done() { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(done())
+    }
+
+    @Test func oneThatIsGivenUpShowsAsFailedAndNotAsSkipped() async throws {
+        let (batches, board, _, _) = try phone(.milliseconds(1)) { _, _, _ in .again("网络不通") }
+        try await wait { board.runs.first?.state == .done }
+        #expect(board.runs[0].items.map(\.state) == [.failed] && board.runs[0].items[0].reason == "网络不通")
+        batches.stop()
+    }
+
+    /// The request that was already sent comes back after the stop: what it cost is still written down.
+    @Test(arguments: ["cancelled", "stopped"]) func whatWasPaidForIsCountedAfterAStop(_ how: String) async throws {
+        var release = false, asked = false
+        let (batches, board, _, id) = try phone(.seconds(30)) { _, _, _ in
+            asked = true
+            while !release { await Task.yield() }
+            ModelUsage.meter?.add(1)
+            return .done
+        }
+        try await wait { asked }
+        if how == "cancelled" { batches.cancel([id]) } else { batches.stop() }
+        release = true
+        try await wait { board.runs.first?.state == .stopped }
+        #expect(board.runs[0].cost == 1 && board.runs[0].requests == 1 && board.runs[0].note != nil)
+        batches.stop()
+    }
+
+    @Test func oneThatRestsDoesNotHideWhatJustEnded() throws {
+        let board = RunBoard(try defaults(), "k")
+        let waiting = board.begin(title: "手机", origin: "手机", items: three)
+        board.rest(waiting)
+        #expect(board.shown?.id == waiting)
+        let local = board.begin(title: "本机", items: three)
+        board.finish(local, .done)
+        #expect(board.shown?.id == local)
+        board.putAway(local)
+        #expect(board.shown?.id == waiting)
+    }
+
+    @Test func oneBadRecordKeepsTheOthersAndALeftoverCanBeClosed() throws {
+        let defaults = try defaults()
+        let left = BatchRun(id: "left", title: "手机", origin: "手机", items: [.init(id: "1", title: "合成", state: .running)], process: 999_999)
+        let good = try #require(String(data: JSONEncoder().encode(left), encoding: .utf8))
+        defaults.set(Data("[{\"id\":7},\(good)]".utf8), forKey: "k.runs")
+        let board = RunBoard(defaults, "k")
+        #expect(board.runs.map(\.id) == ["left"] && board.runs[0].state == .interrupted)
+        board.finish("left", .stopped, note: "手机停止了这一批。")
+        #expect(RunBoard(defaults, "k").runs.first?.state == .stopped)
+    }
+
+    /// A later article of the same batch being done does not make the one that waits look busy.
+    @Test func aBatchWithOnlyADeferredArticleRests() async throws {
+        let location = try LibraryLocation(WorkflowTests().root()), defaults = try defaults()
+        let store = PersonalStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let conditions = BatchTask.Conditions(library: "L1", episodeModel: "router · a", articleModel: "router · b")
+        let items: [BatchTask.Item] = (0..<2).map { .init(link: "https://example.com/\($0)", title: "合成 \($0)", kind: "信息", source: "合成来源") }
+        let batches = try PersonalBatches(store, conditions: { _ in conditions }, perform: { item, _, _ in
+            item.title == "合成 0" ? .again("稍后") : .done
+        }, pause: .seconds(30))
+        let board = LibraryJobs.board(location, defaults: defaults)
+        batches.board = { _ in board }
+        _ = try batches.submit(.init(request: UUID().uuidString, action: .process, conditions: conditions, items: items), from: "phone", to: location)
+        try await wait { board.runs.first?.done == 1 && board.runs.first?.resting == true }
+        let local = board.begin(title: "本机", items: three)
+        #expect(board.shown?.id == local)
+        batches.stop()
+    }
+
+    private func show(_ jobs: LibraryJobs, _ library: SparkMac.LocalLibrary, shorts: Bool = false) throws -> (Subscription, [FeedResult]) {
+        let feed = Subscription(title: "one", kind: "播客", url: URL(string: "https://www.youtube.com/@one")!, format: "youtube")
+        let entries = (1...2).map { FeedParser.Entry(title: "E\($0)", link: "https://www.youtube.com/watch?v=V000000000\($0)", key: "yt:video:V000000000\($0)") }
+        var rows = try FeedResult.discover(entries, feed: feed, library: library, previous: [], index: EpisodeIndex(library))
+        if shorts { rows[0].short = true }
+        jobs.subscriptions = [feed]
+        jobs.presentedFeeds = [feed.id]
+        jobs.results[feed.id] = rows
+        return (feed, rows)
+    }
+
+    @Test func aLibraryThatMayNoLongerBeWrittenStopsTheRun() async throws {
+        let (_, library, _) = try await RoundOne().fixture()
+        let workspace = Workspace(local: library, defaults: try defaults())
+        let jobs = try #require(workspace.jobs)
+        let (_, rows) = try show(jobs, library)
+        jobs.collect(Set(rows.map(\.id)), mode: .subtitles, workspace: workspace, timedSubtitles: { _ in
+            await MainActor.run { jobs.service.close() }
+            throw LibraryWriter.Failure("读不到字幕")
+        })
+        await jobs.task?.value
+        let run = try #require(jobs.board.runs.first)
+        #expect(run.state == .stopped && run.skipped == 0 && run.left == 1 && run.note?.contains("不能再写入") == true)
+    }
+
+    /// The figure kept is the one that was asked about: a short video of a show is not sent to the model.
+    @Test func theCeilingKeptIsTheOneThatWasConfirmed() async throws {
+        let (_, library, _) = try await RoundOne().fixture()
+        let workspace = Workspace(local: library, defaults: try defaults())
+        let jobs = try #require(workspace.jobs)
+        jobs.episodeProvider = .claude
+        jobs.episodeCloudModels["Anthropic"] = "episode"
+        let (_, rows) = try show(jobs, library, shorts: true)
+        let target = jobs.episodeTarget
+        jobs.collect(Set(rows.map(\.id)), mode: .subtitles, workspace: workspace, approval: target, timedSubtitles: { _ in
+            throw LibraryWriter.Failure("读不到字幕")
+        })
+        await jobs.task?.value
+        #expect(jobs.board.runs.first?.ceiling == CallBudget.notice(episodes: 1, target: target))
     }
 }

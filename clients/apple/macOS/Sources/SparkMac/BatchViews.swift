@@ -3,7 +3,7 @@ import SwiftUI
 extension BatchRun {
     var stateName: String {
         switch state {
-        case .running: pauseAsked == true ? "这期做完后暂停" : "进行中"
+        case .running: resting == true ? "稍后再试" : pauseAsked == true ? "这期做完后暂停" : "进行中"
         case .paused: "已暂停"
         case .stopped: "已停止"
         case .interrupted: "上次中断了"
@@ -29,7 +29,7 @@ extension BatchRun {
         if state == .running, let now = current { parts.append(now.title + "　" + (now.steps.last?.name ?? "开始")) }
         else { parts.append(stateName) }
         if failed > 0 { parts.append("失败 \(failed)") }
-        if state == .running { parts.append(remaining.map { "约还要 " + Self.span($0) } ?? "剩余时间估算中") }
+        if state == .running, resting != true { parts.append(remaining.map { "约还要 " + Self.span($0) } ?? "剩余时间估算中") }
         if requests > 0 { parts.append(Self.money(cost)) }
         return parts.joined(separator: " · ")
     }
@@ -133,7 +133,7 @@ struct TaskPage: View {
                 HStack(alignment: .top, spacing: 12) {
                     Text(item.title).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(status(item, now: now)).foregroundStyle(item.state == .failed ? Color.red : item.state == .running ? Theme.ink : Theme.muted)
+                        Text(item.state == .waiting && run.state != .running ? "没做" : status(item, now: now)).foregroundStyle(item.state == .failed ? Color.red : item.state == .running ? Theme.ink : Theme.muted)
                         if let reason = item.reason { Text(reason).foregroundStyle(item.state == .failed ? Color.red : Theme.muted).textSelection(.enabled) }
                     }.frame(width: 260, alignment: .leading)
                     Text(item.seconds.map(BatchRun.span) ?? (item.state == .running ? item.began.map { BatchRun.span(now.timeIntervalSince($0)) } ?? "" : ""))
@@ -155,7 +155,7 @@ struct TaskPage: View {
         var parts = ["做完 \(run.done) / \(run.items.count)"]
         if run.skipped > 0 { parts.append("跳过 \(run.skipped)") }
         if run.failed > 0 { parts.append("失败 \(run.failed)") }
-        if run.state == .running { parts.append(run.remaining.map { "约还要 " + BatchRun.span($0) } ?? "剩余时间估算中") }
+        if run.state == .running, run.resting != true { parts.append(run.remaining.map { "约还要 " + BatchRun.span($0) } ?? "剩余时间估算中") }
         parts.append(run.requests > 0 ? "已花 \(BatchRun.money(run.cost))（\(run.requests) 次请求）" : "没有模型请求")
         return parts.joined(separator: " · ")
     }
@@ -185,6 +185,12 @@ struct Retry: Identifiable {
 }
 
 extension LibraryJobs {
+    /// Asked again at the moment of sending: another task may have started while the question was open.
+    private var free: Bool {
+        if busy { log.insert("另一项任务正在进行，这次没有重试。", at: 0) }
+        return !busy
+    }
+
     func retry(_ item: String, mode: EpisodeMode?, workspace: Workspace) -> Retry? {
         guard !busy else { return nil }
         for feed in subscriptions where presentedFeeds.contains(feed.id) {
@@ -192,11 +198,11 @@ extension LibraryJobs {
             let target = target(feed.usesEpisodeModel ? .episode : .summary)
             if row.needsSummary == true {
                 let paid = target.provider == .local ? nil : target
-                return Retry(id: item, paid: paid) { self.retrySummary(row, workspace: workspace, approval: paid) }
+                return Retry(id: item, paid: paid) { if self.free { self.retrySummary(row, workspace: workspace, approval: paid) } }
             }
             guard row.selectable, let mode else { return nil }
             let paid = mode != .link && feed.usesEpisodeModel && feed.isYouTube && episodeTarget.provider != .local ? episodeTarget : nil
-            return Retry(id: item, paid: paid) { self.collect([item], mode: mode, workspace: workspace, approval: paid) }
+            return Retry(id: item, paid: paid) { if self.free { self.collect([item], mode: mode, workspace: workspace, approval: paid) } }
         }
         return nil
     }

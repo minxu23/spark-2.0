@@ -162,7 +162,7 @@ extension LibraryJobs {
                         podcastPrompt:(@Sendable (String,String) async throws -> String)?=nil) {
         guard !busy else {return}
         let board=board
-        let run=board.begin(title:"继续整理",items:rows.map{($0.id,$0.title)})
+        let run=board.begin(title:"继续整理",ceiling:approval.map{CallBudget.notice(episodes:rows.count,target:$0)},items:rows.map{($0.id,$0.title)})
         Task {
             var done=0, outcome=BatchRun.State.done, why:String?
             for row in rows {
@@ -204,7 +204,7 @@ extension LibraryJobs {
         importSummary=""
         importProgress="正在核对整理稿"
         let board=board, alone=retryRun == nil, meter=CostMeter()
-        let run=retryRun ?? board.begin(title:"继续整理",canPause:false,items:[(row.id,row.title)])
+        let run=retryRun ?? board.begin(title:"继续整理",ceiling:cloud.map{CallBudget.notice(episodes:1,target:$0)},canPause:false,items:[(row.id,row.title)])
         board.start(row.id,of:run,meter:meter)
         task=Task {
             defer {
