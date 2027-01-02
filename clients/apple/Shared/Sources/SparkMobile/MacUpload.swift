@@ -84,9 +84,16 @@ extension MacSync {
         let known = contents.requests?[entry.id], digest = whole.digest + whole.fileDigest
         let request = known?.digest == digest ? known! : Request(id: UUID().uuidString, digest: digest)
         contents.requests = (contents.requests ?? [:]).merging([entry.id: request]) { $1 }
-        let outcome = try await send(entry, whole, base: "", request: request.id, client)
+        let done = try await send(entry, whole, base: "", request: request.id, client)
         contents.requests?[entry.id] = nil
-        guard outcome != .passed else {
+        // The Mac has this episode already. Nothing is added there, and nothing is sent again unless the text changes here.
+        if let same = done.same {
+            contents.refused = (contents.refused ?? [:]).merging([entry.id: entry.rev]) { $1 }
+            try save()
+            if done.covers == true { try await hand(entry, over: same, client) }
+            return true
+        }
+        guard done.outcome != .passed else {
             contents.refused = (contents.refused ?? [:]).merging([entry.id: entry.rev]) { $1 }
             return false
         }
@@ -111,7 +118,8 @@ extension MacSync {
         guard pair.refused != digest else { return false }
         let request = pair.request?.digest == digest ? pair.request! : Request(id: UUID().uuidString, digest: digest)
         contents.pairs[entry.id]?.request = request
-        let outcome = try await send(entry, whole, base: pair.isHeld == true ? "" : pair.text, request: request.id, client)
+        let done = try await send(entry, whole, base: pair.isHeld == true ? "" : pair.text, request: request.id, client)
+        let outcome = done.outcome
         pair = contents.pairs[entry.id] ?? pair
         pair.request = nil
         if outcome == .passed { pair.refused = digest } else {
@@ -136,18 +144,43 @@ extension MacSync {
         return done.outcome == .written
     }
 
-    private func send(_ entry: LocalLibrary.Entry, _ whole: LocalLibrary.Whole, base: String, request: String, _ client: MacClient) async throws -> MacShare.Outcome {
+    private func send(_ entry: LocalLibrary.Entry, _ whole: LocalLibrary.Whole, base: String, request: String, _ client: MacClient) async throws -> MacShare.Done {
         var change = MacShare.Change(id: entry.id, request: request, base: base)
         (change.title, change.body, change.category, change.source) = (whole.title, whole.body, entry.category, entry.source)
         (change.link, change.author, change.published, change.created) = (entry.link, entry.author, entry.published, entry.created)
         (change.summary, change.seconds) = (entry.summary, entry.seconds)
+        (change.video, change.audio) = (entry.video, entry.audio)
         change.files = whole.files.map { .init(name: $0.name, digest: SparkTransport.fingerprint($0.data), size: $0.data.count) }
         // Written down first, so that the same request goes out again after a sudden end.
         try save()
         for (file, data) in zip(change.files, whole.files) where !data.data.isEmpty { try await put(file, data.data, client) }
         change.files.removeAll { $0.size == 0 }
         let done: MacShare.Done = try await client.call(MacShare.Operation.change.rawValue, Self.payload(change))
-        return done.outcome
+        return done
+    }
+
+    /// The marks and choices of this copy go to the article of the Mac under the name of the copy, which the Mac
+    /// knows. They come back with that article. Only when all of them found their place does the copy go to the trash.
+    private func hand(_ entry: LocalLibrary.Entry, over same: String, _ client: MacClient) async throws {
+        guard let store = session?.local?.store, store.change(.init(kind: .doc, id: entry.id), tells: false, { _ in }),
+              // Thrown away here: the copy stays, and the other one does not come back by itself.
+              try await library.deleted(same) == nil, try await library.entry(same)?.archived != true else { return }
+        let was = store.record(.init(kind: .doc, id: entry.id))
+        // Nothing but what is here is new to the Mac.
+        contents.pairs[entry.id] = Pair(text: entry.id, rev: entry.rev, base: MacShare.State())
+        _ = try await note(entry, store, client)
+        let pair = contents.pairs.removeValue(forKey: entry.id)
+        let placed = pair.map { $0.missed == nil && $0.marks.count == was.highlights.count } == true
+        try save()
+        // A highlight that is not of the text cannot go, and stays with its copy.
+        guard placed, try await library.entry(entry.id)?.rev == entry.rev,
+              store.record(.init(kind: .doc, id: entry.id)) == was else { return }
+        try await library.setArchived(entry.id, true)
+        if was.read != nil || was.moved != nil || was.stayed != nil {
+            store.change(.init(kind: .doc, id: same), tells: false) {
+                ($0.read, $0.moved, $0.stayed) = (was.read, was.moved, was.stayed)
+            }
+        }
     }
 
     private func put(_ file: MacShare.Article.File, _ data: Data, _ client: MacClient) async throws {

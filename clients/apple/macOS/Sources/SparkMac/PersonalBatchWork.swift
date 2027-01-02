@@ -126,15 +126,22 @@ import SparkMobile
         guard var row = try MeetingCollection.rows([topic], feed: feed, library: library)[video] else { return .failed(item.title + "：以前记为没有内容。") }
         let target = jobs.target(.episode), summarizes = action == .process
         var current = library
-        if row.selectable, let address = row.url {
+        /// Whether the file is there and has nothing of the episode yet.
+        func isIntro(_ found: FeedResult, _ library: LocalLibrary) throws -> Bool {
+            if found.selectable || library.records[found.path] == nil { return false }
+            return try EpisodeContent(LibraryWriter.latest(library.location, path: found.path)) == .intro
+        }
+        // What only has the excerpt of a feed is not done, however it came here.
+        if try row.selectable || isIntro(row, current), let address = row.url ?? URL(string: "https://www.youtube.com/watch?v=" + video) {
             // The words are fetched first, then written, and the model comes after, as when it is done in two goes on the Mac.
             let words = try await tools.subtitles(address)
             let isWhole: Bool? = try await locked(library.location) {
                 let fresh = try await load(library.location)
-                guard let found = try MeetingCollection.rows([topic], feed: feed, library: fresh)[video], found.selectable else { return nil }
-                return try await EpisodeWriter.save(found, feed: feed, library: fresh, mode: .subtitles, timedSubtitles: { _ in words })
+                guard let found = try MeetingCollection.rows([topic], feed: feed, library: fresh)[video] else { return nil }
+                let intro = try isIntro(found, fresh)
+                guard found.selectable || intro else { return nil }
+                return try await EpisodeWriter.save(found, feed: feed, library: fresh, mode: .subtitles, intro: intro, timedSubtitles: { _ in words })
             }
-            if !summarizes { return .done }
             guard isWhole != false else { return .failed(item.title + "：视频已保存，没有取到字幕。") }
             current = try await load(library.location)
             guard let saved = try MeetingCollection.rows([topic], feed: feed, library: current)[video] else { return .failed(item.title + "：以前记为没有内容。") }
@@ -147,7 +154,11 @@ import SparkMobile
             // A short one is read as fast as its summary, so it is not given one.
             if original.contains("\nshort: true\n") { return .done }
             // Only one that has its summary counts as done. Anything else is said, not passed over.
-            return Self.hasSummary(original) ? .done : .failed(item.title + "：已在书架，但没有可续做的字幕稿，请在 Mac 上打开整理。")
+            switch EpisodeContent(original) {
+            case .summary: return .done
+            case .intro: return .failed(item.title + "：这一篇只有简介，没有取到字幕，没有整理。")
+            case .words, .unclear: return .failed(item.title + "：已在书架，但没有可续做的字幕稿，请在 Mac 上打开整理。")
+            }
         }
         do { try await tools.finish(current, row.path, original, target, jobs.translationRoot) }
         catch is Busy { throw Busy() }
