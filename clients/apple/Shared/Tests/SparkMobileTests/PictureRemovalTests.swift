@@ -57,7 +57,7 @@ struct PictureRemovalTests {
         #expect(RemovedPictures.known(in: root) == [digest])
 
         var item = InboxItem(title: "另一篇", address: "https://news.example.com/b", text: "![](图片-1.png)\n\n正文",
-                             files: [.init(name: "图片-1.png", digest: digest, size: data.count)])
+                             files: [.init(name: "图片-1.png", size: data.count, digest: digest)])
         item.placedPictures = ["图片-1.png"]
         let id = try await library.collect(item, files: [data])
         #expect(try await library.entry(id)?.files.isEmpty == true)
