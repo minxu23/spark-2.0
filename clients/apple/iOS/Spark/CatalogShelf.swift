@@ -302,12 +302,12 @@ struct CatalogShelf: View {
         return CatalogSearch(text: query, prompt: prompt, focus: $searching, accessory: AnyView(HStack(spacing: 0) {
             if badge {
                 Button { timeline.picker = true } label: {
-                    HStack(spacing: 5) {
-                        Text(verbatim: monthTitle).font(.system(size: 14, weight: .semibold)).monospacedDigit()
+                    HStack(spacing: 3) {
+                        Text(verbatim: monthTitle).font(.system(size: 13, weight: .semibold).width(.condensed)).monospacedDigit()
                         Image(systemName: "chevron.down").font(.caption2)
                     }
                     .fixedSize().foregroundStyle(Color.tone(.accent))
-                    .padding(.horizontal, 11).frame(height: 34)
+                    .padding(.horizontal, 8).frame(height: 30)
                     .background(Color.sparkPair(0xFFFDF9, 0x383C44), in: Capsule())
                     .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
                     .frame(minHeight: 44).contentShape(.rect)
@@ -451,7 +451,7 @@ struct CatalogShelf: View {
             if options.scope != .all { terms.append(options.scope.title(locale)) }
         }
         if let year = options.year, !directory || base.category != "会议" { terms.append(words("\(year) 年", String(year))) }
-        if let month = options.month { terms.append(words("\(month) 月", "Month \(month)")) }
+        if let month = options.month { terms.append(words("\(month)月", "Month \(month)")) }
         if options.opened { terms.append(words("已打开", "Read")) }
         if list.filter.list == .unread && list.base.list != .unread { terms.append(words("未读", "Unread")) }
         if list.filter.owned == .mine { terms.append(words("我的", "Mine")) }

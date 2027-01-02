@@ -27,6 +27,9 @@ import SwiftUI
     var picker = false
     @ObservationIgnored let viewport = CatalogViewport()
     @ObservationIgnored private var first = [Int: ShelfItem.Key]()
+    /// The first rows of the list. The month is not offered while one of them is at the top.
+    @ObservationIgnored private var early = Set<ShelfItem.Key>()
+    static let earlyRows = 100
     @ObservationIgnored private var indexedScope: CatalogScroll.Scope?
     @ObservationIgnored private var reading: Position?
     @ObservationIgnored private var top: Position?
@@ -36,7 +39,7 @@ import SwiftUI
     var canLocate: Bool { !counts.isEmpty }
     var label: String {
         guard let month else { return "" }
-        return "\(month / 100) 年 \(month % 100) 月"
+        return "\(month / 100)年\(month % 100)月"
     }
 
     static func bucket(_ time: Int, _ calendar: Calendar = Calendar(identifier: .gregorian)) -> Int {
@@ -55,6 +58,7 @@ import SwiftUI
             }
         }
         first = starts
+        early = Set(rows.prefix(Self.earlyRows).map(\.key))
         counts = tally
         total = complete ? rows.count : nil
         if let previous, !rows.contains(where: { $0.key == previous.key }) { dismissUndo() }
@@ -103,6 +107,7 @@ import SwiftUI
 
     private func reveal() {
         fading?.cancel()
+        guard let key = top?.key, !early.contains(key) else { visible = false; return }
         visible = canLocate && month != nil
         fading = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(1950)) } catch { return }
