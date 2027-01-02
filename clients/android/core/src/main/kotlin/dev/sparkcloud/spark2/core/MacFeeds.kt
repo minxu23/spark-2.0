@@ -105,11 +105,13 @@ internal suspend fun MacSync.feeds(client: MacClient) {
         withContext(NonCancellable) {
             val places = HashMap<String, Feed>()
             for (feed in own.state.value.feeds) for (key in known(feed)) places.putIfAbsent(key, feed)
+            val followed = HashSet<String>()
             for (row in answer.feeds) {
                 val keys = keys(row)
                 val same = keys.firstNotNullOfOrNull { places[it] }
                 if (same != null) {
-                    own.follow(same.id, row.manual, same.id in offered)
+                    // Two rows of the Mac may be one source here. Only the first is followed, or they would take turns.
+                    if (row.manual != null && followed.add(same.id)) own.follow(same.id, row.manual, same.id in offered)
                     agree(own, same, keys)
                 } else if (contents.feedsLeft.none { it.meets(keys) }) own.bring(row)?.let {
                     // Turned off while it was written.

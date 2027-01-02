@@ -54,7 +54,8 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         var quiet = Self.feed("https://a.example/feed"); quiet.manual = true
         var automatic = Self.feed("https://b.example/feed"); automatic.manual = false
-        let rows = [quiet, automatic]
+        var older = Self.feed("https://c.example/feed")
+        let rows = [quiet, automatic, older]
         await mac.set { $0.feeds = rows }
         let phone = session()
         let sync = try await turnOn(phone)
@@ -63,13 +64,19 @@ import Testing
         #expect(manual("https://a.example/feed") == true && manual("https://b.example/feed") == false)
         // A choice made here stays while the Mac says the same.
         own.setManual(try #require(own.feeds.first { $0.address == "https://a.example/feed" }).id, false)
+        own.setManual(try #require(own.feeds.first { $0.address == "https://c.example/feed" }).id, true)
         await sync.run()
         #expect(manual("https://a.example/feed") == false)
         automatic.manual = true
-        let changed = [quiet, automatic]
+        // The first word of a Mac that did not say before, 「on its own」, leaves 「by hand」 chosen here.
+        older.manual = false
+        // A second row of the same source does not undo the first.
+        var twin = quiet; twin.manual = false
+        let changed = [quiet, automatic, older, twin]
         await mac.set { $0.feeds = changed }
         await sync.run()
         #expect(manual("https://b.example/feed") == true && manual("https://a.example/feed") == false)
+        #expect(manual("https://c.example/feed") == true)
     }
 
     private func session(_ name: String = "phone") -> MobileSession {

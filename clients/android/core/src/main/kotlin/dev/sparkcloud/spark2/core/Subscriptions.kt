@@ -410,7 +410,9 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     internal suspend fun follow(id: String, macManual: Boolean?, offered: Boolean = false) {
         val old = feed(id) ?: return
         if (macManual == null || old.macManual == macManual) return
-        save(old.copy(macManual = macManual, manual = if (offered) old.manual else macManual))
+        // Nor does its first word, when that is "on its own", undo "by hand" chosen here.
+        val takes = !offered && (macManual || old.macManual != null)
+        save(old.copy(macManual = macManual, manual = if (takes) macManual else old.manual))
     }
 
     /** The articles stay in the library. [tells] is false for what the Mac said itself. */

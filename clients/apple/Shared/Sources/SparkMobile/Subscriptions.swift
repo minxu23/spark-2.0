@@ -325,8 +325,9 @@ extension Connection {
     /// What the Mac says about checking this one. With `offered` this device has just given it to the Mac, whose first word is not a choice.
     func follow(_ id: UUID, macManual: Bool?, offered: Bool = false) {
         guard let macManual, var feed = feeds.first(where: { $0.id == id }), feed.macManual != macManual else { return }
+        // Nor does its first word, when that is 「on its own」, undo 「by hand」 chosen here.
+        if !offered && (macManual || feed.macManual != nil) { feed.isManual = macManual ? true : nil }
         feed.macManual = macManual
-        if !offered { feed.isManual = macManual ? true : nil }
         save(feed)
     }
 
