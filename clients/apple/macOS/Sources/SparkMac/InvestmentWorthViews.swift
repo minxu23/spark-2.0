@@ -4,12 +4,12 @@ import SwiftUI
 extension InvestmentWorth {
     /// 「未收回 1,200 CNY（2026-09-30，最近一轮价格）」
     var remaining: String? {
-        latest.map { "未收回 " + InvestmentLabel.money($0.value) + " " + $0.currency + "（" + $0.date + "，" + InvestmentLabel.value("valuation", $0.method) + "）" }
+        latest.map { "未收回" + InvestmentLabel.money($0.value) + " " + $0.currency + "（" + $0.date + "，" + InvestmentLabel.value("valuation", $0.method) + "）" }
     }
 
     /// Each currency for itself.
     var received: String? {
-        proceeds.isEmpty ? nil : "已收回 " + totals.map { InvestmentLabel.money($0.amount) + " " + $0.currency }.joined(separator: "，")
+        proceeds.isEmpty ? nil : "已收回" + totals.map { InvestmentLabel.money($0.amount) + " " + $0.currency }.joined(separator: "，")
     }
 
     /// What a valuation says next to the one before it.
@@ -19,7 +19,7 @@ extension InvestmentWorth {
         case .method: "换了估价方法，不比较"
         case .currency: "和上一次的币种不同，不比较"
         case .difference(let value, let day):
-            "比\(day) " + (value == 0 ? "没有变化" : (value > 0 ? "多 " : "少 ") + InvestmentLabel.money(abs(value)) + " " + item.currency)
+            "比\(day)" + (value == 0 ? "没有变化" : (value > 0 ? "多" : "少") + InvestmentLabel.money(abs(value)) + " " + item.currency)
         }
     }
 }

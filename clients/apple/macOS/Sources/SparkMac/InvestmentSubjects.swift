@@ -100,7 +100,7 @@ extension InvestmentProject {
         func count(_ found: [InvestmentRecord]) -> Int { Set(found.map { [$0.text("material"), $0.text("subject")] }).count }
         let unknown = count(talks.filter { $0.data?["informant"] == nil && isInterview($0) })
         return "访谈来源　" + (InvestmentSchema.choices("evidence", "informant").map { kind in
-            InvestmentLabel.value("informant", kind) + " \(count(talks.filter { $0.text("informant") == kind }))"
+            InvestmentLabel.value("informant", kind) + "\(count(talks.filter { $0.text("informant") == kind }))"
         } + (unknown > 0 ? ["未注明\(unknown)"] : [])).joined(separator: " · ")
     }
 

@@ -153,8 +153,8 @@ enum InvestmentInvestigation {
     static func table(_ series: InvestmentFilings.Series, name: String) -> String {
         (["\(series.entity)，\(name)，科目\(series.tag.replacingOccurrences(of: "/", with: ":"))，单位 \(series.unit)。来自公司向 SEC 申报的结构化数据。"]
             + series.figures.prefix(16).map { figure in
-                InvestmentLabel.period(figure.period) + "（截至" + figure.period.text("end") + "）为 " + figure.value + (series.unit.first?.isASCII == false ? "" : " ") + series.unit + "，" + figure.form + "，"
-                    + figure.filed + " 申报" + (figure.first.map { "，首次申报为 " + $0 } ?? "") + "。"
+                InvestmentLabel.period(figure.period) + "（截至" + figure.period.text("end") + "）为" + figure.value + (series.unit.first?.isASCII == false ? "" : " ") + series.unit + "，" + figure.form + "，"
+                    + figure.filed + "申报" + (figure.first.map { "，首次申报为" + $0 } ?? "") + "。"
             }).joined(separator: "\n\n")
     }
 

@@ -238,7 +238,7 @@ struct PodcastNavigationTests {
                              closingSummary: true) { reader in
             try await reader.check(.speech)
             let text = try await reader.bodyText()
-            #expect(text.contains("合成整理稿第1段。"))
+            #expect(text.contains("合成整理稿第 1 段。"))
             #expect(text.contains(Self.speechEnd))
             #expect(text.contains(Self.closingNote))
             _ = try await reader.scrollToBottom()

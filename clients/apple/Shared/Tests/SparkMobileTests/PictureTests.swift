@@ -234,7 +234,7 @@ import UniformTypeIdentifiers
 
     @Test func eitherLanguageStandsAlone() {
         let text = "## Title\n\n> 标题\n\nFirst one.\n\n> 第一段。\n\n- An item\n\n> 一项\n\n![图](a.png)\n\nNot translated."
-        #expect(shown(text, .chinese) == ["2标题", "第一段。", "•一项", "other", "Not translated."])
+        #expect(shown(text, .chinese) == ["2 标题", "第一段。", "•一项", "other", "Not translated."])
         #expect(shown(text, .original) == ["2 Title", "First one.", "•An item", "other", "Not translated."])
         #expect(shown(text, .both)?.count == 8)
         let blocks = ArticleBlock.parse(text), both = Bilingual(blocks)

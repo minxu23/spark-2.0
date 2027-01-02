@@ -364,7 +364,7 @@ struct ShowWritingTests {
         let unpriced = ShowSummaryCost.text(first, target: desk.jobs.meetingTarget, ledger: ledger)
         #expect(unpriced.contains("example/report") && unpriced.contains("调用1次") && unpriced.contains("2期") && unpriced.contains("无法估算"))
         let priced = ShowSummaryCost.text(first, target: .init(provider: .router, model: "anthropic/claude-sonnet-5.5", podcast: true), ledger: ledger)
-        #expect(priced.contains("估计费用约 $0.07，最多约 $0.48"))
+        #expect(priced.contains("估计费用约$0.07，最多约$0.48"))
         #expect(ShowSummary.tokens("中文abcdefgh") == 4)
     }
 }

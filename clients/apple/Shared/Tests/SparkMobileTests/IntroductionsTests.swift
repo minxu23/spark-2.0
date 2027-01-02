@@ -136,7 +136,7 @@ import Testing
         #expect(show.showWords(now: now, calendar: calendar) == ["编造的访谈节目。最近几期谈编造的事。12月11日更新。", "编造的访谈节目。12月11日更新。", "12月11日更新。"])
         let meetings = try await library.gathered("会议", [:], nil)
         // By when they were held, although the videos of the older one came later.
-        #expect(meetings.map(\.name) == ["新大会", "旧大会2025"])
+        #expect(meetings.map(\.name) == ["新大会", "旧大会 2025"])
         #expect(meetings[0].meetingWords(now: now, calendar: calendar) == ["编造的大会，收录2个议题。重点是散热。10月12日至15日。", "编造的大会，收录2个议题。10月12日至15日。", "收录2个议题。10月12日至15日。"])
         #expect(meetings[1].held(now: now, calendar: calendar) == "2025年4月")
         #expect(meetings[1].meetingWords(now: now, calendar: calendar) == ["收录1个议题。2025年4月。"])

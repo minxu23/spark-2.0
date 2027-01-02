@@ -55,8 +55,8 @@ struct InvestmentImportTests {
         #expect(find(["资料", "云川半导体"], "年报") == "a")
         #expect(find([], "示例科技年报") == "b")
         #expect(find([], "EXMP 10-K") == "b" && find([], "EXMPLE 10-K") == nil)
-        #expect(find([], "600123年报") == "d" && find([], "1600123") == nil)
-        #expect(find([], "2026年报") == nil)
+        #expect(find([], "600123 年报") == "d" && find([], "1600123") == nil)
+        #expect(find([], "2026 年报") == nil)
         #expect(find([], "云川半导体与示例科技对比") == nil)
         #expect(find([], "年报", "云川半导体公布业绩") == "a")
         #expect(find([], "年报") == nil)
@@ -65,7 +65,7 @@ struct InvestmentImportTests {
         let codes = [target("s", "丙公司", "丙", "COST"), target("t", "戊公司", "戊", "1810")]
         func code(_ file: String, _ text: String = "") -> String? { InvestmentSorting.project(among: codes, folders: [], file: file, text: text)?.id }
         #expect(code("COST 10-K") == "s" && code("Cost of revenue") == nil && code("a", "COST OF REVENUE") == nil && code("a", "（NASDAQ：COST）") == "s")
-        #expect(code("1810年报") == "t" && code("规模1810亿元") == nil && code("a", "收入1810万") == nil && code("a", "股票代码：1810") == "t")
+        #expect(code("1810 年报") == "t" && code("规模1810亿元") == nil && code("a", "收入 1810 万") == nil && code("a", "股票代码：1810") == "t")
     }
 
     @Test func onlyWrittenDatesAreUsed() {

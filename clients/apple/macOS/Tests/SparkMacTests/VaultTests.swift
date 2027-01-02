@@ -87,9 +87,9 @@ struct VaultTests {
 
         let target = try WorkflowTests().root()
         let first = try item.export(to: target, outside: [root]), second = try item.export(to: target, outside: [root])
-        #expect(first.lastPathComponent == "合成文章" && second.lastPathComponent == "合成文章2")
+        #expect(first.lastPathComponent == "合成文章" && second.lastPathComponent == "合成文章 2")
         #expect(try Data(contentsOf: first.appendingPathComponent("合成文章.md")) == item.files[0].bytes)
-        #expect(try Data(contentsOf: first.appendingPathComponent("attachments/图1.png")) == item.files[1].bytes)
+        #expect(try Data(contentsOf: first.appendingPathComponent("attachments/图 1.png")) == item.files[1].bytes)
         #expect(throws: LibraryWriter.Failure.self) { try item.export(to: root.appendingPathComponent("Spark"), outside: [root]) }
         // The library around the vault is refused too when another library is open.
         let elsewhere = try WorkflowTests().root()

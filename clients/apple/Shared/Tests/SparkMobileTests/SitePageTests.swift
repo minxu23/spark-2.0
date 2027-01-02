@@ -363,7 +363,7 @@ import WebKit
             + #"<table class="ltx_equation"><tr><td>\#(math("a^{2}+b^{2}=c^{2}", "a2"))</td><td class="ltx_tag_equation">(3)</td></tr></table>"# + filler + "</article>"
         let text = try await WebCapture().capture(URL(string: "https://example.org/a")!, requiresBody: true, fixture: html).markdown
         if let path = ProcessInfo.processInfo.environment["SPARK_FORMULAS"] { try text.write(toFile: path, atomically: true, encoding: .utf8) }
-        #expect(text.contains(#"质量是 m，能量写成 $E=mc^{2}$，价格是3\(x_{1}\) 元。"#))
+        #expect(text.contains(#"质量是 m，能量写成 $E=mc^{2}$，价格是 3\(x_{1}\) 元。"#))
         #expect(text.contains("\n\n" + #"$$\sum_{i=1}^{n}i=\frac{n(n+1)}{2}$$"# + "\n\n") && text.contains(#"$$a^{2}+b^{2}=c^{2}\tag{3}$$"#))
         #expect(!text.contains("∑") && !text.contains("E=mc2"))
     }

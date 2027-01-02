@@ -295,7 +295,7 @@ import Testing
         // The title above it is not repeated, and the open code block ends with its own text.
         if case .paragraph(let words) = page.blocks[.body]?.first?.kind { #expect(words.hasPrefix("第一段")) } else { Issue.record("没有正文") }
         #expect(page.isGlance && page.pictures == .ready)
-        #expect(page.files["图1.png"] == png && page.files["内图.png"] == png && page.files["100%.pdf"] == pdf)
+        #expect(page.files["图 1.png"] == png && page.files["内图.png"] == png && page.files["100%.pdf"] == pdf)
         #expect(page.footnote("1", in: .body) == "注甲" && texts[2].page.footnote("1", in: .body) == "注乙")
         #expect(item.others(than: texts) == ["100%.pdf"])
         #expect(page.record == ReadingRecord())

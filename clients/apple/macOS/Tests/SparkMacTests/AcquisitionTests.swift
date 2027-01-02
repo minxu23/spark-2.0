@@ -206,7 +206,7 @@ import Testing
         #expect(content.1.contains("原文摘要") && content.1.contains("第1页"))
         let note = "Spark/论文/文.md"
         let link = try OfflineCapture.storeAttachment(pdf, title:"研究 / [样稿] #1", at:note, library:lib)
-        #expect(link == "attachments/研究 样稿1-" + pdf.name.prefix(12) + ".pdf")
+        #expect(link == "attachments/研究 样稿 1-" + pdf.name.prefix(12) + ".pdf")
         let pdfPath = try #require(LibraryAsset.resolve(link, from:note))
         let pdfFile = root.appendingPathComponent(pdfPath)
         #expect(try Data(contentsOf:pdfFile) == pdf.data)

@@ -352,7 +352,7 @@ import Testing
         // The own copy on the service says the same, so nothing leads there.
         let own = try await one(local, "同一个网页")
         #expect(own.away == nil && local.versions(of: own.key).map(\.title) == ["手机上的版本", "别人分享的版本"])
-        #expect(local.versions(of: try await one(local, "别的网页").key).map(\.title) == ["别人分享的版本", "别人分享的版本2"])
+        #expect(local.versions(of: try await one(local, "别的网页").key).map(\.title) == ["别人分享的版本", "别人分享的版本 2"])
         await service.set { $0.articles["two"]!.summary = "一" }
         await local.refreshGuests()
         #expect(local.versions(of: try await one(local, "别的网页").key).isEmpty)

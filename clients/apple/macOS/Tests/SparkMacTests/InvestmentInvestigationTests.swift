@@ -85,7 +85,7 @@ struct InvestmentInvestigationTests {
         """#
         let reading = try InvestmentInvestigation.read(answer, question, texts: ["m1": Self.text], investigation: "i1", step: ["key": "s1"])
         #expect(reading.findings.map { $0.text("kind") } == ["fact", "counter", "inference", "unknown", "next"] && reading.rejected == 5)
-        #expect(Self.text.quote(try #require(reading.findings[0]["position"])) == "第三季度毛利率为38%")
+        #expect(Self.text.quote(try #require(reading.findings[0]["position"])) == "第三季度毛利率为 38%")
         #expect(reading.findings.map { $0.strings("materials") } == [[], [], ["m1"], ["m1"], ["m1"]])
         #expect(reading.follow.map { $0.strings("materials") } == [["m1"]])
         for finding in reading.findings { try InvestmentSchema.validate("finding", finding) }
@@ -346,7 +346,7 @@ struct InvestmentInvestigationTests {
         {"cik":320193,"taxonomy":"us-gaap","tag":"GrossProfit","label":"Gross Profit","entityName":"Example Inc.","units":{"USD":[
         {"start":"2026-04-01","end":"2026-06-30","val":48000000000,"accn":"0000320193-26-000001","fy":2026,"fp":"Q3","form":"10-Q","filed":"2026-07-31","frame":"CY2026Q2"}]}}
         """#.utf8)
-        let model = Model([#"{"findings":[{"kind":"fact","text":"毛利为 480 亿美元。","material":"M1","quote":"为 480 亿美元"}],"follow":[{"question":"原因是什么？","materials":["M1"]}]}"#])
+        let model = Model([#"{"findings":[{"kind":"fact","text":"毛利为480亿美元。","material":"M1","quote":"为480亿美元"}],"follow":[{"question":"原因是什么？","materials":["M1"]}]}"#])
         var asked: [String] = []
         await f.run(f.tools(model) { address, contact in asked.append(address + " " + contact); return data })
         let project = try f.project, plan = try f.plan()

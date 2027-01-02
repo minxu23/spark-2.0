@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 extension Subscription {
     func showsNewResults(_ rows:[FeedResult])->Bool {
         // A resumed run or an audio retry can leave older rows beside this batch.
-        !isYouTube && failed != true && !rows.isEmpty && (result == "新增\(rows.count)篇" || result == "新增\(rows.count)篇")
+        !isYouTube && failed != true && !rows.isEmpty && result?.filter({ !$0.isWhitespace }) == "新增\(rows.count)篇"
     }
 }
 

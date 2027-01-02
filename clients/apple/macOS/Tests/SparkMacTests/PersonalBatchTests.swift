@@ -93,7 +93,7 @@ import Testing
         mac.answers[one.items[0].id] = .done
         await batches.settled()
         let progress = try #require(batches.progress([one.request], of: "phone").first)
-        #expect(progress.done == 1 && progress.failed == 1 && progress.isOver && progress.note?.contains("合成1") == true)
+        #expect(progress.done == 1 && progress.failed == 1 && progress.isOver && progress.note?.contains("合成 1") == true)
         #expect(mac.done.count > 3)
     }
 
@@ -330,7 +330,7 @@ extension PersonalBatchWorkTests {
     try budget.take()
     #expect(throws: LibraryWriter.Failure.self) { try budget.take() }
     let notice = CallBudget.notice(episodes: 3, target: ModelConnection(provider: .compatible, model: "no/price", base: "https://fixture.invalid/v1"))
-    #expect(notice.contains("约 90 次") && notice.contains("最多 720 次"))
+    #expect(notice.contains("约90次") && notice.contains("最多720次"))
 }
 
 @Test func theCountStopsRequestsWhereTheyGoOut() async throws {

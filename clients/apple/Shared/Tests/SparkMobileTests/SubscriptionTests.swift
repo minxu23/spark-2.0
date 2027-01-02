@@ -658,11 +658,11 @@ import Testing
         web["https://example.com/show.xml"] = .success(show([3, 2, 1]))
         let feeds = try #require(session.subscriptions)
         #expect(await feeds.add(try await feeds.look("https://example.com/show.xml"), title: "", kind: "播客", group: "", start: 5))
-        #expect(try await titles(session) == ["第3期", "第2期", "第1期"])
+        #expect(try await titles(session) == ["第 3 期", "第 2 期", "第 1 期"])
         // Also when only one is left in the feed.
         web["https://example.com/show.xml"] = .success(show([4]))
         await feeds.check()
-        #expect(try await titles(session).first == "第4期")
+        #expect(try await titles(session).first == "第 4 期")
         // Subscribing once more brings none of them twice.
         feeds.remove(try #require(feeds.feeds.first?.id))
         #expect(await feeds.add(try await feeds.look("https://example.com/show.xml"), title: "", kind: "播客", group: "", start: 5))

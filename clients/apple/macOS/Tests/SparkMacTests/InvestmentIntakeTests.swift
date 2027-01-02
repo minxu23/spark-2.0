@@ -91,10 +91,10 @@ struct InvestmentIntakeTests {
             case .figures: Issue.record("no tables here")
             }
         }
-        #expect(Set(texts.keys) == ["第三季度报告2026-10-28.pdf", "深度.docx", "a.rtf", "b.md", "c.html", "d.txt"])
-        #expect(texts["深度.docx"] == "第一段\n\n第二段38%" && texts["a.rtf"] == texts["深度.docx"])
+        #expect(Set(texts.keys) == ["第三季度报告 2026-10-28.pdf", "深度.docx", "a.rtf", "b.md", "c.html", "d.txt"])
+        #expect(texts["深度.docx"] == "第一段\n\n第二段 38%" && texts["a.rtf"] == texts["深度.docx"])
         #expect(texts["b.md"] == "正文" && texts["c.html"] == "一段\n\n二段" && texts["d.txt"] == "旧编码的文字")
-        #expect(InvestmentText(body: texts["第三季度报告2026-10-28.pdf"] ?? "").pages.count == 2)
+        #expect(InvestmentText(body: texts["第三季度报告 2026-10-28.pdf"] ?? "").pages.count == 2)
         #expect(Set(refusals.keys) == ["空.txt", "扫描.pdf", "坏.pdf", "表.xlsx", "图.png", "大.txt", "二进制.txt"])
         #expect(refusals["表.xlsx"]?.contains("CSV") == true && refusals["扫描.pdf"]?.contains("文字层") == true)
         let note = try #require(scan.files.first { $0.name == "b.md" })
@@ -160,7 +160,7 @@ struct InvestmentIntakeTests {
         #expect(intake.phase == .finished && intake.interruption.isEmpty)
         let entry = try #require(f.store.entry(id)), found = Dictionary(uniqueKeysWithValues: entry.project.availableMaterials.map { ($0.title, $0) })
         #expect(found.count == 3 && found["其他"]?.category == "technical")
-        let notice = try #require(found["第三季度公告2026-10-28"])
+        let notice = try #require(found["第三季度公告 2026-10-28"])
         #expect(notice.category == "disclosure" && notice.published == "2026-10-28" && notice.model == .external && !notice.export)
         #expect(await f.store.original(of: notice, project: id, in: f.workspace) == .file)
         #expect(entry.project.current("observation").map { $0.data?["confirmed"]?.flag } == [false])

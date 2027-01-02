@@ -86,7 +86,7 @@ import Testing
             case .oldest: #expect(rows.map(\.updated) == rows.map(\.updated).sorted())
             case .published: #expect(rows.compactMap(\.published) == rows.compactMap(\.published).sorted(by: >))
             case .unread: #expect(rows.map(\.updated) == rows.map(\.updated).sorted(by: >))
-            case .name: #expect(rows.prefix(3).map(\.title) == ["文章0", "文章1", "文章2"] && rows.last?.title == "文章229")
+            case .name: #expect(rows.prefix(3).map(\.title) == ["文章 0", "文章 1", "文章 2"] && rows.last?.title == "文章 229")
             }
         }
     }
@@ -531,7 +531,7 @@ import Testing
         for number in 0..<160 { try await add(library, "文章 \(number)", "常见的词。", at: 1000 - number) }
         let list = try await opened(library).connection.shelf
         await list.reload(query: "常见", order: .oldest)
-        #expect(list.items.count == 150 && list.items.first?.title == "文章0")
+        #expect(list.items.count == 150 && list.items.first?.title == "文章 0")
     }
 
     @Test func wordsInAnAddressAreFoundWithoutAnExcerpt() async throws {
@@ -547,7 +547,7 @@ import Testing
         for number in 0..<160 { try await add(library, "文章 \(number)", "常见的词。", at: 1000 - number) }
         let list = try await opened(library).connection.shelf
         await list.reload(query: "常见")
-        #expect(list.items.count == 150 && list.isCut && !list.hasMore && list.items.first?.title == "文章0")
+        #expect(list.items.count == 150 && list.isCut && !list.hasMore && list.items.first?.title == "文章 0")
     }
 
     @Test func aFilterNarrowsASearch() async throws {
@@ -722,7 +722,7 @@ import Testing
         try await add(library, "二", at: 900, of: other)
         let (session, connection) = try await opened(library), subscriptions = try #require(session.subscriptions)
         await connection.shelf.reload()
-        connection.set(.read, true, of: try #require(connection.shelf.items.first { $0.title == "一1" }))
+        connection.set(.read, true, of: try #require(connection.shelf.items.first { $0.title == "一 1" }))
         await subscriptions.count()
         #expect(subscriptions.tally(feed) == .init(count: 3, unread: 2, latest: 102))
         #expect(subscriptions.sorted([feed, other], by: .newest).map(\.title) == ["另一个", "合成周刊"])

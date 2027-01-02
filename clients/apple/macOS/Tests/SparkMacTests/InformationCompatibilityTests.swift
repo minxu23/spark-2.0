@@ -74,7 +74,7 @@ struct InformationCompatibilityTests {
             var requests = 0
             _ = try await input.summarize(notes,progress:{ _ in }) { instruction, part in
                 requests += 1
-                #expect(part.contains("样本为42"))
+                #expect(part.contains("样本为 42"))
                 #expect(!part.contains("chart.png"))
                 #expect(!instruction.contains("论文导读"))
                 return "假摘要"

@@ -126,7 +126,7 @@ import Testing
         #expect(neurips == Set(items.filter { $0.seriesName == titles[9] }.map(\.id)))
         let edition = try await ShelfPage.search(items, "neurips 2026", names: restored.meetingNames)
         #expect(edition == Set(items.filter { $0.seriesName == titles[9] && $0.eventYear == "2026" }.map(\.id)))
-        #expect(try await ShelfPage.search(items, "神经信息2026", names: restored.meetingNames) == edition)
+        #expect(try await ShelfPage.search(items, "神经信息 2026", names: restored.meetingNames) == edition)
         restored.setMeetingName("", for: titles[9])
         #expect(restored.meetingTitle(titles[9]).text == "NeurIPS")
         ws.catalog.view.mode = "年表"

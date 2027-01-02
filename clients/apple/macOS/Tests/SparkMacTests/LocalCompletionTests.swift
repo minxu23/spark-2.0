@@ -253,11 +253,11 @@ struct LocalCompletionTests {
         #expect(try Data(contentsOf: slots[0]) == legacy)
         #expect(try Data(contentsOf: slots[2]) == legacy)
         try store.save(.init(id: 0, original: parts[0], translation: "重译首段"))
-        #expect(try openStore().restore().map(\.translation) == ["重译首段", "已校验译文1"])
+        #expect(try openStore().restore().map(\.translation) == ["重译首段", "已校验译文 1"])
         #expect(try Data(contentsOf: slots[2]) == legacy)
 
         try store.save(.init(id: 2, original: parts[2], translation: "重译末段"))
-        #expect(try openStore().restore().map(\.translation) == ["重译首段", "已校验译文1", "重译末段"])
+        #expect(try openStore().restore().map(\.translation) == ["重译首段", "已校验译文 1", "重译末段"])
         let archives = try FileManager.default.contentsOfDirectory(at: slots[0].deletingLastPathComponent(),
                                                                    includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "legacy" }
@@ -278,9 +278,9 @@ struct LocalCompletionTests {
         try #require(slots.count == parts.count)
         let blank = " \n"
         try Data((LibraryWriter.hash(blank) + "\n" + blank).utf8).write(to: slots[1], options: .atomic)
-        #expect(try store.restore().map(\.translation) == ["译文0"])
+        #expect(try store.restore().map(\.translation) == ["译文 0"])
         try Data(contentsOf: slots[2]).write(to: slots[1], options: .atomic)
-        #expect(try store.restore().map(\.translation) == ["译文0"])
+        #expect(try store.restore().map(\.translation) == ["译文 0"])
 
         let blocked = try WorkflowTests().root()
         let obstructed = TranslationStore(root: blocked, location: library, path: "episode.md", model: "fixture", parts: parts)
@@ -289,20 +289,20 @@ struct LocalCompletionTests {
         let firstSlot = try #require(otherEntries.compactMap { $0 as? URL }.first { $0.pathExtension == "txt" })
         let obstruction = firstSlot.deletingLastPathComponent().appendingPathComponent(slots[1].lastPathComponent)
         try FileManager.default.createDirectory(at: obstruction, withIntermediateDirectories: false)
-        #expect(try obstructed.restore().map(\.translation) == ["译文0"])
+        #expect(try obstructed.restore().map(\.translation) == ["译文 0"])
         try obstructed.save(.init(id: 1, original: parts[1], translation: "续译中段"))
-        #expect(try obstructed.restore().map(\.translation) == ["译文0", "续译中段"])
+        #expect(try obstructed.restore().map(\.translation) == ["译文 0", "续译中段"])
         #expect(try obstruction.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true)
 
         try store.save(.init(id: 1, original: parts[1], translation: "修复中段"))
-        #expect(try store.restore().map(\.translation) == ["译文0", "修复中段", "译文2"])
+        #expect(try store.restore().map(\.translation) == ["译文 0", "修复中段", "译文 2"])
     }
 
     @Test func anonymousTurns() throws {
         let input = #"{"text":"aaa","speaker_segments":[{"start":2,"end":3,"speaker":"A","text":"三"},{"start":0,"end":1,"speaker":"A","text":"一"},{"start":1,"end":2,"speaker":"B","text":"二"}]}"#
         let doc = try JSONDecoder().decode(SpeakerTranscript.self,from:Data(input.utf8))
         let turns = try SpeakerTranscript.render(doc.speaker_segments ?? [])
-        #expect(turns == "发言人1　一\n\n发言人2　二\n\n发言人1　三")
+        #expect(turns == "发言人 1　一\n\n发言人 2　二\n\n发言人 1　三")
     }
 
     @Test(.enabled(if:ProcessInfo.processInfo.environment["SPARK_STEREO_TEST"] != nil))

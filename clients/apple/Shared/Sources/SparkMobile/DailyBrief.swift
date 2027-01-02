@@ -77,7 +77,7 @@ enum PhoneBrief {
         /// How the lists of the model name it.
         var head: String {
             func day(_ moment: Int) -> String { LibraryText.day(Date(timeIntervalSince1970: Double(moment))) }
-            return "\(category.isEmpty ? "文章" : category)　《\(title)》（\(source.isEmpty ? "来源不详" : source)，\(published.map { day($0) + " 发表，" } ?? "")\(day(moment))收到）"
+            return "\(category.isEmpty ? "文章" : category)　《\(title)》（\(source.isEmpty ? "来源不详" : source)，\(published.map { day($0) + "发表，" } ?? "")\(day(moment))收到）"
         }
     }
 

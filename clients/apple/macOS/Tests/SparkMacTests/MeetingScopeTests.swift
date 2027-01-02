@@ -33,7 +33,7 @@ struct MeetingScopeTests {
         #expect(detail.summary?.id == summary.id)
         #expect(detail.sections.isEmpty)
         #expect(detail.readCount == 1)
-        #expect(MeetingIndex.title(talk) == "开放硬件大会 · 亚太场2026")
+        #expect(MeetingIndex.title(talk) == "开放硬件大会 · 亚太场 2026")
     }
 
     @Test func zeroTalkMatchesKeepsTheDetailAndShowsTheEmptyState() {

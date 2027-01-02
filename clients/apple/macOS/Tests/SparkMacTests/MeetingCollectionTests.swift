@@ -150,11 +150,11 @@ struct MeetingCollectionTests {
 
         // A second one replaces the first, and an edited one stays.
         let library = try #require(workspace.local)
-        #expect(try summary.store({ _ in "新" }, folder: "Spark/会议/示例大会2026", library: library) { _ in true } == path)
+        #expect(try summary.store({ _ in "新" }, folder: "Spark/会议/示例大会 2026", library: library) { _ in true } == path)
         let second = try LibraryWriter.latest(location, path: path)
         #expect(MeetingSummary.untouched(second))
         try LibraryWriter.write(location, path: path, text: second + "\n我的补充\n", expected: second)
-        #expect(try summary.store({ _ in "再新" }, folder: "Spark/会议/示例大会2026", library: library) { _ in true }.contains("_大会总结：示例大会2026（"))
+        #expect(try summary.store({ _ in "再新" }, folder: "Spark/会议/示例大会 2026", library: library) { _ in true }.contains("_大会总结：示例大会 2026（"))
         #expect(try LibraryWriter.latest(location, path: path).contains("我的补充"))
     }
 

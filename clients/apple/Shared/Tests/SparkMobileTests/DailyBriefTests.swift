@@ -80,7 +80,7 @@ import Testing
         await session.episodes?.finished()
         func day(_ moment: Int) -> String { LibraryText.day(Date(timeIntervalSince1970: Double(moment))) }
         let prompt = try #require(world.asked.first)
-        #expect(prompt.contains("《第一期》（早茶，\(day(at - 30 * 86_400)) 发表，\(day(at)) 收到）") && !prompt.contains("《早茶》"))
+        #expect(prompt.contains("《第一期》（早茶，\(day(at - 30 * 86_400))发表，\(day(at))收到）") && !prompt.contains("《早茶》"))
     }
 
     /// Clippings are mostly longer than a summary, and what counts often stands at their end.

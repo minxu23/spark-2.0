@@ -83,7 +83,7 @@ import Testing
         #expect(journal.identity(of: moved) == id && journal.identity(of: joined) == episodeID)
         #expect(journal.flag("star", id) == true)
         #expect(journal.marks("剪藏/2026/甲.md").map(\.comment) == ["一条合成批注"])
-        #expect(journal.marks("播客/合成节目/20260101丙.md").map(\.quote) == ["另一句话"])
+        #expect(journal.marks("播客/合成节目/20260101 丙.md").map(\.quote) == ["另一句话"])
         #expect(journal.saved([moved]).first?.1?.percent == 40 && journal.saved([joined]).first?.1?.percent == 70)
         #expect(journal.page("论文/2026/甲.pdf") == 7)
         #expect(defaults.data(forKey: "spark2.subscriptions." + LibraryWriter.hash(after.location.storageID)) != nil)
