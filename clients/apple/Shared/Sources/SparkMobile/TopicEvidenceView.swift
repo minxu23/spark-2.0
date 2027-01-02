@@ -99,7 +99,7 @@ public struct TopicEvidenceView<Reading: View, Source: View>: View {
                 Text(t("主题时间线","Topic timeline")).font(.headline)
                 ForEach(page.timeline) { version in
                     let label = version.date.formatted(date:.abbreviated,time:.shortened)
-                    let state = version.confirmed ? t("跟踪基准","Confirmed baseline") : status(version.status)
+                    let state = version.confirmed ? t("跟踪基准","Confirmed baseline") : version.tally.map { t("部分签发 \($0.signed)/\($0.total)","Partly signed \($0.signed)/\($0.total)") } ?? status(version.status)
                     Button(label + " · " + state) { visit(version.id) }.disabled(version.id == page.id)
                 }
             }

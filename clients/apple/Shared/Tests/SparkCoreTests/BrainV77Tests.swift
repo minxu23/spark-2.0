@@ -115,10 +115,19 @@ import Testing
                     ? chapter(1,"单机功耗",[("风机功耗下降。",["F1"]),("错引。",["F3"])])
                     : chapter(1,"单机功耗",[("低载功耗下降。",["F2"])])
             case .review: return verdicts(["C1.1","C1.3","C2.1"].filter { req.context.contains($0+"【") },[])
-            default: throw ResearchFailure("缺段时不应进入签发")
+            case .summary:
+                #expect(!req.context.contains("C1.2"))
+                return #"{"titles":["单机记录","并机未知"],"summary":[{"kind":"观点","text":"单机功耗下降。","claims":["C1.1"]}],"insights":[{"title":"范围","kind":"观点","text":"单机功耗下降。","claims":["C1.1"]}]}"#
+            case .crossCheck:
+                return #"{"checks":[{"id":"H1","pass":true,"reason":"忠于正文"},{"id":"H2","pass":true,"reason":"忠于正文"},{"id":"S1","pass":true,"reason":"忠于正文"},{"id":"I1","pass":true,"reason":"忠于正文"}]}"#
+            default: throw ResearchFailure("缺段时不应进入这一步")
             }
         })
-        #expect(report.versions?.current?.items.map(\.id) == ["C1.1","C1.3","C2.1"])
+        // The missing paragraph counts against the total and is listed, not signed.
+        #expect(report.versions?.current?.tally == .init(signed:3,total:4))
+        #expect(report.markdown.contains("（C1.2 段落修复未通过，没有正文）"))
+        #expect(report.versions?.signingComplete == false)
+        #expect(report.versions?.current?.items.map(\.id).filter { $0.hasPrefix("C") } == ["C1.1","C1.3","C2.1"])
         #expect(report.unresolved.contains { $0.hasPrefix("C1.2") })
         #expect(report.versions?.current?.status == .partial)
     }
@@ -181,6 +190,8 @@ import Testing
                 let ids = ["C1.2"].filter { req.context.contains($0+"【") }
                 let cards = ["X1","X2"].filter { req.context.contains("["+$0+"]") }
                 return verdicts(ids,cards,open:["C1.2 X1","C1.2 X2"])
+            // Two of three passed, so the lead is attempted; an unusable one signs nothing.
+            case .summary: throw ResearchFailure(invalidResponse:"导读缺项")
             default: throw ResearchFailure("不应进入签发")
             }
         })
