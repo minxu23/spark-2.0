@@ -40,9 +40,10 @@ import WebKit
             let result = try await Clipper.captureForMac(url, load: load, large: large, capture: capture, look: look)
             return .init(page: result.page, isPaper: result.isPaper, pdf: result.pdf.map { .init(data: $0, ext: "pdf") })
         } catch let failure as CapturePolicy.Blocked {
-            throw LibraryWriter.Failure("未能读取正文。" + failure.localizedDescription)
+            throw LibraryWriter.Failure("未能读取正文。" + failure.localizedDescription,
+                                        isTransient: failure.status.map { $0 == 429 || $0 >= 500 } ?? false)
         } catch let failure as CapturePolicy.HTTPFailure {
-            throw LibraryWriter.Failure(failure.localizedDescription)
+            throw LibraryWriter.Failure(failure.localizedDescription, isTransient: failure.status >= 500)
         } catch let failure as CaptureFailure {
             throw LibraryWriter.Failure(failure.localizedDescription)
         }

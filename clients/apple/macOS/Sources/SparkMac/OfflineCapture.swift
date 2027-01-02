@@ -252,6 +252,9 @@ enum OfflineCapture {
        let place = reply.value(forHTTPHeaderField: "Location").flatMap({ URL(string: $0, relativeTo: url)?.absoluteURL }) {
       throw MediaMoved(url: place)
     }
+    if let status = (response as? HTTPURLResponse)?.statusCode, status == 429 || status >= 500 {
+      throw LibraryWriter.Failure("下载地址暂时不可用（HTTP \(status)）。", isTransient: true)
+    }
     guard (response as? HTTPURLResponse)?.statusCode == 200,
       response.expectedContentLength <= limit,
       let mime = response.mimeType.map(LibraryAsset.commonType), mime.hasPrefix(type),

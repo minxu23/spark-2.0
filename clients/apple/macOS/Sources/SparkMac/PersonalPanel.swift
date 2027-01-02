@@ -36,6 +36,7 @@ struct PersonalPanel: View {
                 if let request = share.request { card(request) }
                 if share.phase == .on { android; pairing }
                 if !share.active.isEmpty { devices }
+                if let batches = share.batches, batches.ledger.tasks.contains(where: { !$0.isOver }) { queue(batches) }
                 Text("Spark 开着才会同步，关掉窗口不影响。Mac 睡眠时手机连不上，醒来后会自己接着做。保险箱里的内容不会同步。订阅默认不同步，要同步时在手机的「我的 Mac」里打开。")
                     .font(.callout).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             }
@@ -53,6 +54,27 @@ struct PersonalPanel: View {
         .confirmationDialog("手机和平板上也删除这 \(share.tally.held) 篇？", isPresented: $deleting) {
             Button("也删除", role: .destructive) { share.confirmDeletions() }
         } message: { Text("它们会移到手机和平板的废纸篓，可以恢复。") }
+    }
+
+    /// What the devices handed over and is not finished, each with a way to stop it.
+    private func queue(_ batches: PersonalBatches) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("设备交来的批量任务").font(.headline)
+            ForEach(batches.ledger.tasks.filter { !$0.isOver }, id: \.submit.request) { task in
+                let progress = task.progress, device = share.active.first { $0.id == task.device }?.label ?? "已移除的设备"
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(device) · \(task.submit.items.count) 项 · \(task.submit.action == .process ? "收录并整理" : "收录")")
+                        Text("完成 \(progress.done)，未完成 \(progress.failed)，还剩 \(progress.waiting)" + (task.isHeld ? "，已暂停" : ""))
+                            .font(.callout).foregroundStyle(Theme.muted)
+                        if let note = task.note { Text(note).font(.callout).foregroundStyle(Theme.gold).fixedSize(horizontal: false, vertical: true) }
+                    }
+                    Spacer()
+                    Button("停止") { batches.cancel([task.submit.request]) }
+                }
+            }
+        }
+        .accessibilityIdentifier("profile.personal.batches")
     }
 
     private func warning(_ text: String) -> some View {

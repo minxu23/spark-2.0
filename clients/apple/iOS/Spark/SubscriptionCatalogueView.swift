@@ -18,6 +18,7 @@ struct SubscriptionCatalogueView: View {
     /// The articles that a summary was asked for.
     @State private var wanted: [String]?
     @State private var retry = 0
+    @State private var handoff: BatchRequest?
 
     private var feed: Feed? { subscriptions.feeds.first { $0.id == id } }
 
@@ -57,6 +58,10 @@ struct SubscriptionCatalogueView: View {
         .navigationTitle(feed?.title ?? t("全部内容", "Everything"))
         .navigationBarTitleDisplayMode(.inline)
         .modifier(SummaryQuestion(wanted: $wanted))
+        .batchHandoff($handoff) { said in
+            message = said
+            selected = []
+        }
         .task(id: retry) {
             // Coming back to this page keeps the list and what was chosen.
             guard catalogue == nil else { return }
@@ -134,6 +139,12 @@ struct SubscriptionCatalogueView: View {
     private func collect(thenProcess: Bool) {
         guard !collecting, let connection = session.local, session.current === connection else { return }
         let picks = chosen
+        // Asked before anything is collected: a large batch is not done here at all.
+        if BatchLimit.isLarge(picks.count, on: batchDevice) {
+            let found = subscriptions.batchItems(picks, of: id)
+            handoff = BatchRequest(items: found.items, action: thenProcess ? .process : .collect, unable: found.unable)
+            return
+        }
         collecting = true
         message = nil
         Task {

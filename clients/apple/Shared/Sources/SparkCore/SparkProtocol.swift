@@ -74,6 +74,8 @@ public struct Capabilities: Codable, Sendable, Equatable {
     public let remaining: Int
     public let reading: Bool?
     public let taskExecution: Bool?
+    /// True where each member chooses and pays for their own model.
+    public let articleEdition: Bool?
     public let episodeTerms: EpisodeTerms?
     public let subscriptionSources: Bool?
     public let subscriptionAutomation: Bool?
