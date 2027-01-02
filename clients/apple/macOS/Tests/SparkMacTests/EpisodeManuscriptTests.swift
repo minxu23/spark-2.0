@@ -11,11 +11,11 @@ struct EpisodeManuscriptTests {
     static func answer(_ prompt:String) -> String {
         if prompt.contains("标注每一段发言") { return "1: Alex" }
         if prompt.contains("TLDR:") { return "TLDR: 芯片供应增加\n嘉宾: Alex\n话题: 芯片, 成本\n\n## 本期要点\n- 供应持续增加" }
-        if prompt.contains("你是专业译者") { return "[1] **Alex**：我们供应芯片。成本在下降。" }
+        if prompt.contains("你是专业译者") { return "[1] ## 供应\n[2] **Alex**：我们供应芯片。成本在下降。" }
         return "## Supply\n\n**Alex**: We supply chips. Costs are falling."
     }
 
-    private func episode(_ text:String = body) async throws -> (LibraryLocation,LocalLibrary,String,String) {
+    private func episode(_ text:String = body) async throws -> (LibraryLocation,SparkMac.LocalLibrary,String,String) {
         let loc = try LibraryLocation(WorkflowTests().root())
         let path = "Spark/播客/test.md"
         let attachment = try EpisodeTranscript(OfflineCapture.Asset(data:Data(Self.captions.utf8),ext:"vtt",episodeTranscript:true))
@@ -24,7 +24,7 @@ struct EpisodeManuscriptTests {
         let file = loc.folder.appendingPathComponent("Spark/播客/" + attachment.link)
         try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
         try Data(Self.captions.utf8).write(to:file)
-        return (loc,try await LocalLibrary.load(LocalLibrary.scan(loc)),path,original)
+        return (loc,try await SparkMac.LocalLibrary.load(SparkMac.LocalLibrary.scan(loc)),path,original)
     }
 
     @Test func speakersSummaryAndEditedManuscript() async throws {

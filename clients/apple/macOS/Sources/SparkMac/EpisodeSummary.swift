@@ -24,7 +24,7 @@ extension EpisodeWriter {
         translationRoot:URL? = nil, approvedCloud:ModelConnection? = nil,
         podcastPrompt:(@Sendable (String,String) async throws -> String)? = nil,
         manuscriptAsk: EpisodeEdition.Ask? = nil,
-        checkPodcastWrite: @MainActor @Sendable () throws -> Void = {},
+        checkPodcastWrite: @escaping @MainActor @Sendable () throws -> Void = {},
         generate:@Sendable (EpisodeNotes,String,@MainActor @Sendable (String)->Void) async throws -> String? = {
             try await $0.localSummary(model:$1,progress:$2)
         }) async throws {
