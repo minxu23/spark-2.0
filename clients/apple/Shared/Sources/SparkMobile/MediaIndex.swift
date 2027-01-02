@@ -81,9 +81,11 @@ public enum MediaIndex {
         var seen = Set<ShelfItem.Key>()
         let parts = items.compactMap { item -> Gatherings.Piece? in
             guard item.category == kind.rawValue, seen.insert(item.key).inserted else { return nil }
+            // Of the summaries a service wrote, the one of a theme is not the one of the whole programme or meeting.
+            let theme = item.overview == true && item.title != item.source && !item.title.hasPrefix("大会总结")
             return Gatherings.Piece(item: item, seconds: item.seconds ?? 0, published: item.published, updated: item.updated,
-                                    track: item.track, number: item.number,
-                                    isSummary: Gatherings.remoteSummary(item))
+                                    track: item.track, number: item.number, role: theme ? MeetingRole.theme.rawValue : nil,
+                                    isSummary: !theme && Gatherings.remoteSummary(item))
         }
         return Gatherings.make(parts, category: kind.rawValue)
     }

@@ -133,6 +133,7 @@ public enum Gatherings {
     }
 
     public static func remoteSummary(_ item: ShelfItem) -> Bool {
+        if item.overview == true { return true }
         guard let category = item.category, category == "播客" || category == "会议" else { return false }
         return remoteSummary(title: item.title, source: item.source ?? "", category: category,
                              seconds: item.seconds, number: item.number, track: item.track, link: item.link)
