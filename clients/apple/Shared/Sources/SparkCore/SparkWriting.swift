@@ -71,7 +71,7 @@ public actor WritingClient {
     }
 
     /// Research on the service. The same task is started once, however often it is sent.
-    public func startResearch(_ task: ResearchTask) async throws -> ResearchProgress { try await call(.begin, task.payload()) }
+    public func startResearch(_ task: ResearchTask, model: CloudResearchCapability.Model?) async throws -> ResearchProgress { try await call(.begin, task.payload(model)) }
     public func stopResearch(_ id: UUID) async throws -> ResearchProgress { try await call(.end, ["id": id.uuidString]) }
 
     /// Stores a new private document. The same request with the same content is stored once, however often it is sent.

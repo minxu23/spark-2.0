@@ -238,6 +238,21 @@ class Research(Shelf):
         self.space.research["daily"] = DOLLAR // 100
         self.refused("daily_limit", self.alice, "research_prepare", materials=["a"], question="问")
 
+    def test_a_start_names_the_model_and_a_known_task_is_always_found(self):
+        said = self.call(self.alice, "research_prepare", materials=["a"], question="问")
+        task = self.task()
+        self.refused("research_model", self.alice, "research_start", task=task, model=dict(said["model"], name="other/model"))
+        self.refused("invalid_request", self.alice, "research_start", task=task, model="m")
+        first = self.call(self.alice, "research_start", task=task, model=said["model"])
+        self.space.research = None
+        self.assertEqual(self.call(self.alice, "research_start", task=task, model=said["model"]), first)
+        self.refused("research_disabled", self.alice, "research_start", task=self.task())
+
+    def test_paragraphs_that_are_all_too_long_are_counted(self):
+        self.put(self.alice, "wall", "字" * 13_000)
+        said = self.call(self.alice, "research_prepare", materials=["wall"], question="问")
+        self.assertEqual((said["materials"][0]["usable"], said["most"], said["skipped"]), (True, 0, 1))
+
     def test_the_entrance_says_why_it_is_closed(self):
         contract = json.loads((FORMATS / "research-task.json").read_text())["entry"]
 

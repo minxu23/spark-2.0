@@ -36,7 +36,9 @@ import Testing
     private actor Service: CloudResearchService {
         var version = 2, reason = "", most: Int64 = 420_000, revision = "r1"
         var loses = false, refuses: ReadingProblem?
-        private(set) var started = [UUID: ResearchTask](), sent = [ResearchTask]()
+        private(set) var started = [UUID: ResearchTask](), sent = [ResearchTask](), models = [String?]()
+        /// Runs while the list is on its way.
+        var during: (@Sendable () async -> Void)?
         func set(_ change: @Sendable (isolated Service) -> Void) { change(self) }
 
         private func made<T: Decodable>(_ value: [String: Any]) throws -> T { try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: value)) }
@@ -44,8 +46,10 @@ import Testing
             try made(["workspace": "s", "member": "m", "service": "cloud", "research": version == 0 ? NSNull() :
                 ["version": version, "topic": reason.isEmpty, "tracking": ["", "model", "price"].contains(reason), "reason": reason, "trackingModel": "", "daily": 3_000_000, "materials": 50] as [String: Any]])
         }
-        func researchTasks() throws -> [CloudResearchTask] {
-            try started.values.map { try made(["task": $0.id.uuidString, "number": 1, "state": "waiting", "done": 0, "all": 0, "spent": 0, "at": 1,
+        func researchTasks() async throws -> [CloudResearchTask] {
+            let started = started
+            if let during { self.during = nil; await during() }
+            return try started.values.map { try made(["task": $0.id.uuidString, "number": 1, "state": "waiting", "done": 0, "all": 0, "spent": 0, "at": 1,
                                                 "kind": $0.kind.rawValue, "question": $0.question, "materials": $0.scope.materials.count, "limit": $0.consent?.limit ?? 0]) }
         }
         func prepareResearch(_ materials: [String], question: String) throws -> CloudResearchOffer {
@@ -53,8 +57,9 @@ import Testing
             return try made(["materials": materials.map { ["material": $0, "revision": revision, "usable": $0 != "shared"] as [String: Any] }, "most": most, "parts": 2,
                              "skipped": 0, "left": 3_000_000, "model": ["provider": "openrouter", "name": "m"]])
         }
-        func startResearch(_ task: ResearchTask) throws -> ResearchProgress {
+        func startResearch(_ task: ResearchTask, model: CloudResearchCapability.Model?) throws -> ResearchProgress {
             sent.append(task)
+            models.append(model?.name)
             if let refuses { throw refuses }
             started[task.id] = task
             if loses { throw ReadingProblem.lost }
@@ -120,6 +125,7 @@ import Testing
         #expect(await model.start())
         #expect(model.uncertain == nil)
         #expect(Set(await service.sent.map(\.id)).count == 1)
+        #expect(await service.models == ["m", "m", "m"])
         #expect(await service.started.count == 1)
     }
 
@@ -166,6 +172,18 @@ import Testing
             await model.load()
             #expect(!model.canBegin && model.entry?.words != nil && model.problem == nil)
         }
+    }
+
+    @Test func aListThatIsOnItsWayHidesNothing() async throws {
+        let service = Service(), model = await ready(service)
+        await model.prepare()
+        await service.set { $0.during = { _ = await model.start() } }
+        await model.load()
+        #expect(model.tasks?.count == 1)
+        let task = try #require(model.tasks?.first)
+        await service.set { $0.during = { await model.stop(task) } }
+        await model.load()
+        #expect(model.tasks?.first?.words == "已停止")
     }
 
     @Test func stoppingShowsAtOnce() async throws {

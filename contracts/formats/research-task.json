@@ -1,5 +1,5 @@
 {
-  "about": "研究任务、资料范围、成员权限、进度的格式。Mac、Team 和 Cloud 共用。金额单位是百万分之一美元。云端的入口、发起前的核对和任务列表也在这里。",
+  "about": "研究任务、资料范围、成员权限、进度的格式。Mac、Team 和 Cloud 共用。金额单位是百万分之一美元。云端的入口、发起前的核对和任务列表也在这里。发起时在 task 旁边带上成员看到的 model（provider 和 name），和服务上当前选的不同就拒绝，原因是 research_model。",
   "kinds": [
     "topic",
     "tracking"

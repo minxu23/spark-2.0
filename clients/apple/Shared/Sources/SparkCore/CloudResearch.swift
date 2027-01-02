@@ -179,7 +179,8 @@ public protocol CloudResearchService: Sendable {
     func researchTasks() async throws -> [CloudResearchTask]
     func prepareResearch(_ materials: [String], question: String) async throws -> CloudResearchOffer
     /// The same task may be sent again after a lost answer. The service starts it once.
-    func startResearch(_ task: ResearchTask) async throws -> ResearchProgress
+    /// `model` is the one that the person saw. The service refuses when another was chosen since.
+    func startResearch(_ task: ResearchTask, model: CloudResearchCapability.Model?) async throws -> ResearchProgress
     func stopResearch(_ id: UUID) async throws -> ResearchProgress
     func researchFindings(_ id: UUID, after: Int) async throws -> CloudResearchFindings
     /// The person's own articles there.
@@ -213,6 +214,8 @@ public protocol CloudResearchService: Sendable {
     public private(set) var note: String?
     /// The answer to a start was lost. Until the service answers again only the same task may be sent.
     public private(set) var uncertain: ResearchTask?
+    @ObservationIgnored private var agreed: CloudResearchCapability.Model?
+    @ObservationIgnored private var again = false
 
     @ObservationIgnored private var round = 0
     @ObservationIgnored private let now: @Sendable () -> Date
@@ -232,18 +235,35 @@ public protocol CloudResearchService: Sendable {
     // MARK: The list
 
     public func load() async {
-        guard !loading else { return }
+        // What was asked before a start or a stop may not know of it yet, so it is asked once more.
+        guard !loading else { again = true; return }
         loading = true
         defer { loading = false }
+        repeat {
+            again = false
+            await read()
+        } while again && !Task.isCancelled
+    }
+
+    private func read() async {
         do {
             let state = try await service.researchState()
             self.state = state
             // Someone who chose a topic before may not start one any more.
             if CloudResearchEntry(state.research) != .ready, canTrack, uncertain == nil, !busy { kind = .tracking }
-            if ![.old, .role, .account].contains(CloudResearchEntry(state.research)) { tasks = try await service.researchTasks() }
+            if ![.old, .role, .account].contains(CloudResearchEntry(state.research)) { take(try await service.researchTasks()) }
             problem = nil
         } catch is CancellationError {
         } catch { problem = Self.words(error) }
+    }
+
+    private func take(_ listed: [CloudResearchTask]) {
+        let known = Dictionary((tasks ?? []).map { ($0.id, $0.progress) }) { $1 }
+        tasks = listed.map { row in
+            var row = row
+            if let earlier = known[row.id] { row.take(earlier) }
+            return row
+        }
     }
 
     public func stop(_ task: CloudResearchTask) async {
@@ -318,21 +338,21 @@ public protocol CloudResearchService: Sendable {
             let found = try await service.prepareResearch(picked.map(\.materialName), question: asked)
             guard mine == round else { return }
             offer = found
-            if !found.canStart { note = "所选资料都不能用于研究。可以用的是你自己的文章和节目，不包括别人共享的。" }
+            if !found.canStart { note = Self.useless(found) }
         } catch is CancellationError {
         } catch { if mine == round { note = Self.words(error) } }
     }
 
     /// The person agreed to what is shown. True once the service has it.
     public func start() async -> Bool {
-        if let uncertain { return await send(uncertain) }
+        if let uncertain { return await send(uncertain, agreed) }
         guard canPrepare, let state, let place = ResearchTask.Place(rawValue: state.service) else { return false }
         let until = Int64(now().timeIntervalSince1970) + (kind == .topic ? Self.consentDays : Self.trackingDays) * 86_400
         func task(_ materials: [MaterialResult.Source], _ consent: ResearchTask.Consent) -> ResearchTask {
             ResearchTask(id: UUID(), kind: kind, question: kind == .topic ? asked : names.joined(separator: "\n"), place: place,
                          scope: .init(space: state.workspace, member: state.member, materials: materials), consent: consent)
         }
-        if kind == .tracking { return await send(task([], .init(usesCloudModel: false, limit: 0, until: until))) }
+        if kind == .tracking { return await send(task([], .init(usesCloudModel: false, limit: 0, until: until)), nil) }
         guard let shown = offer, shown.canStart else { return false }
         busy = true
         let mine = round
@@ -343,7 +363,7 @@ public protocol CloudResearchService: Sendable {
             guard mine == round else { return false }
             guard current.asks(theSameAs: shown) else {
                 offer = current
-                note = current.canStart ? "资料、模型或费用刚刚有变化，请按下面的新内容再确认一次。" : "所选资料现在都不能用于研究。"
+                note = current.canStart ? "资料、模型或费用刚刚有变化，请按下面的新内容再确认一次。" : Self.useless(current)
                 return false
             }
         } catch {
@@ -351,24 +371,25 @@ public protocol CloudResearchService: Sendable {
             if mine == round { note = Self.words(error) }
             return false
         }
-        return await send(task(shown.usable, .init(usesCloudModel: true, limit: shown.most, until: until)))
+        return await send(task(shown.usable, .init(usesCloudModel: true, limit: shown.most, until: until)), shown.model)
     }
 
-    private func send(_ task: ResearchTask) async -> Bool {
+    private func send(_ task: ResearchTask, _ model: CloudResearchCapability.Model?) async -> Bool {
         guard !busy else { return false }
         (busy, note) = (true, nil)
         defer { busy = false }
         do {
-            _ = try await service.startResearch(task)
+            _ = try await service.startResearch(task, model: model)
         } catch {
             switch error as? ReadingProblem {
             // The service looked at the task and did not take it. A known task is answered before any of this.
             case .refused(_, let reason?)? where reason.hasPrefix("research_") || ["model_unavailable", "price_unknown"].contains(reason):
-                (uncertain, note) = (nil, Self.words(error))
+                // What was shown is no longer what would happen.
+                (uncertain, offer, note) = (nil, nil, Self.words(error))
             case .unreachable?, .certificate?, .expired?: note = Self.words(error)
             case .refused(let status, _)? where status < 500: note = Self.words(error)
             default:
-                uncertain = task
+                (uncertain, agreed) = (task, model)
                 note = "没有收到答复，不知道有没有开始。再试一次不会重复发起，也不会重复花钱。"
             }
             return false
@@ -380,6 +401,11 @@ public protocol CloudResearchService: Sendable {
     }
 
     // MARK: Words
+
+    private static func useless(_ offer: CloudResearchOffer) -> String {
+        offer.usable.isEmpty ? "所选资料都不能用于研究。可以用的是你自己的文章和节目，不包括别人共享的。"
+            : "所选资料里没有可用的段落。单个段落超过1.2万字时用不上，请先给原文分段。"
+    }
 
     /// Rounded up, so that it is never less than what may be spent.
     public static func dollars(_ amount: Int64) -> String {
@@ -400,6 +426,7 @@ public protocol CloudResearchService: Sendable {
         case .refused(_, "daily_limit"): "每天的费用上限不够做这项研究。请换一个便宜些的模型，或请管理员调高上限。"
         case .refused(_, "research_full"): "进行中的研究已经有20项，请先停止一些再发起。"
         case .refused(_, "research_material"): "有资料刚刚改过或已移除，请重新核对。"
+        case .refused(_, "research_model"): "你在服务上选的模型刚刚换过，这次没有开始。请重新核对费用。"
         case .refused(_, "research_consent"): "这次同意已过期，请重新核对后再发起。"
         case .refused(_, "research_stranger"): "账号或空间已变化，请重新打开这个页面。"
         case .refused(_, "storage_limit"): "你的存储空间已满，请联系管理员提高上限。"
@@ -420,7 +447,7 @@ public struct PairedResearch: CloudResearchService {
     public func researchState() async throws -> CloudResearchState { try await reader.researchState() }
     public func researchTasks() async throws -> [CloudResearchTask] { try await reader.researchTasks() }
     public func prepareResearch(_ materials: [String], question: String) async throws -> CloudResearchOffer { try await reader.prepareResearch(materials, question: question) }
-    public func startResearch(_ task: ResearchTask) async throws -> ResearchProgress { try await writer.startResearch(task) }
+    public func startResearch(_ task: ResearchTask, model: CloudResearchCapability.Model?) async throws -> ResearchProgress { try await writer.startResearch(task, model: model) }
     public func stopResearch(_ id: UUID) async throws -> ResearchProgress { try await writer.stopResearch(id) }
     public func researchFindings(_ id: UUID, after: Int) async throws -> CloudResearchFindings { try await reader.researchFindings(id, after: after) }
     public func researchShelf(query: String, after: String) async throws -> ShelfPage { try await reader.shelf(query: query, after: after, filter: ShelfFilter(owned: .mine)) }
@@ -435,7 +462,9 @@ public extension ShelfItem {
 
 public extension ResearchTask {
     /// As the service takes it.
-    func payload() throws -> [String: Any] {
-        ["task": try JSONSerialization.jsonObject(with: JSONEncoder().encode(self))]
+    func payload(_ model: CloudResearchCapability.Model?) throws -> [String: Any] {
+        var payload = ["task": try JSONSerialization.jsonObject(with: JSONEncoder().encode(self))]
+        if let model { payload["model"] = ["provider": model.provider, "name": model.name] }
+        return payload
     }
 }

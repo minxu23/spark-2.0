@@ -33,7 +33,7 @@ struct ConnectedResearch: CloudResearchService {
     func prepareResearch(_ materials: [String], question: String) async throws -> CloudResearchOffer {
         try await ask("research_prepare", ["materials": materials, "question": question])
     }
-    func startResearch(_ task: ResearchTask) async throws -> ResearchProgress { try await ask("research_start", task.payload()) }
+    func startResearch(_ task: ResearchTask, model: CloudResearchCapability.Model?) async throws -> ResearchProgress { try await ask("research_start", task.payload(model)) }
     func stopResearch(_ id: UUID) async throws -> ResearchProgress { try await ask("research_stop", ["id": id.uuidString]) }
     func researchFindings(_ id: UUID, after: Int) async throws -> CloudResearchFindings {
         try await ask("research_findings", ["id": id.uuidString, "after": after])
@@ -174,7 +174,7 @@ private struct CloudResearchSheet: View {
                         Text("定期跟踪").tag(ResearchTask.Kind.tracking)
                     }.pickerStyle(.segmented).secondaryPicker().labelsHidden().fixedSize()
                 }
-                TextField(model.kind == .topic ? "想弄清什么问题？" : "要跟踪的名称，每行一个", text: $model.question, axis: .vertical).lineLimit(2...6).textFieldStyle(.roundedBorder)
+                TextField(model.kind == .topic ? "想弄清什么问题？" : "要跟踪的名称，用顿号或逗号隔开", text: $model.question, axis: .vertical).lineLimit(2...6).textFieldStyle(.roundedBorder)
                 Text(about).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if model.kind == .topic { materials }
             }.disabled(model.busy || model.uncertain != nil)
@@ -183,7 +183,8 @@ private struct CloudResearchSheet: View {
             HStack {
                 Spacer()
                 if model.busy { ProgressView().controlSize(.small) }
-                Button(action) { act() }.keyboardShortcut(.defaultAction).disabled(model.uncertain == nil && !model.canPrepare || model.busy)
+                // No default button: Return in one of the fields must not start anything.
+                Button(action) { act() }.buttonStyle(.borderedProminent).disabled(model.uncertain == nil && !model.canPrepare || model.busy)
                     .accessibilityIdentifier("research.cloud.start")
             }
         }

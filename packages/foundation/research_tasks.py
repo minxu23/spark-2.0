@@ -114,8 +114,9 @@ def _view(row):
 
 def _check(data):
     """The task in the form of the contract, and nothing beside it."""
-    require(set(data) == {"task"} and type(data["task"]) is dict)
-    task = data["task"]
+    require({"task"} <= set(data) <= {"task", "model"} and type(data["task"]) is dict)
+    task, model = data["task"], data.get("model")
+    require(model is None or type(model) is dict and set(model) == {"provider", "name"} and all(type(one) is str for one in model.values()))
     require({"id", "kind", "question", "place", "scope"} <= set(task) <= {"id", "kind", "question", "place", "scope", "consent"})
     require(re.fullmatch(r"[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}", string(task, "id", 36)))
     require(task["kind"] in KINDS)
@@ -167,10 +168,8 @@ def _ready(space, db, me, data, now):
     usable = [dict(material=one["material"], revision=one["revision"]) for one in items if one["usable"]]
     most = parts = skipped = 0
     if usable:
-        try:
-            steps, skipped = _plan(db, dict(member=me), dict(scope=dict(materials=usable)), now)
-        except Refused:
-            steps = []  # None of them has a paragraph that fits into a request.
+        # Without steps none of them has a paragraph that fits into a request, and `skipped` says so.
+        steps, skipped = _plan(db, dict(member=me), dict(scope=dict(materials=usable)), now)
         flat = [one for part in steps for one in part]
         if flat:
             # The report quotes at most so many paragraphs and characters of all of them.
@@ -203,6 +202,8 @@ def _start(space, db, me, data, now):
         # The same once more, after a lost answer.
         require(known["task"] == written, 409, "request_changed")
         return _view(known)
+    # After the lookup, so that nobody who asks again hears that nothing was started.
+    require(space.research, 503, "research_disabled")
     found = materials.library(db, me, now)
     reason = refusal(db, space.mode, me, task, now, found)
     require(reason is None, 403, "research_" + (reason or ""))
@@ -214,6 +215,8 @@ def _start(space, db, me, data, now):
         choice = chosen(space, db, me)
         require(choice, 409, "model_unavailable")
         require(price_of(space, choice), 409, "price_unknown")
+        # The member agreed to the model that was shown, and may have chosen another one since.
+        require(data.get("model") in (None, dict(provider=choice["provider"], name=choice["model"])), 409, "research_model")
         model = fingerprint(name(choice))
     else:
         materials.update(db, me, now, found)
@@ -239,7 +242,6 @@ def call(space, db, op, user, data, now):
         return _ready(space, db, me, data, now)
     if op == "research_start":
         # A paired phone may start one as well. It names material and a limit, and neither sees nor changes the key.
-        require(space.research, 503, "research_disabled")
         return _start(space, db, me, data, now)
     if op == "research_list":
         require(not data)
@@ -336,9 +338,7 @@ def _plan(db, row, task, now):
             room -= len(paragraph)
             steps[-1].append(dict(kind=found["kind"], id=found["id"], rev=found["rev"], section=found["section"], paragraph=index,
                                   quote=paragraph, title=found["title"]))
-    if not steps[0]:
-        raise Refused("material")
-    return steps, skipped
+    return (steps if steps[0] else []), skipped
 
 
 def _next(space, now):
@@ -377,6 +377,8 @@ def _prepare(space, db, row, task, now):
     require(price, 409, "price_unknown")
     require(not storage.full(db, row["member"]), 413, "storage_limit")
     (steps, skipped), step = _plan(db, row, task, now), row["done"]
+    if not steps:
+        raise Refused("material")
     if step < len(steps):
         sources, kind = steps[step], "research"
     else:
