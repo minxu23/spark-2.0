@@ -304,6 +304,8 @@ struct CatalogShelf: View {
                 Button { timeline.picker = true } label: {
                     HStack(spacing: 3) {
                         Text(verbatim: monthTitle).font(.system(size: 13, weight: .semibold).width(.condensed)).monospacedDigit()
+                            // Chinese typesetting adds its own gap between digits and 年, 月; the glyphs stay the same without it.
+                            .typesettingLanguage(.init(identifier: "en"))
                         Image(systemName: "chevron.down").font(.caption2)
                     }
                     .fixedSize().foregroundStyle(Color.tone(.accent))
