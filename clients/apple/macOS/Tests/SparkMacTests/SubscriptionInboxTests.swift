@@ -171,6 +171,29 @@ import enum SparkMobile.YouTubeList
         #expect(jobs.subscriptions.map(\.skipShorts)==[chosen])
     }
 
+    @Test func theCountPassesWhatTheLibraryHasAlready() async throws {
+        let loc=try LibraryLocation(WorkflowTests().root())
+        let base=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let entries=(1...2).map { n in
+            let id=String(format:"V%010d",n)
+            return FeedParser.Entry(title:"节目\(n)",link:"https://youtu.be/"+id,key:"yt:video:"+id,duration:"600")
+        }
+        let rows=try VideoRefresh(feed:feed,entries:entries,previous:[],library:base,index:EpisodeIndex(base)).rows
+        // The first one chosen is saved meanwhile.
+        #expect(try LocalTasks.store(feed,library:base,entries:[try #require(entries.first{$0.videoID==rows[0].video})])==1)
+        let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let ws=Workspace(local:lib,defaults:try #require(UserDefaults(suiteName:testSuite("count."+UUID().uuidString))))
+        let jobs=try #require(ws.jobs)
+        jobs.subscriptions=[feed]
+        jobs.presentedFeeds=[feed.id]
+        jobs.results[feed.id]=rows
+        let seen=ProgressLog()
+        seen.watch(jobs)
+        jobs.collect(Set(rows.map(\.id)),mode:.link,workspace:ws)
+        await jobs.task?.value
+        #expect(seen.lines.filter{$0.hasPrefix("正在收录")}.map{String($0.prefix { $0 != "　" })}==["正在收录 2 / 2"])
+    }
+
     @Test func shortVideosSkipOrIncludeLocalExtractWithoutModel() async throws {
         let loc=try LibraryLocation(WorkflowTests().root())
         let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
@@ -310,5 +333,18 @@ extension SubscriptionInboxTests {
         // What only a look at the whole of a channel lists is never new.
         let channel=try check(try await Self.entries(5,grows:false),first)
         #expect(channel.filter{$0.extra==true}.allSatisfy{$0.older==true})
+    }
+}
+
+/// Each progress line, read just before it gives way to the next.
+@MainActor private final class ProgressLog {
+    var lines=[String]()
+    func watch(_ jobs:LibraryJobs) {
+        withObservationTracking { _=jobs.importProgress } onChange: { [weak self] in
+            MainActor.assumeIsolated {
+                self?.lines.append(jobs.importProgress)
+                self?.watch(jobs)
+            }
+        }
     }
 }
