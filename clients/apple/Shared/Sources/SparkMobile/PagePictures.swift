@@ -115,6 +115,7 @@ struct PagePictures: Sendable {
             .map { PagePictureSource.key($0) }) : []
         if isNew && skipsAds && !unwanted.isEmpty {
             advertisements.formUnion(found.filter { unwanted.contains(SparkTransport.fingerprint($0.value.original)) }.keys)
+            advertisements.formUnion(references.filter { unwanted.contains(PictureRemoval.plain($0.address)) }.map { PagePictureSource.key($0.address) })
         }
         var used = Set(files.map { $0.name.lowercased() }), number = 0
         var room = min(Self.mostBytes, InboxFolder.maxBytes - files.reduce(0) { $0 + $1.size })

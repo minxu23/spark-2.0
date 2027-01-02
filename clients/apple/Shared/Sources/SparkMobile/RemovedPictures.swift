@@ -27,6 +27,16 @@ public enum RemovedPictures {
         }
     }
 
+    /// The text without the pictures on the web that are not to come in: those of advertising networks,
+    /// and those whose address the person took out before. Nothing is fetched for this.
+    public static func unwelcome(_ text: String, in folder: URL) -> String {
+        let all = PictureRemoval.references(in: text)
+        guard !all.isEmpty else { return text }
+        let known = known(in: folder), networks = AdPictures.places(in: text, of: nil) { _ in nil }
+        let places = all.enumerated().filter { networks.contains($0.element.target) || known.contains(PictureRemoval.plain($0.element.target)) }.map(\.offset)
+        return places.isEmpty ? text : PictureRemoval.removing(at: Set(places), from: text)
+    }
+
     public static func remove(_ digests: [String], in folder: URL) {
         guard !digests.isEmpty else { return }
         lock.withLock { write(own(in: folder).filter { !digests.contains($0) }[...], to: folder.appending(path: own)) }

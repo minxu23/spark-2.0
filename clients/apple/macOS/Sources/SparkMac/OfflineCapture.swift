@@ -278,6 +278,8 @@ enum OfflineCapture {
   static func images(in text: String, origin: URL, path: String, library: LocalLibrary,
                      refresh: MissingPicture.Load = MissingPicture.loadBrandAsset,
                      fetch: PictureFetch = OfflineCapture.download) async throws -> SavedPictures {
+    // One whose address was taken out before is not even fetched.
+    let text = RemovedPictures.unwelcome(text, in: library.location.folder)
     let lines = text.split(separator:"\n", omittingEmptySubsequences:false)
     let weChat = SitePages.articleURL(origin) != nil
     let pictureLimit = weChat ? 64 : 12

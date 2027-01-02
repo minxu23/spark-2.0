@@ -124,6 +124,20 @@ struct MacPictureCompatibilityTests {
         #expect(!saved.text.contains("logo") && saved.missing == 0)
         #expect(saved.text.contains(OfflineCapture.Asset(data: chart, ext: "png").name))
     }
+    @Test func anAddressThatWasTakenOutIsNotFetched() async throws {
+        let root = try WorkflowTests().root()
+        let location = try LibraryLocation(root)
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+        RemovedPictures.add(["https://example.com/logo.png"], in: location.folder)
+        let chart = try Self.makePNG(5)
+        let saved = try await OfflineCapture.images(in: "![](https://example.com/logo.png)\n\n![](https://example.com/chart.png)",
+                                                    origin: URL(string: "https://example.com/a")!, path: "Spark/剪藏/文.md",
+                                                    library: library, fetch: { url, _, _ in
+            #expect(url.lastPathComponent == "chart.png")
+            return OfflineCapture.Asset(data: chart, ext: "png")
+        })
+        #expect(!saved.text.contains("logo") && saved.missing == 0)
+    }
     private nonisolated static func makePNG(_ number: Int) throws -> Data {
         let context = try #require(CGContext(data: nil, width: 50, height: 50, bitsPerComponent: 8,
                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),

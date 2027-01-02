@@ -541,15 +541,7 @@ public actor LocalLibrary {
         return (new.title, new.rev)
     }
 
-    /// The text without the pictures on the web that are not to come in: those of advertising networks,
-    /// and those whose address the person took out before. Nothing is fetched for this.
-    func unwelcome(_ text: String) -> String {
-        let all = PictureRemoval.references(in: text)
-        guard !all.isEmpty else { return text }
-        let known = RemovedPictures.known(in: root), networks = AdPictures.places(in: text, of: nil) { _ in nil }
-        let places = all.enumerated().filter { networks.contains($0.element.target) || known.contains(PictureRemoval.plain($0.element.target)) }.map(\.offset)
-        return places.isEmpty ? text : PictureRemoval.removing(at: Set(places), from: text)
-    }
+    func unwelcome(_ text: String) -> String { RemovedPictures.unwelcome(text, in: root) }
 
     /// The text without the pictures of these files.
     static func without(_ names: Set<String>, _ text: String) -> String {
