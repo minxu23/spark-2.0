@@ -44,6 +44,34 @@ extension PersonalShareTests {
     }
 }
 
+extension PersonalShareTests {
+    // A link that was shared with a few words: the Mac has the episode, and the words are nowhere but on the phone.
+    @Test(arguments: ["", "下次讲给同事听。"]) func wordsBesideASharedLinkAreNotThrownAway(_ remark: String) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("播客/合成节目/一.md", "---\nspark_id: 11111111-1111-1111-1111-111111111111\ntitle: \"电脑上的题目\"\nkind: \"播客\"\nurl: \"https://www.youtube.com/watch?v=aaaaaaaaaaa\"\n---\n\n## 小结\n\n节目开头讲电网。\n\n## 整理稿\n\n整理好的很多内容。\n")
+        let location = try LibraryLocation(folder), phone = root.appendingPathComponent("Phone")
+        let defaults = try #require(UserDefaults(suiteName: testSuite("episode-word-" + UUID().uuidString)))
+        let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: defaults, port: 0, load: Self.offline)
+        defer { share.turnOff() }
+        share.turnOn(location)
+        let session = MobileSession(store: Keeper(), library: SparkMobile.LocalLibrary(phone), mac: Keeper(),
+                                    send: { try await SparkTransport.send($0, $1, $2) }, pause: { _ in try await Task.sleep(for: .milliseconds(50)) })
+        session.openLibrary()
+        try await pair(share, session)
+        let sync = try #require(session.mac), library = try #require(session.library)
+        var item = InboxItem(title: "手机上的题目", address: "https://youtu.be/aaaaaaaaaaa", remark: remark)
+        item.markEpisode(source: "合成节目", learning: false)
+        let own = try await library.collect(item, files: [])
+        for _ in 0..<4 { await settle(sync) }
+        let all = try await library.all().filter { !$0.archived }
+        #expect(all.contains { $0.id == own } == !remark.isEmpty)
+        if !remark.isEmpty {
+            let kept = try #require(all.first { $0.id == own })
+            #expect(try await library.text(kept).contains(remark))
+        }
+    }
+}
+
 /// The connection breaks once, when the marks are on their way.
 private actor Line {
     private var broken = false
