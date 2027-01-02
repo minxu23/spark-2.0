@@ -74,6 +74,9 @@ extension ShelfPage {
         }
         .sheet(isPresented: $podcastFilters) { ShelfFilters(ws: ws) }
         .sheet(isPresented: $podcastBackfill) { PodcastChapterBackfill(workspace: ws) }
+        .sheet(item: $showWriting) { request in
+            if let jobs = ws.jobs { ShowSummarySheet(workspace: ws, jobs: jobs, folder: request.folder, roundup: request.roundup) }
+        }
     }
 
     private var podcastShowEmpty: some View {
@@ -101,7 +104,8 @@ extension ShelfPage {
                 link("‹　返回") { catalog.back(ws) }
                 Spacer()
                 let folders = Set(episodes.compactMap(\.showFolder))
-                if let summary = ws.articles.first(where: { ws.visibleMedia($0) && $0.isShowSummary && folders.contains($0.showFolder ?? "") }) {
+                if let summary = ws.articles.filter({ ws.visibleMedia($0) && $0.isShowSummary && folders.contains($0.showFolder ?? "") })
+                    .max(by: { ($0.modified ?? .distantPast) < ($1.modified ?? .distantPast) }) {
                     link("阅读节目总结") { ws.open(summary) }
                 }
                 link(catalog.shows.contains(item.showName) ? "取消固定" : "固定节目") { togglePin(item.showName) }
@@ -169,6 +173,12 @@ extension ShelfPage {
             Button("管理固定节目…") { catalog.directory = true }
             if ws.isLocal, ws.jobs != nil {
                 Divider()
+                if !view.source.isEmpty, let folder = currentShowFolder {
+                    Button("生成节目总结…") { showWriting = .init(folder: folder, roundup: false) }
+                        .accessibilityIdentifier("shelf.show.summary")
+                    Button("生成专题汇总…") { showWriting = .init(folder: folder, roundup: true) }
+                        .accessibilityIdentifier("shelf.show.roundup")
+                }
                 Button("补齐章节短标题…") { podcastBackfill = true }
                     .accessibilityIdentifier("shelf.chapterBackfill")
             }
@@ -177,6 +187,12 @@ extension ShelfPage {
                 .frame(width: 28, height: 30).foregroundStyle(prefs.accent)
         }
         .fixedSize().menuStyle(.borderlessButton).menuIndicator(.hidden).help("筛选与更多操作")
+    }
+
+    /// Where the episodes of the programme on the page lie.
+    private var currentShowFolder: String? {
+        let folders = ws.articles.filter { $0.showName == view.source && !$0.isAbout }.compactMap(\.showFolder)
+        return Dictionary(grouping: folders) { $0 }.max { ($0.value.count, $1.key) < ($1.value.count, $0.key) }?.key
     }
 
     private func showPodcastDirectory() {
@@ -257,6 +273,13 @@ extension ShelfPage {
                 Button(catalog.shows.contains(name) ? "取消固定" : "固定节目") { togglePin(name) }
             }
     }
+}
+
+/// The programme whose summary or roundup is to be written.
+struct ShowWritingRequest: Identifiable {
+    let folder: String
+    let roundup: Bool
+    var id: String { folder + (roundup ? "#topics" : "") }
 }
 
 private struct PodcastChapterBackfill: View {

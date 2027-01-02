@@ -28,7 +28,7 @@ extension LocalLibrary {
     /// where the newest of it would, also when it is one alone. Summaries and other pages about them are no news.
     func arrivals(since: Int, limit: Int, folding: Folding = Folding(), _ own: [String: State], _ there: Guests.Snapshot?) throws -> [Arrival] {
         try load()
-        let (lists, states) = lists(own, there), present = lists.present(by: .newest).filter { $0.category != "简报" && !isAbout($0, away: lists.isAway($0.id)) && !($0.category == "播客" && $0.role == MeetingRole.theme.rawValue) }
+        let (lists, states) = lists(own, there), present = lists.present(by: .newest).filter { $0.category != "简报" && !isNoNews($0, away: lists.isAway($0.id)) }
         func batch(_ entry: Entry) -> String? {
             ["会议", "播客"].contains(entry.category) && !entry.source.isEmpty && entry.updated >= since ? entry.category + "\n" + entry.source : nil
         }

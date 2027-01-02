@@ -1439,7 +1439,7 @@ public actor LocalLibrary {
             return switch list {
             case "starred": state.starred
             case "later": state.later
-            case "unread": !state.read
+            case "unread": !state.read && !isNoNews(entry, away: lists.isAway(entry.id))
             case "notes": state.notes > 0
             case "shared": lists.shared.contains(entry.id)
             case "cloud": lists.own(entry.id) != nil
@@ -1503,7 +1503,7 @@ public actor LocalLibrary {
             func adding(_ previous: Tally?) -> Tally {
                 var tally = previous ?? Tally(latest: entry.updated)
                 tally.count += 1
-                if states[entry.id]?.read != true { tally.unread += 1 }
+                if states[entry.id]?.read != true, !isNoNews(entry, away: lists.isAway(entry.id)) { tally.unread += 1 }
                 return tally
             }
             result.byName[entry.source] = adding(result.byName[entry.source])
@@ -1529,7 +1529,7 @@ public actor LocalLibrary {
             guard let name = all.first(where: { $0.1(subject) })?.0 else { return }
             var tally = result[name] ?? Tally(latest: entry.updated)
             tally.count += 1
-            if states[entry.id]?.read != true { tally.unread += 1 }
+            if states[entry.id]?.read != true, !isNoNews(entry, away: lists.isAway(entry.id)) { tally.unread += 1 }
             result[name] = tally
         }
     }
@@ -1543,15 +1543,17 @@ public actor LocalLibrary {
     /// The articles of these sources that were not read yet, the newest first.
     func unread(of sources: Set<String>, _ states: [String: State]) throws -> [String] {
         try load()
-        return present.filter { sources.contains($0.source) && states[$0.id]?.read != true }.map(\.id)
+        return present.filter { sources.contains($0.source) && states[$0.id]?.read != true && !isNoNews($0, away: false) }.map(\.id)
     }
 
     private func facets(_ lists: Joined, _ states: [String: State]) -> [String: Any] {
         let all = lists.present(by: .newest)
+        let quiet = Set(all.filter { isNoNews($0, away: lists.isAway($0.id)) }.map(\.id))
+        func isUnread(_ id: String) -> Bool { states[id]?.read != true && !quiet.contains(id) }
         func counts(_ name: (Entry) -> String) -> [String: (all: Int, unread: Int)] {
             all.reduce(into: [:]) { result, entry in
                 let old = result[name(entry)] ?? (0, 0)
-                result[name(entry)] = (old.all + 1, old.unread + (states[entry.id]?.read == true ? 0 : 1))
+                result[name(entry)] = (old.all + 1, old.unread + (isUnread(entry.id) ? 1 : 0))
             }
         }
         func row(_ name: String, _ count: (all: Int, unread: Int)) -> [String: Any] { ["name": name, "count": count.all, "unread": count.unread] }
@@ -1561,12 +1563,12 @@ public actor LocalLibrary {
                 // Services know fewer categories than others may have used.
                 "categories": (Self.categories + categories.keys.filter { !Self.categories.contains($0) && !$0.isEmpty }.sorted() + [""]).compactMap { name in categories[name].map { row(name, $0) } },
                 "sources": sources.sorted { ($1.value.all, $0.key) < ($0.value.all, $1.key) }.prefix(200).map { row($0.key, $0.value) },
-                "lists": ["starred": count(\.starred), "later": count(\.later), "unread": count { !$0.read }, "notes": count { $0.notes > 0 }, "shared": lists.shared.count]]
+                "lists": ["starred": count(\.starred), "later": count(\.later), "unread": all.count { isUnread($0.id) }, "notes": count { $0.notes > 0 }, "shared": lists.shared.count]]
     }
 
     /// Three that were not read yet. The sources take turns, as on the service.
     private func brief(_ today: Int, _ states: [String: State]) -> [String: Any] {
-        let new = present.filter { $0.updated >= today }, rest = new.filter { !["简报", "报告"].contains($0.category) }
+        let new = present.filter { $0.updated >= today }, rest = new.filter { !["简报", "报告"].contains($0.category) && !isNoNews($0, away: false) }
         let unread = rest.filter { states[$0.id]?.read != true }
         var groups = [String](), byGroup = [String: [Entry]]()
         for entry in unread {
