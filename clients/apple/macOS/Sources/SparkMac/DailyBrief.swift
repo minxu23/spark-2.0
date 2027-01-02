@@ -26,10 +26,14 @@ struct BriefStory {
 }
 
 extension Article {
+    /// The one that a model wrote on the phone. It says more than the excerpts that this Mac puts together.
+    var isWrittenBrief: Bool { kind == "简报" && source == "今日简报" }
+
     var briefDate: Date? {
-        let text = String((documents.first?.markdown ?? sections.first ?? "").prefix(600))
-        for prefix in [text, "# " + title] {
-            if let stamp = prefix.firstMatch(of: #/(?m)^(?:生成时间[：:]|# 信息简报 · ) *(\d{4})(?:年|-)(\d{1,2})(?:月|-)(\d{1,2})日? (\d{2}):(\d{2})/#),
+        let whole = documents.first?.markdown ?? sections.first ?? ""
+        // The phone writes the time below the sources.
+        for prefix in [String(whole.prefix(600)), "# " + title] + (isWrittenBrief ? [String(whole.suffix(400))] : []) {
+            if let stamp = prefix.firstMatch(of: #/(?m)^(?:(?:- )?生成时间[：:]|# 信息简报 · ) *(\d{4})(?:年|-)(\d{1,2})(?:月|-)(\d{1,2})日? (\d{2}):(\d{2})/#),
                let year = Int(stamp.1), let month = Int(stamp.2), let day = Int(stamp.3),
                let hour = Int(stamp.4), let minute = Int(stamp.5) {
                 let calendar = Calendar.current

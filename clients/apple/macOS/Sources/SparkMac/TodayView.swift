@@ -186,7 +186,7 @@ struct TodayDay: Identifiable {
                 guard item.kind == "简报", let date = item.briefDate, date <= now,
                       Calendar.current.isDate(date, inSameDayAs: now) else { return nil }
                 return (item, date)
-            }.max { $0.date < $1.date }?.article
+            }.max { $0.article.isWrittenBrief == $1.article.isWrittenBrief ? $0.date < $1.date : $1.article.isWrittenBrief }?.article
         } else { brief = pool.first { $0.kind == "简报" } }
         briefRead = brief.map { workspace.isRead($0) } ?? false
         let continuation = workspace.shelfContinuation(excluding: brief?.id)

@@ -63,7 +63,8 @@ enum PeriodicReview {
       issue.hasCoverage ? calendar.dateInterval(of:weekly ? .weekOfYear : .day,for:issue.through)?.start : nil
     }
     let items = library.articles.compactMap { article -> (Article, Date)? in
-      guard !folded.contains(article.id), !["简报", "报告"].contains(article.kind),
+      // As on the phone, what was written about a programme or a meeting is no news of the day.
+      guard !folded.contains(article.id), !["简报", "报告"].contains(article.kind), weekly || !article.isAbout,
         let date = BriefScope.arrival(article), date <= cutoff else {return nil}
       let eligible = carryStart.map {date >= $0} ?? previous.map {date > $0.through} ?? (date >= period.start)
       guard eligible, !covered.contains(LibraryWriter.hash(article.id)) else {return nil}

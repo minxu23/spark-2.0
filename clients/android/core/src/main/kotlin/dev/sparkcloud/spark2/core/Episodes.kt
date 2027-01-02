@@ -892,12 +892,12 @@ class Episodes internal constructor(
 
     /** What a brief is asked of, gathered once for all of its attempts. */
     @Serializable
-    private class BriefDraft(val prompt: String, val sources: List<BriefSource>, val accounts: Set<String>, /** So much was new. */ val total: Int)
+    private class BriefDraft(val material: PhoneBrief.Material, val sources: List<BriefSource>, val accounts: Set<String>, /** So much was new. */ val total: Int)
 
     @Serializable
     private class BriefSource(val line: String, /** Null for what lies only on a service. */ val id: String? = null)
 
-    private suspend fun briefDraft(since: Long): BriefDraft {
+    private suspend fun briefDraft(since: Long, id: String, ask: Ask): BriefDraft {
         val local = session.openLibrary() ?: throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CLOSED)
         val interests = local.interests(session.now())
         val states = local.store.freshStates()
@@ -905,13 +905,21 @@ class Episodes internal constructor(
         // What came after it was begun belongs to the next one.
         val end = briefed ?: session.now()
         val news = library.news(since, states, there).filter { it.moment <= end }
-        val items = withContext(session.background) { PhoneBrief.choose(news, interests).mapNotNull { one -> one.words()?.let { one to it } } }
+        var chosen = PhoneBrief.choose(news, interests, PhoneBrief.TITLED)
+        if (chosen.size > PhoneBrief.MANY) {
+            step(id, "正在看${chosen.size}篇的标题")
+            chosen = PhoneBrief.kept(chosen, ask.ask(PhoneBrief.skimming(chosen, interests, end), 1000, 300))
+        }
+        val items = withContext(session.background) {
+            chosen.take(PhoneBrief.MOST).mapNotNull { one -> one.words()?.let { one to it } }
+        }
         if (items.isEmpty()) throw ReviewDesk.Nothing("没有新的内容，今天不写简报。")
         // Now, because an article or the service may be gone when the answer comes.
         var accounts = interests.accounts + library.accounts(items.filter { !it.first.key.isAway }.map { it.first.key.id }, states)
         val service = local.guests?.service
         if (service != null && items.any { it.first.key.isAway }) accounts = accounts + service.store.identity.file
-        return BriefDraft(PhoneBrief.prompt(items, interests), items.map { (one) -> BriefSource(PhoneBrief.line(one), one.key.id.takeIf { !one.key.isAway }) }, accounts, news.size)
+        val earlier = library.earlierBriefs(PhoneBrief.day(end), items.filter { !it.first.key.isAway }.map { it.first.key.id }, accounts)
+        return BriefDraft(PhoneBrief.material(items, interests, earlier, end), items.map { (one) -> BriefSource(PhoneBrief.line(one), one.key.id.takeIf { !one.key.isAway }) }, accounts, news.size)
     }
 
     private suspend fun write(job: Job, briefSince: Long): Outcome {
@@ -921,10 +929,12 @@ class Episodes internal constructor(
         if (written == null) {
             val client = assistant.briefClient ?: throw ModelClient.Failure("还没有给今日简报选模型。请到「我的」里的「助手与模型」设置。")
             step(id, "正在挑选最近的内容")
-            val draft = ReviewDesk.Keeper(library, desk).get<BriefDraft>("draft") { briefDraft(briefSince) }
+            val draft = ReviewDesk.Keeper(library, desk).get<BriefDraft>("material") { briefDraft(briefSince, id, ask(desk, client)) }
             val count = draft.sources.size
             step(id, "正在用${count}篇写简报")
-            val prompt = draft.prompt
+            val pick = if (count <= PhoneBrief.FEW) null else PhoneBrief.picked(ask(desk, client).ask(PhoneBrief.picking(draft.material), 3000, 600), count)
+            if (count > PhoneBrief.FEW) step(id, "正在细读选中的内容并写简报")
+            val prompt = PhoneBrief.writing(draft.material, pick)
             val answer = ask(desk, client).ask(prompt, 6000, 600)
             val read = PhoneBrief.read(answer, count)
             if (read == null) {

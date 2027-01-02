@@ -1405,22 +1405,35 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         })
     }
 
+    /**
+     * What the last briefs before this [day] said, the newest first. Those with words of an account that this one, made of [articles], has nothing of
+     * are left out, or it would belong to that account too.
+     */
+    internal suspend fun earlierBriefs(day: Long, articles: Collection<String>, accounts: Set<String>): List<String> = work {
+        val allowed = accounts + articles.mapNotNull { entries[it]?.origin }
+        entries.values.filter { !it.archived && it.page == null && it.category == PhoneBrief.CATEGORY && it.source == PhoneBrief.SOURCE && it.created in day - 7 * 86_400 until day && (it.origin == null || it.origin in allowed) }
+            // One that was written again counts once.
+            .sortedByDescending { it.created }.distinctBy { it.title }.take(PhoneBrief.MOST_EARLIER).map { PhoneBrief.retelling(it.title, text(it)) }
+    }
+
     /** Everything that came in after [since], on this phone and among the person's own articles on the service. What others share is left out. */
     internal suspend fun news(since: Long, own: Map<String, State>, guests: Guests.Snapshot?): List<PhoneBrief.News> = work {
         val (lists, states) = lists(own, guests)
         lists.present().mapNotNull { entry ->
             if (entry.category in SUMMARIES) return@mapNotNull null
+            // What was written about a programme or a meeting is no news of it.
+            if (isNoNews(entry) || isLegacyRoundup(entry)) return@mapNotNull null
             val state = states[entry.id]
             if (Guests.key(entry.id).isAway) {
                 val row = lists.rows[entry.id]?.takeIf { it.away == ShelfItem.Away.OWN && it.updated > since } ?: return@mapNotNull null
-                PhoneBrief.News(row.key, row.title, entry.category, entry.source, entry.summary, row.updated, entry.link, state?.read == true, state?.tags.orEmpty())
+                PhoneBrief.News(row.key, row.title, entry.category, entry.source, entry.summary, row.updated, entry.link, state?.read == true, state?.tags.orEmpty(), published = entry.published)
             } else {
                 // The list may show the title and the time of another text. This is the one of the phone. What was moved here from elsewhere is not new.
                 val mine = entries[entry.id]?.takeIf { it.page == null } ?: return@mapNotNull null
                 val moment = minOf(mine.created, mine.updated)
                 if (moment <= since) return@mapNotNull null
                 PhoneBrief.News(ShelfItem.Key(ResourceKind.DOC, mine.id), mine.title, mine.category, mine.source, mine.summary, moment, mine.link, state?.read == true,
-                                state?.tags.orEmpty(), LibraryText(mine, folder(mine.id)))
+                                state?.tags.orEmpty(), LibraryText(mine, folder(mine.id)), mine.published)
             }
         }
     }
