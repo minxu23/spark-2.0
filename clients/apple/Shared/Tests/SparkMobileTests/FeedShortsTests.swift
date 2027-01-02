@@ -19,10 +19,10 @@ struct FeedShortsTests {
     }
 
     @Test func onlyWhatWasChosenTravels() {
-        func row(_ skips: Bool, _ chosen: Bool?) -> Bool? {
-            MacShare.Feed(addresses: ["https://example.com"], title: "甲", kind: "播客", group: "", skipsShorts: skips, shortsChosen: chosen).shorts
+        func row(_ skips: Bool, _ chosen: Bool?, _ kind: String = "播客") -> Bool? {
+            MacShare.Feed(addresses: ["https://example.com"], title: "甲", kind: kind, group: "", skipsShorts: skips, shortsChosen: chosen).shorts
         }
         #expect(row(true, false) == nil && row(false, true) == false && row(true, true) == true)
-        #expect(row(true, nil) == true && row(false, nil) == nil)
+        #expect(row(true, nil) == nil && row(false, nil) == nil && row(true, nil, "信息") == true)
     }
 }

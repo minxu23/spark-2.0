@@ -37,7 +37,8 @@ public enum MacShare {
         public var shortsChosen: Bool?
         /// What a person said about short videos there. From an older build only 「skip」 can be taken for that.
         public var shorts: Bool? {
-            guard let shortsChosen else { return skipsShorts ? true : nil }
+            // A programme that skips without saying who chose does what its kind does anyway.
+            guard let shortsChosen else { return skipsShorts && kind != "播客" ? true : nil }
             return shortsChosen ? skipsShorts : nil
         }
         /// Only the Mac says this, and only of a source of 「信息」: it is not checked on its own there. A device follows when this changes.
