@@ -625,7 +625,7 @@ extension Connection {
         // The rest of a long playlist: old when first seen, new when it turns up later.
         for item in found.more where old.isDisjoint(with: item.stamps) && known.isDisjoint(with: item.stamps) {
             known.formUnion(item.stamps)
-            if isFirst || feed.listed != true || feed.skipsShorts && item.isShort { marks += item.stamps } else { new.append((item, item.stamps)) }
+            if isFirst || feed.wholeAt == nil || feed.skipsShorts && item.isShort { marks += item.stamps } else { new.append((item, item.stamps)) }
         }
         // Items without a date stand where the source put them.
         if new.allSatisfy({ $0.item.published != nil }) { new.sort { $0.item.published! > $1.item.published! } }
