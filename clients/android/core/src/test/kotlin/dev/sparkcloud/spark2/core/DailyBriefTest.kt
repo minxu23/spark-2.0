@@ -153,6 +153,33 @@ class DailyBriefTest {
         assertTrue(body, body.startsWith("电网接入延期到2028年[1]。\n\n## 今天的重点") && "首页" !in body && "一句话[2]。" in body)
     }
 
+    /** On a day with very many their titles come first, and what is there twice is read no further. */
+    @Test fun titlesComeFirstOnAFullDay() = runTest {
+        model = { if ("这一步只看标题" in it) "去掉：[1][2]" else if ("这一步只选题" in it) "重点：[1] 一件事" else "电网 [1]。" }
+        val session = session()
+        for (index in 1..16) session.add("n$index", "第${index}篇", "正文$index。", hoursAgo = index)
+        write(session)
+        assertEquals(3, asked.size)
+        assertTrue("《第1篇》" in asked[0] && "《第16篇》" in asked[0] && "正文1。" !in asked[0])
+        assertTrue("《第1篇》" !in asked[1] && "《第2篇》" !in asked[1] && "《第3篇》" in asked[1] && "共 14 篇" in asked[1])
+        assertEquals(listOf("n3"), session.briefs().single().sources)
+    }
+
+    @Test fun anAnswerThatDropsNearlyAllDropsNone() {
+        val all = (1..6).map { PhoneBrief.News(ShelfItem.Key(ResourceKind.DOC, "$it"), "$it", "信息", "", "", 0) }
+        assertEquals(6, PhoneBrief.kept(all, "去掉：[1][2][3][4][5]").size)
+        assertEquals(listOf("3", "4", "5", "6"), PhoneBrief.kept(all, "想了想\n去掉：[1]、[2][9]").map { it.title })
+        assertEquals(6, PhoneBrief.kept(all, "去掉：无").size)
+    }
+
+    /** What is chosen from are the summaries, and the words themselves only where there is none. */
+    @Test fun summariesAreChosenFrom() {
+        val piece = PhoneBrief.Material.Piece("头", "只有摘要", "细读的原文")
+        val material = PhoneBrief.Material("2027-01-02", "", listOf(piece))
+        assertTrue("只有摘要" in PhoneBrief.picking(material) && "细读的原文" !in PhoneBrief.picking(material))
+        assertTrue("细读的原文" in PhoneBrief.writing(material, PhoneBrief.Pick(listOf(0))))
+    }
+
     @Test fun aChoiceWithoutArticlesIsNone() {
         assertNull(PhoneBrief.picked("重点：没有编号\n其他：[1] 甲", 2))
         assertEquals(PhoneBrief.Pick(listOf(0, 1), emptyList(), "重点：[1][2] 甲"), PhoneBrief.picked("重点：[1][2] 甲", 2))

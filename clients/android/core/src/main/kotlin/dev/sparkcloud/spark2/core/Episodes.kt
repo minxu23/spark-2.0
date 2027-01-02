@@ -897,7 +897,7 @@ class Episodes internal constructor(
     @Serializable
     private class BriefSource(val line: String, /** Null for what lies only on a service. */ val id: String? = null)
 
-    private suspend fun briefDraft(since: Long): BriefDraft {
+    private suspend fun briefDraft(since: Long, id: String, ask: Ask): BriefDraft {
         val local = session.openLibrary() ?: throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CLOSED)
         val interests = local.interests(session.now())
         val states = local.store.freshStates()
@@ -905,8 +905,13 @@ class Episodes internal constructor(
         // What came after it was begun belongs to the next one.
         val end = briefed ?: session.now()
         val news = library.news(since, states, there).filter { it.moment <= end }
-        val items = withContext(session.background) { 
-            PhoneBrief.choose(news, interests).mapNotNull { one -> one.words()?.let { one to it } }
+        var chosen = PhoneBrief.choose(news, interests, PhoneBrief.TITLED)
+        if (chosen.size > PhoneBrief.MANY) {
+            step(id, "正在看${chosen.size}篇的标题")
+            chosen = PhoneBrief.kept(chosen, ask.ask(PhoneBrief.skimming(chosen, interests, end), 1000, 300))
+        }
+        val items = withContext(session.background) {
+            chosen.take(PhoneBrief.MOST).mapNotNull { one -> one.words()?.let { one to it } }
         }
         if (items.isEmpty()) throw ReviewDesk.Nothing("没有新的内容，今天不写简报。")
         // Now, because an article or the service may be gone when the answer comes.
@@ -924,7 +929,7 @@ class Episodes internal constructor(
         if (written == null) {
             val client = assistant.briefClient ?: throw ModelClient.Failure("还没有给今日简报选模型。请到「我的」里的「助手与模型」设置。")
             step(id, "正在挑选最近的内容")
-            val draft = ReviewDesk.Keeper(library, desk).get<BriefDraft>("material") { briefDraft(briefSince) }
+            val draft = ReviewDesk.Keeper(library, desk).get<BriefDraft>("material") { briefDraft(briefSince, id, ask(desk, client)) }
             val count = draft.sources.size
             step(id, "正在用${count}篇写简报")
             val pick = if (count <= PhoneBrief.FEW) null else PhoneBrief.picked(ask(desk, client).ask(PhoneBrief.picking(draft.material), 3000, 600), count)

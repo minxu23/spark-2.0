@@ -115,6 +115,33 @@ import Testing
         #expect(body.hasPrefix("电网接入延期到2028年[1]。\n\n## 今天的重点") && !body.contains("首页") && body.contains("一句话[2]。"))
     }
 
+    /// On a day with very many their titles come first, and what is there twice is read no further.
+    @Test func titlesComeFirstOnAFullDay() async throws {
+        world.answers { $0.contains("这一步只看标题") ? "去掉：[1][2]" : $0.contains("这一步只选题") ? "重点：[1] 一件事" : "电网 [1]。" }
+        let session = try session()
+        for index in 1...16 { try await add(session, "n\(index)", "第\(index)篇", "正文\(index)。", hoursAgo: Double(index)) }
+        await session.writeBrief()
+        await session.episodes?.finished()
+        try #require(world.asked.count == 3)
+        #expect(world.asked[0].contains("《第1篇》") && world.asked[0].contains("《第16篇》") && !world.asked[0].contains("正文1。"))
+        #expect(!world.asked[1].contains("《第1篇》") && !world.asked[1].contains("《第2篇》") && world.asked[1].contains("《第3篇》") && world.asked[1].contains("共 14 篇"))
+        #expect(try await briefs(session).first?.sources == ["n3"])
+    }
+
+    @Test func anAnswerThatDropsNearlyAllDropsNone() {
+        let all = (1...6).map { PhoneBrief.News(key: .init(kind: .doc, id: "\($0)"), title: "\($0)", category: "信息", source: "", summary: "", moment: 0) }
+        #expect(PhoneBrief.kept(all, "去掉：[1][2][3][4][5]").count == 6)
+        #expect(PhoneBrief.kept(all, "想了想\n去掉：[1]、[2][9]").map(\.title) == ["3", "4", "5", "6"])
+        #expect(PhoneBrief.kept(all, "去掉：无").count == 6)
+    }
+
+    /// What is chosen from are the summaries, and the words themselves only where there is none.
+    @Test func summariesAreChosenFrom() {
+        let material = PhoneBrief.Material(today: "2027-01-02", context: "", pieces: [.init(head: "头", brief: "只有摘要", words: "细读的原文")])
+        #expect(PhoneBrief.picking(material).contains("只有摘要") && !PhoneBrief.picking(material).contains("细读的原文"))
+        #expect(PhoneBrief.writing(material, .init(main: [0])).contains("细读的原文"))
+    }
+
     @Test func aChoiceWithoutArticlesIsNone() {
         #expect(PhoneBrief.picked("重点：没有编号\n其他：[1] 甲", count: 2) == nil)
         #expect(PhoneBrief.picked("重点：[1][2] 甲", count: 2) == .init(main: [0, 1], notes: "重点：[1][2] 甲"))
