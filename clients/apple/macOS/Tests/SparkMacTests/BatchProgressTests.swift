@@ -116,4 +116,43 @@ import Testing
         #expect(run.origin == "手机" && run.state == .done && run.done == 1 && run.failed == 1 && run.cost == 2 && run.requests == 2)
         #expect(batches.progress([id], of: "phone").first.map { [$0.done, $0.failed] } == [1, 1])
     }
+
+    @Test func moneyShowsWhileAnEpisodeIsInHandAndStaysWhenItIsCutShort() throws {
+        let board = RunBoard(try defaults(), "k")
+        let run = board.begin(title: "整理", items: three), meter = CostMeter()
+        board.start("1", of: run, meter: meter)
+        meter.add(1)
+        board.step("翻译", "1", of: run)
+        meter.add(1)
+        board.step("翻译", "1", of: run)
+        #expect(board.runs[0].cost == 2 && board.runs[0].requests == 2)
+        meter.add(1)
+        board.finish(run, .stopped, note: "停了")
+        #expect(board.runs[0].cost == 3 && board.runs[0].requests == 3 && board.runs[0].items[0].state == .waiting && board.runs[0].note == "停了")
+        // Taken up again, the new attempt comes on top.
+        let again = CostMeter()
+        board.begin(run, title: "整理", items: three)
+        board.start("1", of: run, meter: again)
+        again.add(1)
+        board.end("1", of: run, .done)
+        #expect(board.runs[0].cost == 4 && board.runs[0].requests == 4)
+    }
+
+    /// Held by the ledger, cancelled by the phone or cut off by the Mac: none of it stays 「进行中」.
+    @Test(arguments: ["cancelled", "stopped"]) func aBatchThatNobodyWorksOnIsNotRunning(_ how: String) async throws {
+        let location = try LibraryLocation(WorkflowTests().root()), defaults = try defaults()
+        let store = PersonalStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let conditions = BatchTask.Conditions(library: "L1", episodeModel: "router · a", articleModel: "router · b")
+        let items: [BatchTask.Item] = (0..<2).map { .init(link: "https://example.com/\($0)", title: "合成 \($0)", kind: "信息", source: "合成来源") }
+        let batches = try PersonalBatches(store, conditions: { _ in conditions }, perform: { _, _, _ in .again("稍后") }, pause: .seconds(30))
+        let board = LibraryJobs.board(location, defaults: defaults)
+        batches.board = { _ in board }
+        let id = UUID().uuidString
+        _ = try batches.submit(.init(request: id, action: .process, conditions: conditions, items: items), from: "phone", to: location)
+        for _ in 0..<200 where board.runs.first?.items.contains(where: { $0.reason != nil }) != true { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(board.runs.first?.state == .running)
+        if how == "cancelled" { batches.cancel([id]) } else { batches.stop() }
+        #expect(board.runs.first?.state == .stopped && board.runs.first?.left == 2)
+        batches.stop()
+    }
 }
