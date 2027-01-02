@@ -145,9 +145,9 @@ struct PersonalServerTests {
 
 /// A real Mac side and a real phone side that talk over the network of this computer.
 @MainActor @Suite(.serialized) struct PersonalShareTests {
-    private let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("SparkPersonal-" + UUID().uuidString)
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("SparkPersonal-" + UUID().uuidString)
     private let clock = Clock(), asked = Asked()
-    private nonisolated static let offline: Subscriptions.Load = { _ in throw URLError(.notConnectedToInternet) }
+    nonisolated static let offline: Subscriptions.Load = { _ in throw URLError(.notConnectedToInternet) }
 
     private final class Clock: @unchecked Sendable {
         private let lock = NSLock()
@@ -162,7 +162,7 @@ struct PersonalServerTests {
         func take() -> [String] { defer { operations = [] }; return operations }
     }
 
-    private final class Keeper: DeviceStore, @unchecked Sendable {
+    final class Keeper: DeviceStore, @unchecked Sendable {
         private let lock = NSLock()
         private var device: SavedDevice?
         var isEmpty: Bool { load() == nil }
@@ -171,17 +171,17 @@ struct PersonalServerTests {
         func clear() -> Bool { lock.withLock { device = nil; return true } }
     }
 
-    private var folder: URL { root.appendingPathComponent("Spark") }
+    var folder: URL { root.appendingPathComponent("Spark") }
     private var phone: URL { root.appendingPathComponent("Local") }
-    private var store: PersonalStore { PersonalStore(folder: root.appendingPathComponent("Personal")) }
+    var store: PersonalStore { PersonalStore(folder: root.appendingPathComponent("Personal")) }
 
-    private func put(_ name: String, _ text: String) throws {
+    func put(_ name: String, _ text: String) throws {
         let url = folder.appendingPathComponent(name)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private func wait(_ condition: () -> Bool) async -> Bool {
+    func wait(_ condition: () -> Bool) async -> Bool {
         for _ in 0..<600 {
             if condition() { return true }
             try? await Task.sleep(for: .milliseconds(20))
@@ -189,7 +189,7 @@ struct PersonalServerTests {
         return false
     }
 
-    private func pair(_ share: PersonalShare, _ session: MobileSession) async throws {
+    func pair(_ share: PersonalShare, _ session: MobileSession) async throws {
         #expect(await wait { share.phase == .on })
         share.pair()
         let link = try #require(share.link, "这台 Mac 没有连着网络")
@@ -204,7 +204,7 @@ struct PersonalServerTests {
         #expect(await wait { session.mac?.isPaired == true })
     }
 
-    private func settle(_ sync: MacSync) async {
+    func settle(_ sync: MacSync) async {
         _ = await wait { !sync.isWorking }
         await sync.run()
         _ = await wait { !sync.isWorking }

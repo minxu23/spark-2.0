@@ -54,6 +54,8 @@ struct PersonalLedger: Codable, Equatable, Sendable {
     var held: [String]?
     /// Answers to devices, so that a request that arrives twice is carried out once. The newest last.
     var answers: [Answer]?
+    /// Names of devices for articles that the library had already under another one.
+    var aliases: [String: String]?
     /// When devices threw articles away lately, and until when the person allowed more of it.
     var trashed: [Int]?
     var asked: Int?
@@ -65,6 +67,9 @@ struct PersonalLedger: Codable, Equatable, Sendable {
         var missed: [String]?
         /// The digest of the file that was about to be written. An answer without a result was cut short by a sudden end.
         var wrote: String?
+        /// The article that the library had already, and whether it holds at least as much.
+        var same: String?
+        var covers: Bool?
     }
 
     func answer(to request: String) -> Answer? { answers?.last { $0.request == request } }

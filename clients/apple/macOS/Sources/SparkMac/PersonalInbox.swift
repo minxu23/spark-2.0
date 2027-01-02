@@ -103,7 +103,11 @@ extension PersonalCatalog {
     func take(_ change: MacShare.Change) async throws -> MacShare.Done {
         guard change.reading == nil else { throw Problem.unknown }
         let library = try await current()
-        do { return try await take(change, in: library) } catch is LibraryIssue { throw Unwritten() }
+        do {
+            // An episode that the Mac collected a moment ago is not to be added a second time.
+            if places[change.id] == nil, !change.isTrash, ["播客", "会议"].contains(change.category) { try await refresh(always: true) }
+            return try await take(change, in: self.library ?? library)
+        } catch is LibraryIssue { throw Unwritten() }
     }
 
     private func take(_ change: MacShare.Change, in library: LocalLibrary) async throws -> MacShare.Done {
@@ -111,25 +115,58 @@ extension PersonalCatalog {
         guard change.id.wholeMatch(of: /[A-Za-z0-9-]{8,80}/) != nil, UUID(uuidString: change.request) != nil else { throw Problem.unknown }
         // They may have been sent again after an answer that was lost.
         func clear() { for file in change.files where file.digest.wholeMatch(of: /[0-9a-f]{64}/) != nil { try? FileManager.default.removeItem(at: arriving.appendingPathComponent(file.digest)) } }
-        if let answer = ledger?.answer(to: change.request), let outcome = answer.outcome { clear(); return .init(outcome) }
+        if let answer = ledger?.answer(to: change.request), let outcome = answer.outcome { clear(); return .init(outcome, same: answer.same, covers: answer.covers) }
         let outcome: MacShare.Outcome
         // A kind of file that the library does not take. Nothing is written, so that nothing seems to be here that is not.
         let isFit = change.files.allSatisfy { LibraryAsset.types[($0.name as NSString).pathExtension.lowercased()] != nil }
+        var same: (id: String, covers: Bool)?
         if !isFit { outcome = .passed } else if change.isTrash { outcome = try trash(change) } else if let place = places[change.id], let row = ledger?.rows[living[place].row] {
             let article = library.articles[living[place].article]
             if row.text == change.base, try await isWritten(change, over: article, in: library) { outcome = .written } else {
                 try add(change, to: library, isCopy: true)
                 outcome = .copied
             }
+        } else if places[change.id] == nil, !library.articles.contains(where: { $0.sparkID == change.request.lowercased() }),
+                  let id = change.base.isEmpty ? known(change, in: library) : nil {
+            same = (id, try join(change, into: id, in: library))
+            var aliases = ledger?.aliases ?? [:]
+            aliases[change.id] = id
+            ledger?.aliases = aliases
+            outcome = .passed
+            wrote()
         } else {
             // New, or deleted here and changed or taken out of the trash there since.
             try add(change, to: library, isCopy: false)
             outcome = .written
         }
-        if outcome != .asked { try save(.init(request: change.request, outcome: outcome)) } else { try store.write(ledger, name) }
+        if outcome != .asked { try save(.init(request: change.request, outcome: outcome, same: same?.id, covers: same?.covers)) } else { try store.write(ledger, name) }
         clear()
         if outcome == .written || outcome == .copied { wrote() }
-        return .init(outcome)
+        return .init(outcome, same: same?.id, covers: same?.covers)
+    }
+
+    /// The name of the article that this arrival is the same episode as.
+    private func known(_ change: MacShare.Change, in library: LocalLibrary) -> String? {
+        if let id = ledger?.aliases?[change.id], places[id] != nil { return id }
+        guard let article = ArrivingEpisode.find(change, in: library) else { return nil }
+        return living.first { library.articles[$0.article].id == article.id }?.id
+    }
+
+    /// Puts what the device has and the file has not into the file, where that can be done without doubt: into one
+    /// that has nothing of the episode yet. Gives whether the file now holds at least as much as the device.
+    private func join(_ change: MacShare.Change, into id: String, in library: LocalLibrary) throws -> Bool {
+        guard let place = places[id] else { return false }
+        let article = library.articles[living[place].article]
+        guard article.documents.count == 1, let path = article.documents.first?.path else { return false }
+        let text = try LibraryWriter.latest(location, path: path)
+        let here = EpisodeContent.Held(text), there = EpisodeContent.Held(change.body)
+        // Files of the device are not carried over here, so its copy keeps them.
+        guard change.files.isEmpty else { return false }
+        if EpisodeContent(text) == .intro, there.summary || there.words, let more = ArrivingEpisode.sections(change.body) {
+            try LibraryWriter.write(location, path: path, text: text + (text.hasSuffix("\n") ? "\n" : "\n\n") + more + "\n", expected: text)
+            return true
+        }
+        return here.covers(there)
     }
 
     /// False when the change cannot be carried into the file without doubt.
@@ -294,6 +331,8 @@ extension PersonalCatalog {
         if let pdf { head.append("pdf: " + pdf) }
         if let author = change.author ?? facts.author { head.append("author: " + Self.value(author)) }
         if let summary = change.summary, !summary.isEmpty { head.append("tldr: " + Self.value(summary)) }
+        // So that the same sound is known when another device brings it.
+        if let audio = change.audio, !audio.isEmpty { head.append("audio_url: " + Self.value(audio)) }
         if let seconds = change.seconds ?? facts.seconds, seconds > 0 { head.append("duration: \(seconds)") }
         text = "---\n" + head.map { $0 + "\n" }.joined() + text.dropFirst(4)
         // The library reads a head without taking signs in front of quotation marks away.
@@ -334,7 +373,7 @@ extension PersonalCatalog {
     private func take(_ note: MacShare.Note, in library: LocalLibrary, journal: Journal) async throws -> MacShare.Noted {
         let begun = ledger?.answer(to: note.request)
         if let missed = begun?.missed { return .init(missed: missed) }
-        guard let place = places[note.id] else { throw Problem.unknown }
+        guard let place = places[note.id] ?? ledger?.aliases?[note.id].flatMap({ places[$0] }) else { throw Problem.unknown }
         let article = library.articles[living[place].article]
         var missed = [String]()
 
@@ -357,6 +396,8 @@ extension PersonalCatalog {
         let texts = article.documents.map { document in
             (path: document.path, text: MarkedText(PhoneCopy.clean(PhoneText(document.markdown, title: article.title, link: nil) { _ in nil }.body), title: article.title))
         }
+        // A highlight of a copy that the phone is about to give up has to stand in the text here. If it does not, the copy stays.
+        let isHanded = places[note.id] == nil
         // The open window owns the reading state, so it is written where that lives.
         missed += try await MainActor.run {
             var journal = journal(), missed = [String]()
@@ -364,7 +405,7 @@ extension PersonalCatalog {
             if let starred = note.starred { journal.setFlag("star", id, value: starred) }
             if let later = note.later { journal.setFlag("later", id, value: later) }
             for mark in note.added {
-                guard let path = (texts.first { $0.text.find(mark.quote, before: mark.before, after: mark.after) != nil } ?? (texts.count == 1 ? texts.first : nil))?.path else { missed.append(mark.key); continue }
+                guard let path = (texts.first { $0.text.find(mark.quote, before: mark.before, after: mark.after) != nil } ?? (texts.count == 1 && !isHanded ? texts.first : nil))?.path else { missed.append(mark.key); continue }
                 try journal.save(.init(id: String(mark.key.dropFirst(MacShare.State.own.count)), block: ReadingJournal.anywhere, start: 0, quote: mark.quote, comment: mark.note, total: 1, before: mark.before, after: mark.after), path: path)
             }
             for (key, words) in note.notes where key.hasPrefix(MacShare.State.own) {
