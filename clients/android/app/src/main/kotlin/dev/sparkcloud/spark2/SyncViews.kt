@@ -57,7 +57,7 @@ fun LibrarySyncPanel(session: MobileSession) {
         Toggle("本机资料库与 $service 同步", "", state.isOn, change = sync::turn)
         if (state.isOn) {
             if (state.isWorking) Working(if (state.all > 0) "正在同步，${state.done} / ${state.all}篇" else "正在同步…") else {
-                state.last?.let { Fact("上次同步", "${dayText(it)} ${timeText(it)}") }
+                state.last?.let { Fact("上次同步", "${dayText(it)}${timeText(it)}") }
                 PlainButton("立即同步") { session.work { sync.run(whole = true) } }
             }
             state.held.forEach { held ->

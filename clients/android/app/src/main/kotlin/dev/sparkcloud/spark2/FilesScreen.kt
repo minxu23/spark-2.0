@@ -350,7 +350,7 @@ private fun Pages(page: ReaderPage, name: String, data: ByteArray, night: Boolea
                     }
                     LazyColumn(modifier.padding(horizontal = 20.dp), state = directoryRows) {
                         items(now.count) { index ->
-                            SideLine("第 ${index + 1} 页", isNow = current == index) { goToPage(index) }
+                            SideLine("第${index + 1}页", isNow = current == index) { goToPage(index) }
                         }
                     }
                 }

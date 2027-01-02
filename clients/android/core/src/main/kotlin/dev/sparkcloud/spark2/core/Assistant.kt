@@ -132,7 +132,7 @@ class Assistant internal constructor(folder: File, private val keys: ModelKeys, 
         val typed = key.trim()
         return when {
             new.model.isEmpty() -> "请选一个模型，或填模型名。"
-            new.provider == ModelChoice.Provider.COMPATIBLE && ModelClient.address(new.base) == null -> "接口地址要以 https:// 开头，到 /v1 为止。"
+            new.provider == ModelChoice.Provider.COMPATIBLE && ModelClient.address(new.base) == null -> "接口地址要以 https:// 开头，到 /v1为止。"
             typed.isEmpty() && key(new.provider) == null -> "请填密钥。"
             typed.any { it !in '!'..'~' } -> "密钥里夹着空格或别的字符，请检查一下。"
             // The old key belongs to the old address.

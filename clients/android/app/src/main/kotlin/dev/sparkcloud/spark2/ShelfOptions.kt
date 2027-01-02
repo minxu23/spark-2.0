@@ -83,7 +83,7 @@ internal fun ShelfOptions(connection: Connection, find: Place.Find, cancelDirect
                     item { SideLine("全部来源", isNow = draft.source.isEmpty()) { draft = draft.copy(source = ""); picking = false } }
                     if (matching.isEmpty()) item { Meta("没有匹配的来源") }
                     items(matching, key = { it.name }) { source ->
-                        SideLine(source.name, "${source.count} 篇", draft.source == source.name) {
+                        SideLine(source.name, "${source.count}篇", draft.source == source.name) {
                             draft = draft.copy(source = source.name)
                             picking = false
                         }
@@ -94,7 +94,7 @@ internal fun ShelfOptions(connection: Connection, find: Place.Find, cancelDirect
                     item {
                         SideTitle("收录时间")
                         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-                            DateChoice(draft.year?.let { "$it 年" } ?: "不限年份",
+                            DateChoice(draft.year?.let { "${it}年" } ?: "不限年份",
                                 draft.year, listOf(null) + values.years, { it?.toString() ?: "不限年份" }) {
                                 draft = draft.copy(year = it, month = null)
                             }
@@ -123,7 +123,7 @@ internal fun ShelfOptions(connection: Connection, find: Place.Find, cancelDirect
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                             containerColor = Spark.colors.control, contentColor = Spark.colors.paper)
                     ) {
-                        Text(if (values.limited) "应用筛选" else "应用（${values.count} 篇）", style = Spark.body)
+                        Text(if (values.limited) "应用筛选" else "应用（${values.count}篇）", style = Spark.body)
                     }
                 }
             }

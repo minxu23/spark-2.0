@@ -139,7 +139,7 @@ class FontShelf(private val folder: File, private val assets: AssetManager) {
         }
         if (face == null) {
             file.delete()
-            problem = "没有加入这个字体。请选择 32 MB 以内、没有损坏的 TTF 或 OTF 文件。"
+            problem = "没有加入这个字体。请选择32 MB 以内、没有损坏的 TTF 或 OTF 文件。"
             return null
         }
         if (all.any { it.title.trim().equals(face.title.trim(), ignoreCase = true) }) {

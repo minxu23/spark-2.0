@@ -120,11 +120,11 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
             Box(if (basket) Modifier.clearAndSetSemantics {} else Modifier) {
                 BrainDetail(place, if (editing) "选材" else "研究材料", if (editing && !basket) "取消选材" else "返回", back, {
                     if (!editing) PlainButton("补充材料") { draft.base = stored; chosen = if (fromGroup) emptySet() else stored; editing = true }
-                    else if (fromGroup && chosen.isEmpty()) Meta("已选 0")
+                    else if (fromGroup && chosen.isEmpty()) Meta("已选0")
                 }, enabled = !saving && !basket, sidebar = if (saving || basket) null else if (fromGroup) ({
                     SideTitle(group?.media?.series ?: groupCategory)
                     editions.forEach { edition ->
-                        SideLine(edition.media.year + " 年", isNow = groupName == edition.name) {
+                        SideLine(edition.media.year + "年", isNow = groupName == edition.name) {
                             request.groupName = edition.name
                             selectableRows.requestScrollToItem(0)
                         }
@@ -158,11 +158,11 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
                             BrainLine(group?.media?.title ?: groupCategory + "已不可用")
                             if (editions.size > 1 && (place.shape != Shape.OPEN || !place.aside || !Spark.colors.isCloudPalette)) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
                                 editions.forEach { edition ->
-                                    BrainTab(edition.media.year + " 年", groupName == edition.name) { request.groupName = edition.name }
+                                    BrainTab(edition.media.year + "年", groupName == edition.name) { request.groupName = edition.name }
                                 }
                             }
                             SearchCapsule(groupQuery, { request.groupWords = it }, if (podcast) "搜索本节目单集" else "搜索本场资料")
-                            Meta(if (podcast) "节目资料 · ${talks.size} 篇" else "本届资料 · ${talks.size} 篇")
+                            Meta(if (podcast) "节目资料 · ${talks.size}篇" else "本届资料 · ${talks.size}篇")
                         }
                         LazyColumn(Modifier.weight(1f).padding(horizontal = 21.dp), state = selectableRows) {
                             items(talks, key = { it.item.id }) { talk ->
@@ -220,7 +220,7 @@ internal fun BrainMaterials(connection: Connection, place: Place, request: Place
                     }
                     if (editing && (!fromGroup || chosen.isNotEmpty())) {
                         BrainBlock {
-                            SaveButton("已选 ${chosen.size}", true) { basket = true }
+                            SaveButton("已选${chosen.size}", true) { basket = true }
                             Spacer(Modifier.height(12.dp))
                         }
                     }

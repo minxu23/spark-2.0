@@ -210,7 +210,7 @@ internal fun BrainToday(place: Place, edition: Edition?, due: Pair<ResearchAgend
 
 @Composable
 internal fun BrainShelfHead(place: Place, facets: ShelfFacets?, local: Boolean, items: List<ShelfItem>) {
-    BrainPageTitle(facets?.let { if (it.total == 0) "暂无资料" else "%,d 篇".format(java.util.Locale.CHINA, it.total) } ?: "书架",
+    BrainPageTitle(facets?.let { if (it.total == 0) "暂无资料" else "%,d篇".format(java.util.Locale.CHINA, it.total) } ?: "书架",
         if (local) "选材" else null, focus = if (items.isEmpty()) null else ({ place.startShelfFocus(items) })) { place.over = Place.Over.Materials() }
 }
 

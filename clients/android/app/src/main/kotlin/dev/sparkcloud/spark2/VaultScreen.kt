@@ -70,7 +70,7 @@ fun VaultScreen(connection: Connection, close: () -> Unit) {
         when {
             !state.loaded -> Working("正在读取…")
             state.isOpen -> Working("正在读取标题…")
-            state.count == null -> { Meta("可以把 Spark 1.0 的保险箱放一份到这台手机，用原来的密码只读打开。"); Bring(vault) }
+            state.count == null -> { Meta("可以把 Spark 1.0的保险箱放一份到这台手机，用原来的密码只读打开。"); Bring(vault) }
             else -> Locked(vault, state)
         }
     }
@@ -99,7 +99,7 @@ private fun Bring(vault: Vault, again: Boolean = false) {
     if (again) Meta("重新选择会换掉手机上的这一份。")
     PlainButton("选择「保险箱」文件夹") { choose { folder.launch(null) } }
     PlainButton("选择压缩包（ZIP）") { choose { zip.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) } }
-    Meta("「保险箱」文件夹在 1.0 的资料库里。放进来的是加密文件，原来的保险箱不会改动。")
+    Meta("「保险箱」文件夹在1.0的资料库里。放进来的是加密文件，原来的保险箱不会改动。")
 }
 
 @Composable
@@ -123,14 +123,14 @@ private fun Locked(vault: Vault, state: Vault.State) {
         }
     }
     Meta("${state.count}篇，已锁上")
-    Field(password, { password = it }, "保险箱密码", hint = "1.0 里设的密码", isSecret = true, actions = KeyboardActions { open() })
+    Field(password, { password = it }, "保险箱密码", hint = "1.0里设的密码", isSecret = true, actions = KeyboardActions { open() })
     PrimaryButton(if (state.busy) "正在解锁…" else "解锁", !state.busy && password.isNotEmpty(), ::open)
     if (quick) PlainButton("用指纹或面容解锁", run = ::touch)
     Meta("只能阅读。内容解密后只在内存里，不进搜索、同步和模型。离开 Spark 一分钟会自动锁上。")
     if (changes) Bring(vault, again = true) else PlainButton("更换保险箱") { changes = true }
     PlainButton("从手机上移除", Spark.colors.warm) { removing = true }
     if (removing) Question({ removing = false }, { PlainButton("移除", Spark.colors.warm) { removing = false; app.vaultKey.forget(); app.session.work { vault.remove() } } },
-                           dismissButton = { PlainButton("取消") { removing = false } }, title = { Text("从手机上移除保险箱？") }, text = { Text("只删除手机上的这一份。1.0 资料库里的原件不受影响。") })
+                           dismissButton = { PlainButton("取消") { removing = false } }, title = { Text("从手机上移除保险箱？") }, text = { Text("只删除手机上的这一份。1.0资料库里的原件不受影响。") })
 }
 
 @Composable
