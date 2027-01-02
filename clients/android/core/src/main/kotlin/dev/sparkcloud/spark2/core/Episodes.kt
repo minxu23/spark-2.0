@@ -402,6 +402,9 @@ class Episodes internal constructor(
     /** One try before the pause is over, because the network is another one. */
     private var early = false
 
+    /** What the page of the tasks says about the pause, by the clock of this session. */
+    fun youtubeWords(pause: YouTubePause) = pause.words(session.now())
+
     /** The person does not want to wait. Should YouTube refuse again, the next pause is still longer. */
     fun retryYouTube() {
         val pause = now.youtube ?: return

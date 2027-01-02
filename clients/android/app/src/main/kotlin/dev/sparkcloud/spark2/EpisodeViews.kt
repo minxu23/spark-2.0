@@ -211,7 +211,7 @@ fun JobsScreen(episodes: Episodes, place: Place, embedded: Boolean = false, clos
             state.youtube?.takeIf { state.isHeldByYouTube }?.let { pause ->
                 item("youtube") {
                     Inset {
-                        Note(pause.words(session.now()) + "。其他整理照常进行。浏览器里的 YouTube 登录，Spark 用不到。", "现在重试", episodes::retryYouTube)
+                        Note(episodes.youtubeWords(pause) + "。其他整理照常进行。浏览器里的 YouTube 登录，Spark 用不到。", "现在重试", episodes::retryYouTube)
                         if (!pause.isStopped) PlainButton("停止重试", run = episodes::stopYouTube)
                     }
                 }
