@@ -249,7 +249,7 @@ struct SummaryQuestion: ViewModifier {
                 if BatchLimit.isLarge(new.articles.count, on: batchDevice) {
                     let found = await session.batchItems(of: new.articles.map(\.id))
                     guard !Task.isCancelled, wanted == ids, scope == owner else { return }
-                    handoff = BatchRequest(items: found.items, action: .process, unable: found.unable)
+                    handoff = BatchRequest(items: found.items, action: .process, unable: found.unable, articles: new.articles.map(\.id))
                     wanted = nil
                     return
                 }

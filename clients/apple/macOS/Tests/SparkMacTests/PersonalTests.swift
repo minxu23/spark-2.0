@@ -650,3 +650,36 @@ extension PersonalShareTests {
     @MainActor final class Done { var ids = [String]() }
     final class Reach: @unchecked Sendable { var isOld = false, losesAnswer = false }
 }
+
+extension PersonalShareTests {
+    /// An article that a subscription brought to the phone is not sent to the Mac. What the Mac fetches for a batch comes back.
+    @Test func whatTheMacFetchesDoesNotDoubleAnArticleOfThePhone() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("剪藏/甲.md", "# 甲\n\n甲的正文。\n")
+        let defaults = try #require(UserDefaults(suiteName: testSuite("personal-double"))), location = try LibraryLocation(folder), clock = clock, shared = folder
+        let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: defaults, port: 0, load: Self.offline, now: { clock.now })
+        defer { share.turnOff() }
+        share.performsBatch = { item, _, _ in
+            let text = "---\nspark_id: \(UUID().uuidString.lowercased())\ntitle: \"合成一期\"\nkind: \"信息\"\nsource: \"合成来源\"\nurl: \"\(item.link)\"\n---\n\n# 合成一期\n\nMac 读到的全文。\n"
+            try? text.write(to: shared.appendingPathComponent("剪藏/一期.md"), atomically: true, encoding: .utf8)
+            return .done
+        }
+        share.turnOn(location)
+        let session = MobileSession(store: Keeper(), library: SparkMobile.LocalLibrary(phone), mac: Keeper(), send: SparkTransport.send, pause: { _ in try await Task.sleep(for: .milliseconds(50)) })
+        session.openLibrary()
+        try await pair(share, session)
+        let sync = try #require(session.mac), library = try #require(session.library)
+        let feed = Feed(title: "合成来源", kind: "信息", address: "https://example.com/feed", start: 0)
+        let brought = try #require(try await library.take(FeedItem(title: "合成一期", link: "https://example.com/one", text: "开头。"), of: feed, at: .now))
+        await settle(sync)
+        let seen = try #require(await sync.batchConditions())
+        try sync.handToMac([.init(link: "https://example.com/one", title: "合成一期", kind: "信息", source: "合成来源")], .collect, seeing: seen.conditions, of: [brought])
+        for _ in 0..<3 {
+            clock.pass(60)
+            await settle(sync)
+        }
+        let same = try await library.all().filter { $0.title == "合成一期" && !$0.archived }
+        #expect(same.count == 1 && same.first?.id != brought)
+        #expect(try await library.entry(brought)?.archived == true)
+    }
+}

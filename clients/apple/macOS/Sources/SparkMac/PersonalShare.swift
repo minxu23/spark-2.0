@@ -150,10 +150,11 @@ import SystemConfiguration
             PersonalNotes.all(articles, in: ReadingJournal(location, defaults: defaults))
         }
         if let defaults {
+            let work = PersonalBatchWork(defaults: defaults)
             let library = LibraryWriter.hash(location.storageID)
             batches = try? PersonalBatches(store,
                 conditions: { PersonalBatchWork.conditions($0, defaults: defaults, library: library) },
-                perform: performsBatch ?? { await PersonalBatchWork.perform($0, $1, $2, defaults: defaults) },
+                perform: performsBatch ?? { await work.perform($0, $1, $2) },
                 wrote: { NotificationCenter.default.post(name: .personalWrote, object: $0.folder) })
             batches?.keep(devices: Set(devices.devices.map(\.id)))
             batches?.start(location)
@@ -250,6 +251,8 @@ import SystemConfiguration
     func remove(_ device: PersonalDevices.Device) {
         devices.remove(device.id)
         keepDevices()
+        // Nothing more is done, or paid for, for a device that was removed.
+        batches?.keep(devices: Set(devices.devices.map(\.id)))
     }
 
     func confirmDeletions() {
@@ -331,6 +334,7 @@ import SystemConfiguration
         case "pair_leave":
             guard devices.leave(request.bearer) else { throw PersonalDevices.Refusal(status: 403, reason: "access_denied") }
             keepDevices()
+            batches?.keep(devices: Set(devices.devices.map(\.id)))
             return try .value(["revoked": true])
         default: break
         }

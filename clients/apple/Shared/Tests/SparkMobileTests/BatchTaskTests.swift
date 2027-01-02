@@ -58,6 +58,15 @@ struct BatchTaskTests {
         #expect(outbox.entries[0].state == .done && outbox.entries[0].done == 10 && outbox.entries[0].failed == 1)
     }
 
+    @Test func oneThatTheMacNoLongerKnowsDoesNotSeemToGoOn() {
+        var outbox = BatchOutbox()
+        let one = submit()
+        outbox.add(one, to: .mac, peer: "mac-A", at: .now)
+        outbox.sent(one.request)
+        outbox.take([], asked: [one.request])
+        #expect(outbox.entries[0].state == .held && outbox.entries[0].note != nil)
+    }
+
     @Test func anotherMacOrAnotherModelHoldsTheBatch() {
         var other = seen
         other.articleModel = "router · dearer"

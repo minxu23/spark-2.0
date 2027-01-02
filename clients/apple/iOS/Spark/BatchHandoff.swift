@@ -8,6 +8,8 @@ struct BatchRequest: Identifiable {
     let action: BatchTask.Action
     /// Those whose address is none or a key, which stay here.
     let unable: Int
+    /// The articles of this device that the items stand for.
+    var articles = [String]()
 }
 
 /// A Duo is a phone here, whatever room it has.
@@ -84,7 +86,7 @@ private struct BatchHandoffSheet: View {
 
     private func hand(_ mac: MacSync) {
         do {
-            try mac.handToMac(request.items, request.action, seeing: seen?.conditions)
+            try mac.handToMac(request.items, request.action, seeing: seen?.conditions, of: request.articles)
         } catch {
             problem = "没有存下，请检查储存空间后重试。"
             return

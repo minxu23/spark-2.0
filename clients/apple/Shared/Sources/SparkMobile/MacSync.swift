@@ -118,6 +118,7 @@ import SparkCore
 
     /// The large batches that the Mac does for this device, and what stands in the way when none can go.
     public internal(set) var batches = MacBatches()
+    @ObservationIgnored var isBatchListLoaded = false
 
     @ObservationIgnored let library: LocalLibrary
     @ObservationIgnored let device: any DeviceStore
@@ -310,6 +311,7 @@ import SparkCore
             (isAway, problem) = (false, nil)
             defer { try? save() }
             try await take(client)
+            try await supersede()
             try await feeds(client)
             try await studies(client)
             try await handOver(client)

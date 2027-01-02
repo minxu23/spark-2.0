@@ -166,7 +166,11 @@ public struct BatchOutbox: Codable, Sendable, Equatable {
         entries.filter { $0.destination == destination && $0.peer == peer && $0.state == .sent }.map(\.id)
     }
 
-    public mutating func take(_ progress: [BatchTask.Progress]) {
+    /// `asked` are the ones the other side was asked about. One that it no longer knows is held, and does not seem to go on for ever.
+    public mutating func take(_ progress: [BatchTask.Progress], asked: [String] = []) {
+        for id in asked where !progress.contains(where: { $0.request == id }) {
+            refused(id, "Mac 上没有这批任务的记录，请核对后重新交。")
+        }
         for one in progress {
             change(one.request) {
                 ($0.done, $0.failed, $0.note) = (one.done, one.failed, one.note)

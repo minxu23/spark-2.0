@@ -22,6 +22,18 @@ extension Subscriptions {
     }
 }
 
+extension Subscriptions {
+    /// The same for the ones that still wait in a list of an older version.
+    public func batchItems(_ candidates: [Candidate]) -> (items: [BatchTask.Item], unable: Int) {
+        let items = candidates.compactMap { candidate in
+            feeds.first { $0.id == candidate.feed }.map {
+                Entry(id: candidate.item.stamp, title: candidate.title, published: candidate.item.published, isCollected: false, item: candidate.item).batchItem(of: $0)
+            }
+        }.filter(\.isValid)
+        return (items, candidates.count - items.count)
+    }
+}
+
 extension MobileSession {
     /// The same for articles of the library of this device.
     public func batchItems(of ids: [String]) async -> (items: [BatchTask.Item], unable: Int) {

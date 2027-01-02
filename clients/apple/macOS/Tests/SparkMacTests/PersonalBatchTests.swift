@@ -120,12 +120,74 @@ import Testing
         let summed = try String(contentsOf: first, encoding: .utf8)
         func item(_ link: String) -> BatchTask.Item { .init(link: link, title: "合成", kind: "剪藏", source: "") }
         func perform(_ link: String, _ action: BatchTask.Action) async -> PersonalBatches.Outcome {
-            await PersonalBatchWork.perform(item(link), action, location, defaults: defaults)
+            await PersonalBatchWork(defaults: defaults).perform(item(link), action, location)
         }
         #expect(await perform("https://example.com/a", .collect) == .done)
         #expect(await perform("https://example.com/a", .process) == .done)
         guard case .failed(let note) = await perform("https://example.com/b", .process) else { Issue.record("应当说明正文不足"); return }
         #expect(note.contains("正文不足"))
         #expect(try String(contentsOf: first, encoding: .utf8) == summed)
+    }
+}
+
+extension PersonalBatchWorkTests {
+    private func page(_ address: String) throws -> WebCapture.ArchivePage {
+        let body = String(repeating: "这是一段合成的正文，用来整理。", count: 60)
+        return .init(title: "合成网页", markdown: body, url: URL(string: address)!)
+    }
+
+    /// The whole way with stand-ins for the web and the model: a page that moved is kept once and summed up once.
+    @Test func aPageIsCollectedAndSummedUpOnce() async throws {
+        let root = try WorkflowTests().root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite("batch-whole-" + UUID().uuidString))), location = try LibraryLocation(root)
+        var reads = 0, summaries = 0
+        var tools = PersonalBatchWork.Tools()
+        tools.read = { _ in reads += 1; return try page("https://example.com/moved") }
+        tools.summarize = { _, _, _, _, _ in summaries += 1; return "合成摘要。" }
+        let work = PersonalBatchWork(defaults: defaults, tools: tools)
+        for link in ["https://example.com/old", "http://example.com/plain"] {
+            let item = BatchTask.Item(link: link, title: "合成", kind: "剪藏", source: "")
+            if link.hasPrefix("http:") { tools.read = { _ in reads += 1; return try page("http://example.com/plain") } }
+            let one = link.hasPrefix("http:") ? PersonalBatchWork(defaults: defaults, tools: tools) : work
+            #expect(await one.perform(item, .process, location) == .done)
+            // Also after a restart that lost the note of it: the page may be read again, and nothing is kept or paid twice.
+            #expect(await one.perform(item, .process, location) == .done)
+        }
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+        #expect(library.articles.count == 2 && summaries == 2 && reads <= 4)
+        #expect(library.articles.allSatisfy { $0.originals.values.first?.contains("tldr: \"合成摘要。\"") == true })
+    }
+}
+
+extension PersonalBatchWorkTests {
+    /// A finished episode that arrives again, and a sound file that is found in its list by its mark.
+    @Test func finishedAndSoundEpisodesAreNotDoneTwice() async throws {
+        let root = try WorkflowTests().root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite("batch-sound-" + UUID().uuidString))), location = try LibraryLocation(root)
+        var asked = 0
+        var tools = PersonalBatchWork.Tools()
+        let feed = "https://example.com/feed.xml"
+        tools.entries = { _, _ in
+            asked += 1
+            return try FeedParser().parse(Data("""
+            <rss><channel><title>合成节目</title>
+            <item><title>第一期</title><link>https://example.com/1</link><guid>1</guid><enclosure url="https://example.com/a.mp3" type="audio/mpeg"/></item>
+            <item><title>第二期</title><link>https://example.com/2</link><guid>2</guid><enclosure url="https://example.com/b.mp3" type="audio/mpeg"/></item>
+            </channel></rss>
+            """.utf8))
+        }
+        let work = PersonalBatchWork(defaults: defaults, tools: tools)
+        func item(_ file: String) -> BatchTask.Item {
+            .init(link: feed, title: "合成", kind: "播客", source: "合成节目", audio: BatchTask.Item.mark(ofSound: "https://example.com/" + file), feed: feed)
+        }
+        #expect(await work.perform(item("a.mp3"), .collect, location) == .done)
+        #expect(await work.perform(item("a.mp3"), .collect, location) == .done)
+        #expect(await work.perform(item("b.mp3"), .collect, location) == .done)
+        guard case .failed(let note) = await work.perform(item("gone.mp3"), .collect, location) else { Issue.record("应当说明这一期不在了"); return }
+        #expect(note.contains("已经没有") && asked == 1)
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+        #expect(library.articles.count == 2)
     }
 }

@@ -2,19 +2,40 @@ import Foundation
 import SparkMobile
 
 /// What is done with one article of a batch, with the same steps as on the Mac itself.
-@MainActor enum PersonalBatchWork {
+@MainActor final class PersonalBatchWork {
+    /// What reaches outside the library. A test gives stand-ins, so that nothing is fetched and no model is asked.
+    struct Tools {
+        var read: @MainActor (URL) async throws -> WebCapture.ArchivePage = { try await WebCapture().readForArchive($0) }
+        var pictureFetch: OfflineCapture.PictureFetch = OfflineCapture.download
+        var entries: @MainActor (Subscription, LocalLibrary) async throws -> [FeedParser.Entry] = { try await FeedSource.entries($0, library: $1) }
+        var summarize: @MainActor (ArticleSummaryInput, ContentProcessing.Document, LocalLibrary, ModelConnection,
+                                   @escaping @MainActor @Sendable () throws -> Void) async throws -> String = { input, document, library, selected, check in
+            try await ContentProcessing.articleSummary(input, doc: document, library: library, selected: selected,
+                                                       approval: selected.provider == .local ? nil : selected, check: check) { _ in }
+        }
+    }
+
+    private let defaults: UserDefaults
+    private let tools: Tools
+    /// A list is read once for the many episodes that are chosen from it.
+    private var lists = [URL: (read: Date, entries: [FeedParser.Entry])]()
+
+    init(defaults: UserDefaults, tools: Tools = Tools()) { (self.defaults, self.tools) = (defaults, tools) }
+
     /// The models that texts of a library would go to now.
     static func conditions(_ location: LibraryLocation, defaults: UserDefaults, library: String) -> BatchTask.Conditions {
         let jobs = LibraryJobs(location, defaults: defaults)
         func name(_ role: ModelRole) -> String {
             let target = jobs.target(role)
-            return target.model.isEmpty ? "" : target.provider.rawValue + " · " + target.model
+            guard !target.model.isEmpty else { return "" }
+            // The same name at another server sends the texts somewhere else.
+            let server = target.base.isEmpty ? "" : " · " + (URL(string: target.base).map { ($0.host ?? "") + ($0.port.map { ":\($0)" } ?? "") + $0.path } ?? target.base)
+            return target.provider.rawValue + " · " + target.model + server
         }
         return .init(library: library, episodeModel: name(.episode), articleModel: name(.quality))
     }
 
-    static func perform(_ item: BatchTask.Item, _ action: BatchTask.Action, _ location: LibraryLocation,
-                        defaults: UserDefaults) async -> PersonalBatches.Outcome {
+    func perform(_ item: BatchTask.Item, _ action: BatchTask.Action, _ location: LibraryLocation) async -> PersonalBatches.Outcome {
         // A window that shows this library and is at work goes first.
         guard ServiceExit.jobs.allObjects.allSatisfy({ $0.service.location != location || !$0.busy }) else { return .later("Mac 正在收录或整理。") }
         guard let url = URL(string: item.link) else { return .failed("链接无法读取。") }
@@ -40,8 +61,17 @@ import SparkMobile
         }
     }
 
-    private static func episode(_ item: BatchTask.Item, video: String, url: URL, _ action: BatchTask.Action,
-                                jobs: LibraryJobs, library: LocalLibrary) async throws -> PersonalBatches.Outcome {
+    private static func hasSummary(_ text: String) -> Bool {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        // The summary of an article is a line above its text, that of an episode is marked there or stands as a part of it.
+        if lines.first == "---", lines.dropFirst().prefix(while: { $0 != "---" }).contains(where: {
+            $0 == "spark_summary: complete" || $0.hasPrefix("tldr:") && $0.dropFirst(5).contains(where: { !" \"'".contains($0) })
+        }) { return true }
+        return ArticleSummaryInput.summarySection(lines) != nil
+    }
+
+    private func episode(_ item: BatchTask.Item, video: String, url: URL, _ action: BatchTask.Action,
+                         jobs: LibraryJobs, library: LocalLibrary) async throws -> PersonalBatches.Outcome {
         let kind = item.kind == "会议" ? "会议" : "播客"
         let feed = Subscription(title: item.source.isEmpty ? item.title : item.source, kind: kind, url: url, format: "youtube")
         let topic = MeetingTopic(id: video, title: item.title)
@@ -59,8 +89,7 @@ import SparkMobile
         let original = try LibraryWriter.latest(library.location, path: row.path)
         guard EpisodeWriter.pendingSummary(original) else {
             // Only one that has its summary counts as done. Anything else is said, not passed over.
-            let hasSummary = ArticleSummaryInput.summarySection(original.split(separator: "\n", omittingEmptySubsequences: false)) != nil
-            return hasSummary ? .done : .failed(item.title + "：已在书架，但没有可续做的字幕稿，请在 Mac 上打开整理。")
+            return Self.hasSummary(original) ? .done : .failed(item.title + "：已在书架，但没有可续做的字幕稿，请在 Mac 上打开整理。")
         }
         try await EpisodeWriter.completeSummary(library: library, path: row.path, original: original, model: target.model,
                                                 translationRoot: jobs.translationRoot, approvedCloud: cloud)
@@ -69,11 +98,17 @@ import SparkMobile
 
     /// An episode that is sound only is kept as a check of its list would keep it. Writing its words takes a transcription,
     /// which a batch does not start.
-    private static func sound(_ item: BatchTask.Item, audio: String, address: URL, _ action: BatchTask.Action,
-                              jobs: LibraryJobs, library: LocalLibrary) async throws -> PersonalBatches.Outcome {
+    private func sound(_ item: BatchTask.Item, audio: String, address: URL, _ action: BatchTask.Action,
+                       jobs: LibraryJobs, library: LocalLibrary) async throws -> PersonalBatches.Outcome {
         let feed = jobs.subscriptions.first { $0.url == address }
             ?? Subscription(title: item.source.isEmpty ? item.title : item.source, kind: "播客", url: address)
-        let entries = try await FeedSource.entries(feed, library: library)
+        let entries: [FeedParser.Entry]
+        if let known = lists[address], Date.now.timeIntervalSince(known.read) < 600 {
+            entries = known.entries
+        } else {
+            entries = try await tools.entries(feed, library)
+            lists[address] = (.now, entries)
+        }
         let isIt: @Sendable (FeedParser.Entry) -> Bool = { entry in
             let whole = URL(string: entry.enclosure, relativeTo: feed.url)?.absoluteString
             return !entry.enclosure.isEmpty && [entry.enclosure, whole ?? ""].contains { BatchTask.Item.mark(ofSound: $0) == audio }
@@ -83,36 +118,59 @@ import SparkMobile
         return action == .collect ? .done : .failed(item.title + "：已收下。纯声音的节目要先有文字稿，请在 Mac 上打开这期整理。")
     }
 
-    private static func page(_ item: BatchTask.Item, url: URL, _ action: BatchTask.Action,
-                             jobs: LibraryJobs, library: LocalLibrary) async throws -> PersonalBatches.Outcome {
-        let key = LinkIntake.pageKey(url)
-        func find(_ library: LocalLibrary) -> Article? {
-            library.articles.first { $0.meta.episodeURL.map(LinkIntake.pageKey) == key }
+    private struct AlreadyThere: Error {}
+
+    /// The address that an article was saved with, also one that is not of https.
+    private static func key(_ article: Article) -> String? {
+        if let url = article.meta.episodeURL { return LinkIntake.pageKey(url) }
+        guard let text = article.originals.values.first, text.hasPrefix("---\n") else { return nil }
+        for line in text.split(separator: "\n").dropFirst().prefix(while: { $0 != "---" }) where line.hasPrefix("url: ") {
+            let value = line.dropFirst(5)
+            let address = (try? JSONDecoder().decode(String.self, from: Data(value.utf8))) ?? String(value)
+            return URL(string: address).map(LinkIntake.pageKey)
         }
-        var current = library, article = find(library)
+        return nil
+    }
+
+    private func page(_ item: BatchTask.Item, url: URL, _ action: BatchTask.Action,
+                      jobs: LibraryJobs, library: LocalLibrary) async throws -> PersonalBatches.Outcome {
+        let asked = LinkIntake.pageKey(url)
+        var current = library, article = library.articles.first { Self.key($0) == asked }
         if article == nil {
             let filing = LinkFiling(kind: item.kind == "信息" || item.kind == "论文" ? item.kind : "剪藏", source: item.source)
-            _ = try await jobs.collectPage(url, filing, library: library, read: { try await WebCapture().readForArchive($0) },
-                                           pictureFetch: OfflineCapture.download)
-            current = try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: library)
-            article = find(current)
+            var kept = asked, there: Article?
+            do {
+                _ = try await jobs.collectPage(url, filing, library: library, read: { [tools] address in
+                    let found = try await tools.read(address)
+                    // A page that moved is saved under the address it moved to. It may be there from before.
+                    kept = LinkIntake.pageKey(SitePages.articleURL(address) ?? found.page.url)
+                    there = library.articles.first { Self.key($0) == kept }
+                    if there != nil { throw AlreadyThere() }
+                    return found
+                }, pictureFetch: tools.pictureFetch)
+            } catch is AlreadyThere {}
+            if let there {
+                article = there
+            } else {
+                current = try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: library)
+                article = current.articles.first { Self.key($0) == kept }
+            }
         }
         guard action == .process else { return .done }
         guard let article else { return .failed(item.title + "：收下了，但没有找到这篇，没有整理。") }
         let document = try ContentProcessing.Document(article)
         // One that has its summary is not paid for again.
-        if ArticleSummaryInput.summarySection(document.body.split(separator: "\n", omittingEmptySubsequences: false)) != nil { return .done }
+        if Self.hasSummary(document.original) { return .done }
         guard let input = document.summaryInput(kind: article.processingKind) else { return .failed(item.title + "：正文不足，没有整理。") }
         let selected = jobs.target(.quality)
-        let check: @MainActor @Sendable () throws -> Void = {
+        let check: @MainActor @Sendable () throws -> Void = { [current] in
             try Task.checkCancellation()
             guard jobs.target(.quality) == selected,
                   try LibraryWriter.latest(current.location, path: document.path).utf8.elementsEqual(document.original.utf8)
             else { throw LibraryIssue.changed }
         }
         try check()
-        let summary = try await ContentProcessing.articleSummary(input, doc: document, library: current, selected: selected,
-                                                                 approval: selected.provider == .local ? nil : selected, check: check) { _ in }
+        let summary = try await tools.summarize(input, document, current, selected, check)
         try check()
         try LibraryWriter.write(current.location, path: document.path, text: document.updated(summary), expected: document.original,
                                 beforePublish: { try check() })
