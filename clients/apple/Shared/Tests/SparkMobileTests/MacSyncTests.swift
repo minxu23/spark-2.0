@@ -18,6 +18,9 @@ actor FakeMac {
     var unavailable: String?
     var damage = false
     private(set) var asked = [String]()
+    /// The address for other networks that it gives, and whether it is asked from one.
+    var far: String?
+    var isElsewhere = false
     /// The logs of the research projects, by project. Nil for a Spark that does not know them yet.
     var studies: [String: [String]]?
     var studyTexts = [String: [String: Data]]()
@@ -54,14 +57,16 @@ actor FakeMac {
     var beforeArticle: (@Sendable () async throws -> Void)?
 
     private func answer(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        guard !down else { throw ReadingProblem.unreachable }
+        guard !down, !isElsewhere || request.url?.host() == "100.101.102.103" else { throw ReadingProblem.unreachable }
         let operation = request.url!.lastPathComponent, input = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any] ?? [:]
         asked.append(operation)
         func reply(_ status: Int, _ data: Data) -> (Data, HTTPURLResponse) { (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!) }
         func refuse(_ status: Int, _ reason: String) -> (Data, HTTPURLResponse) { reply(status, Data(#"{"error":"\#(reason)"}"#.utf8)) }
         guard !ended else { return refuse(403, "access_denied") }
         switch operation {
-        case "pair_status": return reply(200, Data(#"{"id":"phone","state":"allowed","expires":4000000000,"service":"personal"}"#.utf8))
+        case "pair_status":
+            let more = far.map { #","far":"\#($0)""# } ?? ""
+            return reply(200, Data(#"{"id":"phone","state":"allowed","expires":4000000000,"service":"personal"\#(more)}"#.utf8))
         case "pair_leave": return reply(200, Data(#"{"revoked":true}"#.utf8))
         case "library":
             if preparing > 0 { preparing -= 1; return refuse(503, "preparing") }
@@ -174,6 +179,55 @@ actor FakeMac {
 
     private func put(_ copies: [PhoneCopy.Article]) async {
         await mac.set { mac in for copy in copies { mac.copies[PhoneCopy.name(copy.key)] = copy } }
+    }
+
+    @Test func fromAnotherNetworkOnlyWithWiFiOrAYes() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        await mac.set { $0.far = "https://100.101.102.103:18764" }
+        await put([Self.copy("一", "甲。")])
+        let sync = try #require(session().mac)
+        sync.isOnWiFi = true
+        await sync.run()
+        #expect(sync.hasFar && !sync.lastByFar && !sync.isLimited && sync.last != nil)
+
+        // Away, without Wi-Fi: nothing of the library is asked for.
+        sync.isOnWiFi = false
+        await put([Self.copy("二", "乙。")])
+        await mac.set { $0.isElsewhere = true }
+        await mac.clear()
+        await sync.run()
+        #expect(sync.isLimited && !sync.isAway)
+        #expect(await !mac.asked.contains("library"))
+
+        // With Wi-Fi the library comes that way, and the address is known after Spark was closed.
+        let again = try #require(session().mac)
+        again.isOnWiFi = true
+        await again.run()
+        #expect(again.lastByFar && !again.isLimited)
+        #expect(try await again.library.entry(PhoneCopy.name("二")) != nil)
+
+        // Or when the person wants it without.
+        again.isOnWiFi = false
+        again.setFarMobile(true)
+        await mac.clear()
+        await again.run()
+        #expect(await mac.asked.contains("library"))
+
+        // The Mac takes it back.
+        await mac.set { ($0.far, $0.isElsewhere) = (nil, false) }
+        await again.run()
+        #expect(!again.hasFar && !again.isAway)
+        await mac.set { $0.isElsewhere = true }
+        await again.run()
+        #expect(again.isAway)
+    }
+
+    @Test func onlyAddressesOfTailscaleAreTaken() {
+        #expect(FarAddress.url("https://100.64.0.1:18764") != nil && FarAddress.url("https://100.127.255.254:1") != nil)
+        for text in [nil, "", "http://100.64.0.1:18764", "https://100.63.0.1:1", "https://100.128.0.1:1", "https://192.168.1.2:1", "https://100.64.0.1",
+                     "https://100.64.0.1:1/a", "https://a@100.64.0.1:1", "https://100.064.0.1:1", "https://100.64.0.1.example.com:1"] {
+            #expect(FarAddress.url(text) == nil, "\(text ?? "")")
+        }
     }
 
     @Test func personalReadingRoundTrip() async throws {

@@ -19,7 +19,7 @@ struct MacView: View {
                 } else if mac.isAway {
                     Text("现在连不上 Mac。它可能睡眠了、Spark 没有开着，或没有插着数据线、也不在同一个局域网。连上后会自己继续。").foregroundStyle(Color.tone(.muted))
                 }
-                if let last = mac.last { LabeledContent("上次同步", value: mac.lastByCable ? "\(last.syncWords)（数据线）" : last.syncWords) }
+                if let last = mac.last { LabeledContent("上次同步", value: last.syncWords + (mac.lastByCable ? "（数据线）" : mac.lastByFar ? "（Tailscale）" : "")) }
                 if !mac.isWorking { Button("立即同步") { Task { await mac.run() } } }
             } footer: {
                 FormWords("Spark 开着时，每分钟看一次 Mac 上有没有变化；插上数据线时走数据线。这里收录、修改和划线的也会回到 Mac。订阅带来而没有动过的文章只留在这里。")
@@ -38,6 +38,7 @@ struct MacView: View {
                 kept("留在 Mac 上的大文件", mac.left, "文章已经同步，下面这些文件太大，没有放到这台设备上。iPad 和展开的 iPhone Duo 能放下更大的文件。")
             }
             BatchQueueSection(mac: mac)
+            if mac.hasFar { far }
             feeds
             Section {
                 Button("断开这台 Mac", role: .destructive) { leaving = true }
@@ -56,6 +57,17 @@ struct MacView: View {
         .alert("Mac 没有收到", isPresented: $isUnheard) { Button("知道了") { dismiss() } } message: {
             Text("这台设备已经断开。Mac 现在连不上，请在 Mac 的设备列表里也移除这台设备。")
         }
+    }
+
+    /// Only while the Mac allows it.
+    private var far: some View {
+        Section {
+            if mac.isLimited { Text("现在经 Tailscale 连着 Mac，没有用 Wi-Fi，只交批量任务。") }
+            Toggle("没有 Wi-Fi 时也同步资料", isOn: Binding(get: { mac.farMobile }, set: mac.setFarMobile)).toggleStyle(.palette)
+        } header: { FormWords("不在同一个网络时（测试）") } footer: {
+            FormWords("两边都登录 Tailscale 并连上时，在外面也能连到这台 Mac。没有 Wi-Fi 时默认只交批量任务，打开后文章和图片也会用移动数据。")
+        }
+        .listRowBackground(Color.tone(.soft))
     }
 
     private var feeds: some View {

@@ -123,6 +123,25 @@ public struct PairingStatus: Decodable, Sendable, Equatable {
     public let digits: String?
     public let expires: Int
     public let service: String
+    /// Where the Mac is also reached from another network, while the person allows that there.
+    public var far: String?
+}
+
+/// An address that Tailscale gives to a computer of the same person. It is the same in every network.
+public enum FarAddress {
+    /// 100.64.0.0/10, written the plain way only.
+    public static func isOne(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false).map { part in UInt8(part).flatMap { String($0) == part ? $0 : nil } }
+        guard parts.count == 4, !parts.contains(nil), let second = parts[1] else { return false }
+        return parts[0] == 100 && (64...127).contains(second)
+    }
+
+    /// What a Mac said. Anything else than such an address is left out.
+    public static func url(_ text: String?) -> URL? {
+        guard let text, let url = URL(string: text), url.scheme == "https", let host = url.host(), isOne(host), let port = url.port,
+              text == "https://\(host):\(port)" else { return nil }
+        return url
+    }
 }
 
 public struct DocumentAttachment: Decodable, Sendable, Equatable {

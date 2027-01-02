@@ -54,6 +54,11 @@ import SparkCore
         var takesLarge = false
         /// Whether the last sync went over the cable.
         var byCable: Bool?
+        /// The address for other networks that this Mac gave, and whether the last sync went there.
+        var far: String?
+        var byFar: Bool?
+        /// The person lets articles come that way without Wi-Fi too.
+        var farMobile: Bool?
         var pairs = [String: Pair]()
         /// New articles that the Mac does not take, with their revision then.
         var refused: [String: Int]?
@@ -101,6 +106,22 @@ import SparkCore
     public private(set) var isAway = false
     /// The last sync went over the cable.
     public private(set) var lastByCable = false
+    /// The last sync came from another network.
+    public private(set) var lastByFar = false
+    /// The Mac allows this device to reach it from another network.
+    public private(set) var hasFar = false
+    /// The Mac is reached from another network, without Wi-Fi here. Only batches go then.
+    public private(set) var isLimited = false
+    /// Articles and pictures may be many, so without Wi-Fi the person is asked first.
+    public private(set) var farMobile = false
+    @ObservationIgnored private(set) var isByFar = false
+    /// Wi-Fi that is not the hotspot of a phone. It only matters for a Mac in another network.
+    @ObservationIgnored public var isOnWiFi = false {
+        didSet {
+            if oldValue, !isOnWiFi, isByFar, !farMobile { round?.cancel() }
+            if !oldValue, isOnWiFi, isLimited { Task { await run() } }
+        }
+    }
     /// The Mac answers over the cable in this round.
     @ObservationIgnored private var isByCable = false
     /// After a cable failed in the middle of a round, the next one goes over the network.
@@ -176,6 +197,7 @@ import SparkCore
         }
         isLoaded = true
         (name, last, lastByCable) = (contents.name, contents.last, contents.byCable == true)
+        (lastByFar, hasFar, farMobile) = (contents.byFar == true, far != nil, contents.farMobile == true)
         (feedState.isOn, feedState.shared) = (contents.syncsFeeds == true, contents.feeds?.count ?? 0)
         return true
     }
@@ -185,6 +207,28 @@ import SparkCore
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try JSONEncoder().encode(contents).write(to: file, options: LocalLibrary.options)
         } catch { throw LocalLibrary.Problem.disk }
+    }
+
+    // MARK: From another network
+
+    var far: URL? { FarAddress.url(contents.far) }
+
+    public func setFarMobile(_ on: Bool) {
+        guard load(), on != farMobile else { return }
+        (contents.farMobile, farMobile) = (on, on)
+        try? save()
+        if !on, isByFar, !isOnWiFi { round?.cancel() }
+        if on, isLimited { Task { await run() } }
+    }
+
+    /// It belongs to one pairing, and goes with it.
+    private func keepFar(_ text: String?) {
+        let new = FarAddress.url(text)
+        hasFar = new != nil
+        if !hasFar { (isLimited, isByFar) = (false, false) }
+        guard new?.absoluteString != contents.far else { return }
+        contents.far = new?.absoluteString
+        try? save()
     }
 
     // MARK: Pairing
@@ -200,10 +244,11 @@ import SparkCore
             UserDefaults.standard.removeObject(forKey: feedRevocationKey)
         }
         if let old = device.load(), old.token != new.token {
-            let client = MacClient(route: old.route, token: old.token, send: send)
+            let client = MacClient(route: old.route, token: old.token, far: far, send: send)
             Task { try? await client.leave() }
         }
         guard device.save(new) else { return false }
+        keepFar(nil)
         round?.cancel()
         (client, isPaired, problem, isAway) = (nil, true, nil, false)
         return true
@@ -211,7 +256,7 @@ import SparkCore
 
     /// The articles stay. False when the Mac did not hear of it.
     @discardableResult public func disconnect() async -> Bool {
-        let old = client ?? device.load().map { MacClient(route: $0.route, token: $0.token, send: send) }
+        let old = client ?? device.load().map { MacClient(route: $0.route, token: $0.token, far: far, send: send) }
         following?.cancel()
         following = nil
         round?.cancel()
@@ -227,6 +272,7 @@ import SparkCore
     private func forget(_ message: String?) {
         if load(), contents.syncsFeeds == true { setSyncsFeeds(false) }
         device.clear()
+        if load() { keepFar(nil) }
         (client, isPaired, problem, isAway) = (nil, false, message, false)
     }
 
@@ -299,7 +345,7 @@ import SparkCore
         if client == nil {
             // A locked phone does not show it.
             guard let saved = device.load() else { return }
-            client = MacClient(route: saved.route, token: saved.token, send: send)
+            client = MacClient(route: saved.route, token: saved.token, far: far, send: send)
         }
         guard let client else { return }
         await client.take(cable: avoidsCable ? nil : cable?.address)
@@ -308,12 +354,19 @@ import SparkCore
             let status = try await client.status()
             isByCable = await client.isByCable
             guard status.state == .allowed else { throw ReadingProblem.refused(status: 403, reason: "access_denied") }
+            guard client === self.client, !Task.isCancelled else { return }
+            keepFar(status.far)
+            await client.take(far: far)
+            isByFar = await client.isByFar
+            isLimited = isByFar && !isOnWiFi && !farMobile
             (isAway, problem) = (false, nil)
             defer { try? save() }
-            try await take(client)
-            try await supersede()
-            try await feeds(client)
-            try await studies(client)
+            if !isLimited {
+                try await take(client)
+                try await supersede()
+                try await feeds(client)
+                try await studies(client)
+            }
             try await handOver(client)
         } catch is CancellationError {
         } catch let failure as ReadingProblem {
@@ -327,7 +380,7 @@ import SparkCore
                 forget("Mac 上已经移除了这台设备。需要同步时请重新扫码，已经同步的资料都还在。")
             // A cable that was pulled is no reason to say that the Mac is away. The network is tried at once.
             case .unreachable, .lost:
-                if isByCable { (isByCable, isCut) = (false, true) } else { isAway = true }
+                if isByCable { (isByCable, isCut) = (false, true) } else { (isAway, isLimited) = (true, false) }
             case .certificate: problem = "连到的电脑不是配对时的那一台，没有同步。"
             case .refused(507, _): problem = "Mac 的磁盘空间不够，这次没有同步完。"
             case .refused(503, _): problem = "Mac 上的资料库现在打不开。请在 Mac 上打开 Spark 看一下。"
@@ -358,6 +411,7 @@ import SparkCore
         }
         (contents.last, last) = (Date(), Date())
         (contents.byCable, lastByCable) = (isByCable, isByCable)
+        (contents.byFar, lastByFar) = (isByFar, isByFar)
         await tell()
         try? FileManager.default.removeItem(at: arriving)
     }

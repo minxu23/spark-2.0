@@ -54,6 +54,12 @@ import SwiftUI
                         await session.writeBrief()
                     }
                 }
+                .task(id: session.mac == nil) {
+                    // Asked about Wi-Fi alone: with a VPN the usual path may not say what lies under it.
+                    for await path in NWPathMonitor(requiredInterfaceType: .wifi) {
+                        session.mac?.isOnWiFi = path.status == .satisfied && !path.isExpensive
+                    }
+                }
                 .onChange(of: session.episodes?.isWorking) { if let episodes = session.episodes { LongWork.follow(episodes) } }
                 .onChange(of: session.episodes?.isAwaited == true || vault.isBringing || (session.mac?.progress?.all ?? 0) > 20) { UIApplication.shared.isIdleTimerDisabled = $1 }
                 .onChange(of: vault.isOpen) { if !$1 { Formulas.shared.forget() } }

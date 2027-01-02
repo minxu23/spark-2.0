@@ -10,14 +10,24 @@ public actor MacClient {
     private var preferred = 0
     /// Where the Mac is reached over a cable. It comes before the addresses of the network.
     private var cable: URL?
-    private var addresses: [URL] { (cable.map { [$0] } ?? []) + route.addresses }
+    /// Where the Mac is reached from another network. It comes after the others, for at home they are nearer.
+    private var far: URL?
+    private var addresses: [URL] { (cable.map { [$0] } ?? []) + route.addresses + (far.map { [$0] } ?? []) }
 
-    public init(route: ServiceRoute, token: String, send: @escaping SparkTransport.Send = SparkTransport.send) {
-        (self.route, self.token, self.send) = (route, token, send)
+    public init(route: ServiceRoute, token: String, far: URL? = nil, farFirst: Bool = false, send: @escaping SparkTransport.Send = SparkTransport.send) {
+        (self.route, self.token, self.far, self.send) = (route, token, far, send)
+        if farFirst, far != nil { preferred = route.addresses.count }
         own = ReadingClient(route: route, token: token, send: send)
     }
 
     public var isByCable: Bool { cable != nil && preferred == 0 }
+    public var isByFar: Bool { far != nil && preferred == addresses.count - 1 }
+
+    /// What the Mac said in its last answer. The address in use stays in use, unless it is the one that is gone.
+    public func take(far new: URL?) {
+        if new == nil, isByFar { preferred = 0 }
+        far = new
+    }
 
     /// Before `status`. A cable is tried first whenever there is one.
     public func take(cable new: URL?) {

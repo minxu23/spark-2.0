@@ -34,7 +34,7 @@ struct PersonalPanel: View {
                 if share.tally.held > 0 { deletions }
                 if share.tally.asked > 0 { trashing }
                 if let request = share.request { card(request) }
-                if share.phase == .on { android; pairing }
+                if share.phase == .on { android; far; pairing }
                 if !share.active.isEmpty { devices }
                 if let batches = share.batches, batches.ledger.tasks.contains(where: { !$0.isOver }) { queue(batches) }
                 Text("Spark 开着才会同步，关掉窗口不影响。Mac 睡眠时手机连不上，醒来后会自己接着做。保险箱里的内容不会同步。订阅默认不同步，要同步时在手机的「我的 Mac」里打开。")
@@ -45,6 +45,7 @@ struct PersonalPanel: View {
         .task {
             while !Task.isCancelled {
                 share.tidy()
+                share.lookFar()
                 try? await Task.sleep(for: .seconds(5))
             }
         }
@@ -146,6 +147,17 @@ struct PersonalPanel: View {
                 case .failed(let reason): Text(reason)
                 }
             }.font(.callout).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var far: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("不在同一个网络时也能连接（测试）", isOn: Binding(get: { share.allowsFar }, set: share.allowFar))
+                .toggleStyle(.switch).accessibilityIdentifier("profile.personal.far")
+            Text(!share.allowsFar ? "需要在这台 Mac 和手机上都装好 Tailscale，并登录同一个账号。目前支持 iPhone 和 iPad。"
+                 : share.farHost == nil ? "没有找到 Tailscale。请打开它并连上。"
+                 : "已找到 Tailscale。手机先在同一个网络里同步一次，之后在外面也能连到这台 Mac。")
+                .font(.callout).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
 
