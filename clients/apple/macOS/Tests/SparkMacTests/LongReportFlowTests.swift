@@ -16,6 +16,7 @@ import Testing
     }
 
     private static func answer(_ prompt: String) -> String {
+        if prompt.contains("报告关注点") { return "覆盖接入排队与扩容的分歧。" }
         if prompt.contains("你是检索助手") { return "含义|A|电网|电网扩容|-\n近期|-\nA|3|电网\nA|3|接入" }
         if prompt.contains("你是检索筛选助手") {
             // One line for each candidate, by its title.
@@ -39,9 +40,10 @@ import Testing
             (try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": text], "finish_reason": reason]]]), 200)
         }
         var bodies = [[String: Any]]()
+        var question = "问"
         func ask(_ answers: [(Data, Int)]) async throws -> String {
             bodies = []
-            return try await target.piece("问", most: 6000, send: { request in
+            return try await target.piece(question, most: 6000, send: { request in
                 let body = try #require(request.httpBody)
                 bodies.append(try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any]))
                 return answers[min(bodies.count, answers.count) - 1]
@@ -93,6 +95,8 @@ import Testing
         #expect(draft.excluded.compactMap { titles[$0] } == ["旧桥"])
         #expect(model.sent.allSatisfy { $0.target == jobs.target(.summary) })
 
+        #expect(draft.focus == "覆盖接入排队与扩容的分歧。" && draft.autoFocus == draft.focus)
+        #expect(draft.trail?.judged.count == 3)
         let searched = model.sent.count
         workspace.writeLongReport(draft, ask: model.ask)
         await finish(jobs)
@@ -117,6 +121,7 @@ import Testing
         #expect(saved.kind == "报告")
         let path = try #require(saved.documents.first?.path)
         let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        #expect(text.contains("### 资料怎么选的") && text.contains("- 旧桥（相关度2：合成理由）"))
         #expect(text.contains("report_type: 专题研究") && text.contains("## 出处") && text.contains("[2] "))
     }
 
@@ -139,6 +144,56 @@ import Testing
         }
         func close() { try? FileManager.default.removeItem(at: root.folder) }
         var project: InvestmentProject { get throws { try #require(store.entry(id)?.project) } }
+    }
+
+    @Test nonisolated func aQuestionOfALongReportArrivesWhole() async throws {
+        let question = String(repeating: "字", count: 120_000)
+        var sent = 0
+        _ = try await ModelConnection(provider: .router, model: "fixture").piece(question, most: 100, send: { request in
+            let body = try JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? [String: Any]
+            sent = ((body?["messages"] as? [[String: Any]])?.first?["content"] as? String)?.count ?? 0
+            return (try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": "答"], "finish_reason": "stop"]]]), 200)
+        }, credentials: { _ in "fixture" })
+        #expect(sent == 120_000)
+    }
+
+    @Test func aFocusMadeForATopicGoesWithItAndATypedOneStays() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("long-report-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let location = try LibraryLocation(root)
+        try LibraryWriter.write(location, path: "Spark/信息/电网排队.md", text: "# 电网排队\n\n电网接入排队变长。")
+        let defaults = try #require(UserDefaults(suiteName: testSuite("LongReportFocus.\(UUID())")))
+        let workspace = Workspace(local: try await LocalLibrary.load(LocalLibrary.scan(location)), defaults: defaults)
+        let jobs = try #require(workspace.jobs)
+        jobs.provider = .claude
+        jobs.model = "fixture-writer"
+        var answer: String? = "第一段关注点。"
+        let model = LongReportModel()
+        let ask: LongReportAsk = { target, prompt, most in
+            guard prompt.contains("报告关注点") else { return try await model.ask(target, prompt, most) }
+            guard let answer else { throw LongReport.Problem("超时") }
+            return answer
+        }
+        let draft = ReportDraft(.long, topic: "电网")
+        workspace.makeReport(draft)
+        func search(_ topic: String) async {
+            draft.topic = topic
+            workspace.searchLongReport(draft, ask: ask)
+            await finish(jobs)
+        }
+        await search("电网")
+        #expect(draft.focus == "第一段关注点。")
+        answer = "第二段关注点。"
+        await search("接入")
+        #expect(draft.focus == "第二段关注点。")
+        answer = nil
+        await search("电网")
+        #expect(draft.focus.isEmpty && draft.error.isEmpty)
+        draft.focus = "我自己写的"
+        answer = "第三段关注点。"
+        await search("接入")
+        #expect(draft.focus == "我自己写的")
     }
 
     @Test func materialsAModelMayNotReadAreNotSentToIt() async throws {

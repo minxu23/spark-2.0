@@ -1,5 +1,6 @@
 import Foundation
 import SparkIngestion
+import SparkMobile
 
 extension EpisodeWriter {
     static func pendingSummary(_ original:String) -> Bool {
@@ -22,6 +23,7 @@ extension EpisodeWriter {
         progress:@escaping @MainActor @Sendable (String)->Void = {_ in},
         translationRoot:URL? = nil, approvedCloud:ModelConnection? = nil,
         podcastPrompt:(@Sendable (String,String) async throws -> String)? = nil,
+        speakerAsk: EpisodeSpeakers.Ask? = nil,
         checkPodcastWrite: @MainActor @Sendable () throws -> Void = {},
         generate:@Sendable (EpisodeNotes,String,@MainActor @Sendable (String)->Void) async throws -> String? = {
             try await $0.localSummary(model:$1,progress:$2)
@@ -81,10 +83,24 @@ extension EpisodeWriter {
                     }
                 }
             }
+            // Only a cloud model is asked who speaks. Without an answer the episode is kept without names,
+            // so that what was paid for the translation and the summary is not lost.
+            var named = updated
+            let ask:EpisodeSpeakers.Ask? = speakerAsk ?? (podcastPrompt != nil ? nil : approvedCloud.map { cloud in
+                { prompt,limit,timeout in try await cloud.manuscriptText(prompt,maxTokens:limit,timeout:timeout) }
+            })
+            if let ask, draft.header.contains("kind: \"播客\"") || library.records[path]?.article.kind == "播客" {
+                try await checkPodcastWrite()
+                guard try LibraryWriter.latest(library.location,path:path).utf8.elementsEqual(original.utf8)
+                else { throw LibraryWriter.Conflict() }
+                await progress("正在区分发言人")
+                do { named = try await SpeakerMarks.added(to:updated,ask:ask) }
+                catch { try Task.checkCancellation() }
+            }
             try await MainActor.run {
                 try Task.checkCancellation()
                 try checkPodcastWrite()
-                try LibraryWriter.write(library.location,path:path,text:updated,expected:original)
+                try LibraryWriter.write(library.location,path:path,text:named,expected:original)
             }
             return
         }

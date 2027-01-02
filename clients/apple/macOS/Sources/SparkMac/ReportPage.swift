@@ -103,7 +103,7 @@ struct ReportPage: View {
                             .accessibilityIdentifier("review.report.search")
                     }
                 }
-                Text("检索会调用模型，最多\(TopicFinder.calls)次。相关度3分以上的自动选中。").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Text("检索会调用模型，最多\(TopicFinder.calls + 1)次。相关度3分以上的自动选中，最多\(TopicFinder.mostChosen)篇，可以增减；并按主题写一段关注点，可以改。").font(.system(size: 13)).foregroundStyle(Theme.muted)
             }
             TextField("关注点（可不填）", text: $draft.focus, axis: .vertical).textFieldStyle(.roundedBorder).lineLimit(1...4)
             PageChoice(names: LongReport.Depth.allCases.map(\.rawValue), choice: Binding { draft.depth.rawValue } set: {
