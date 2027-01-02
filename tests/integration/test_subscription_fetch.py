@@ -144,6 +144,25 @@ class SubscriptionFetchTests(unittest.TestCase):
                      published="", summary="Info")])
             self.assertTrue(any(("/feeds/videos.xml?" + query).encode() in call.args[0] for call in self.stream.sendall.call_args_list))
 
+    def test_all_of_a_channel_is_its_feed_and_its_uploads(self):
+        channel = "UC" + "a" * 22
+        feed = [dict(title="One", url="https://www.youtube.com/watch?v=video1", published="2026-01-01", guid="1", summary="")]
+        with patch.object(fetch, "discover", return_value=list(feed)), \
+             patch.object(fetch, "playlist", return_value=([("video1", "One"), ("video2", "Two")], True)) as listed:
+            rows, complete = fetch.everything("https://www.youtube.com/channel/" + channel)
+        listed.assert_called_once_with("UU" + "a" * 22)
+        self.assertEqual([(r["url"][-6:], r["published"], r.get("listed", False), "whole" in r) for r in rows],
+                         [("video1", "2026-01-01", False, False), ("video2", "", True, False)])
+        self.assertTrue(complete)
+        # Nothing read of the list is a failure, and other sources have nothing more to ask for.
+        with patch.object(fetch, "discover", return_value=list(feed)), patch.object(fetch, "playlist", return_value=([], False)):
+            with self.assertRaises(ValueError):
+                fetch.everything("https://www.youtube.com/channel/" + channel)
+        for url in ("https://www.youtube.com/playlist?list=PL-x", "https://feeds.example.invalid/show"):
+            with patch.object(fetch, "discover", return_value=list(feed)), patch.object(fetch, "playlist") as listed:
+                self.assertEqual(fetch.everything(url), (feed, True))
+            listed.assert_not_called()
+
     def test_a_playlist_is_read_to_its_end(self):
         def row(key, title="T"):
             return {"lockupViewModel": {"contentType": "LOCKUP_CONTENT_TYPE_VIDEO", "contentId": key,
