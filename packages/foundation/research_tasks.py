@@ -8,7 +8,7 @@ import math
 import re
 import time
 
-from . import materials, reading, reports, storage
+from . import materials, reading, reports, storage, tracking_model
 from .member_models import chosen, name
 from .workspace import Problem, emit, fingerprint, require, string
 
@@ -31,6 +31,8 @@ ANTHROPIC = {"claude-fable-5-2": (8, 40), "claude-fable-5-1": (10, 50), "claude-
              "claude-sonnet-4-6": (3, 15), "claude-haiku-5-5": (.5, 2.5), "claude-haiku-4-5": (1, 5)}
 ROOM = dict(research=12_000, report=16_000)
 KEPT = 200         # tasks of one member
+LOOKS = 200        # new materials of one task that may wait for the small model
+TRIES = 3
 ENDED = ("refused", "failed", "finished")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS research_tasks(
@@ -42,7 +44,12 @@ CREATE TABLE IF NOT EXISTS research_steps(task INTEGER, step INTEGER, cited TEXT
 CREATE TABLE IF NOT EXISTS research_costs(member TEXT, at INTEGER NOT NULL, spent INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS research_costs_by_member ON research_costs(member,at);
 CREATE TABLE IF NOT EXISTS research_found(
-    task INTEGER, sequence INTEGER, material TEXT NOT NULL, reason TEXT NOT NULL, word TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(task,sequence));
+    task INTEGER, sequence INTEGER, material TEXT NOT NULL, reason TEXT NOT NULL, word TEXT NOT NULL, at INTEGER NOT NULL,
+    related INTEGER, PRIMARY KEY(task,sequence));
+CREATE TABLE IF NOT EXISTS research_looks(
+    task INTEGER, material TEXT NOT NULL, revision TEXT NOT NULL, word TEXT NOT NULL, at INTEGER NOT NULL, place INTEGER NOT NULL,
+    tries INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL, PRIMARY KEY(task,material));
+CREATE TABLE IF NOT EXISTS research_missed(task INTEGER PRIMARY KEY, number INTEGER NOT NULL);
 """
 
 
@@ -83,7 +90,9 @@ def capabilities(space, available, role, db, me):
     on = bool(available and space.research and role in ("owner", "member"))
     choice = chosen(space, db, me) if on else None
     price = price_of(space, choice) if choice else None
-    return dict(version=1, topic=bool(on and space.own_models), tracking=on, daily=space.research["daily"] if on else 0,
+    return dict(version=1, topic=bool(on and space.own_models), tracking=on,
+                # Without a small model on the server tracking goes by names alone, and the client says that this may miss things.
+                trackingModel=space.tracker["model"] if on and space.tracker else "", daily=space.research["daily"] if on else 0,
                 # A smaller limit than this cannot pay for a report.
                 least=worst(price, REPORT * 3, reports.SOURCES, "report") if price else 0,
                 # Dollars for a million tokens of the chosen model, in and out, at most. Empty when it is not known, and then no topic starts.
@@ -170,7 +179,7 @@ def _start(space, db, me, data, now):
                (me, task["id"], task["kind"], written, model, now, now if task["kind"] == "topic" else now + DAY, place))
     old = [row[0] for row in db.execute("""SELECT num FROM research_tasks WHERE member=? AND state IN ('refused','failed','finished')
                                            ORDER BY num DESC LIMIT -1 OFFSET ?""", (me, KEPT))]
-    for table, key in (("research_steps", "task"), ("research_found", "task"), ("research_tasks", "num")):
+    for table, key in (("research_steps", "task"), ("research_found", "task"), ("research_looks", "task"), ("research_missed", "task"), ("research_tasks", "num")):
         db.executemany(f"DELETE FROM {table} WHERE {key}=?", [(num,) for num in old])
     emit(db, me, "research_start", fingerprint(task["id"]), at=now)
     return _view(_own(db, me, task["id"]))
@@ -196,9 +205,13 @@ def call(space, db, op, user, data, now):
         # A finding about something that the member may no longer open stays away.
         found = materials.library(db, me, now)
         rows = db.execute("SELECT * FROM research_found WHERE task=? AND sequence>? ORDER BY sequence LIMIT 201", (row["num"], data["after"])).fetchall()
-        items = [{key: one[key] for key in ("sequence", "material", "reason", "word", "at")} for one in rows[:200]
+        # `related` is what the small model said: true, false, or null when it was not asked or did not answer.
+        items = [dict({key: one[key] for key in ("sequence", "material", "reason", "word", "at")},
+                      related=None if one["related"] is None else bool(one["related"])) for one in rows[:200]
                  if one["reason"] == "removed" or one["material"] in found]
-        return dict(items=items, next=rows[:200][-1]["sequence"] if rows else data["after"], hasMore=len(rows) > 200)
+        missed = db.execute("SELECT number FROM research_missed WHERE task=?", (row["num"],)).fetchone()
+        return dict(items=items, next=rows[:200][-1]["sequence"] if rows else data["after"], hasMore=len(rows) > 200,
+                    waiting=db.execute("SELECT count(*) FROM research_looks WHERE task=?", (row["num"],)).fetchone()[0], missed=missed[0] if missed else 0)
     require(set(data) == {"id"})
     row = _own(db, me, string(data, "id").upper())
     if op == "research_stop" and row["state"] not in ENDED:
@@ -210,8 +223,8 @@ def call(space, db, op, user, data, now):
 # MARK: The work
 
 def _tell(db, num, now, **changes):
-    fields = ",".join(f"{key}=?" for key in changes)
-    db.execute(f"UPDATE research_tasks SET {fields},number=number+1,at=? WHERE num=?", (*changes.values(), now, num))
+    fields = "".join(f"{key}=?," for key in changes)
+    db.execute(f"UPDATE research_tasks SET {fields}number=number+1,at=? WHERE num=?", (*changes.values(), now, num))
 
 
 def recover(space):
@@ -293,7 +306,7 @@ def _next(space, now):
             if reason:
                 raise Refused(reason)
             if row["kind"] == "tracking":
-                _track(db, row, task, now)
+                _track(space, db, row, task, now)
                 return ()
             return _prepare(space, db, row, task, now)
         except Refused as problem:
@@ -452,14 +465,15 @@ def _keep(space, db, row, work, found, now):
     _tell(db, row["num"], now, state="finished", done=row["whole"], result=materials.name("doc", key))
 
 
-def _track(db, row, task, now):
-    """Looks at what changed on the shelf since the last time. It asks no model and sends nothing."""
+def _track(space, db, row, task, now):
+    """Looks at what changed on the shelf since the last time. It sends nothing. What is new waits for the small model, if there is one."""
     me, place = row["member"], json.loads(row["place"])
     found = materials.library(db, me, now)
     materials.update(db, me, now, found)
     scope = {one["material"] for one in task["scope"]["materials"]}
     words = [word for word in dict.fromkeys(part.strip() for part in re.split(r"[\n，,、；;]", task["question"])) if 2 <= len(word) <= 60][:20]
-    number = db.execute("SELECT coalesce(max(sequence),0) FROM research_found WHERE task=?", (row["num"],)).fetchone()[0]
+    # What a slow model has not read yet takes room from today, so the queue never grows without end.
+    looks = db.execute("SELECT count(*) FROM research_looks WHERE task=?", (row["num"],)).fetchone()[0]
     for _ in range(materials.KEPT // materials.PAGE + 1):
         page = materials.changes_after(db, me, place, materials.PAGE)
         for change in page["changes"]:
@@ -468,16 +482,95 @@ def _track(db, row, task, now):
                 reason = change["kind"]
             elif change["kind"] == "added" and found.get(material, ("", False))[1]:
                 word = _mentions(db, material, words)
+                if space.tracker and looks < LOOKS:
+                    looks += 1
+                    db.execute("INSERT OR REPLACE INTO research_looks(task,material,revision,word,at,place,due) VALUES(?,?,?,?,?,?,?)",
+                               (row["num"], material, found[material][0], word, change["at"], looks, now))
+                    continue
+                if space.tracker and not word:
+                    _missed(db, row["num"])
                 reason = "added" if word else None
             if reason:
-                number += 1
-                db.execute("INSERT INTO research_found VALUES(?,?,?,?,?,?)", (row["num"], number, material, reason, word, change["at"]))
+                _found(db, row["num"], material, reason, word, change["at"])
         place = page["next"]
         if not page["hasMore"]:
             break
-    db.execute("DELETE FROM research_found WHERE task=? AND sequence<=?", (row["num"], number - 2000))
     db.execute("UPDATE research_tasks SET place=?,due=? WHERE num=?", (json.dumps(place), now + DAY, row["num"]))
     _tell(db, row["num"], now, done=row["done"] + 1, whole=row["done"] + 1)
+
+
+def _found(db, num, material, reason, word, at, related=None):
+    number = db.execute("SELECT coalesce(max(sequence),0)+1 FROM research_found WHERE task=?", (num,)).fetchone()[0]
+    db.execute("INSERT INTO research_found VALUES(?,?,?,?,?,?,?)", (num, number, material, reason, word, at, related))
+    db.execute("DELETE FROM research_found WHERE task=? AND sequence<=?", (num, number - 2000))
+
+
+def _missed(db, num):
+    db.execute("INSERT INTO research_missed VALUES(?,1) ON CONFLICT(task) DO UPDATE SET number=number+1", (num,))
+
+
+def _open_look(space, db, one, now):
+    """The task and the text, or None when the task ended or the text is no longer this one. Checked before the model is asked and again after."""
+    db.create_function("doc_hash", 1, reading.doc_hash)
+    db.create_function("has_text", 1, reading.has_text)
+    row = db.execute("SELECT * FROM research_tasks WHERE num=?", (one["task"],)).fetchone()
+    if not row or row["state"] != "waiting":
+        return None
+    task = json.loads(row["task"])
+    try:
+        _member(space, db, row, now)
+    except Refused:
+        return None
+    if refusal(db, space.mode, row["member"], task, now):
+        return None
+    found = materials.text(db, row["member"], one["material"], one["revision"], now)
+    return found and (task, found)
+
+
+def look(space, clock=time.time, stop=None):
+    """Let the small model read one new material for one task. It only adds: a name that was found stays found whatever the model says."""
+    if not space.research or not space.tracker:
+        return False
+    now = int(clock())
+    with space.transaction() as db:
+        one = db.execute("SELECT * FROM research_looks WHERE due<=? ORDER BY tries,place,task LIMIT 1", (now,)).fetchone()
+        if not one:
+            return False
+        owner = db.execute("SELECT member FROM research_tasks WHERE num=?", (one["task"],)).fetchone()
+        present = materials.library(db, owner["member"], now).get(one["material"]) if owner else None
+        if present and present[1] and present[0] != one["revision"]:
+            # Changed since it was found. The present text is read.
+            db.execute("UPDATE research_looks SET revision=? WHERE task=? AND material=?", (present[0], one["task"], one["material"]))
+            one = dict(one, revision=present[0])
+        opened = _open_look(space, db, one, now)
+        if not opened:
+            db.execute("DELETE FROM research_looks WHERE task=? AND material=?", (one["task"], one["material"]))
+            return True
+    task, text = opened
+    try:
+        related = tracking_model.related(space.tracker, task["question"], text["title"], "\n".join(text["paragraphs"]), one["word"])
+    except Problem as problem:
+        print("跟踪用的小模型没有回答", problem.reason, flush=True)
+        related = None
+    if stop and stop.is_set():
+        return False
+    now = int(clock())
+    with space.transaction() as db:
+        mine = (one["task"], one["material"])
+        if not db.execute("SELECT 1 FROM research_looks WHERE task=? AND material=? AND revision=?", (*mine, one["revision"])).fetchone():
+            return True
+        if not _open_look(space, db, one, now):
+            return True  # The next round reads the new text or lets it go.
+        if related is None and not one["word"] and one["tries"] + 1 < TRIES:
+            db.execute("UPDATE research_looks SET tries=tries+1,due=? WHERE task=? AND material=?", (now + 3600, *mine))
+            return True
+        db.execute("DELETE FROM research_looks WHERE task=? AND material=?", mine)
+        if one["word"] or related:
+            _found(db, one["task"], one["material"], "added", one["word"], one["at"], related)
+            _tell(db, one["task"], now)
+        elif related is None:
+            _missed(db, one["task"])
+    return True
 
 
 def _mentions(db, material, words):
@@ -490,26 +583,29 @@ def _mentions(db, material, words):
 
 
 def start(space, stop):
-    """One task at a time, in a thread of its own, so research never holds up episodes or feeds."""
+    """One task at a time, in a thread of its own, so research never holds up episodes or feeds. The slow small model has another one."""
     import threading
     if not space.research:
-        return None
+        return []
     recover(space)
 
-    def work():
+    def work(step):
         while not stop.is_set():
             try:
-                if not tick(space, stop=stop):
+                if not step(space, stop=stop):
                     stop.wait(10)
             except Exception as problem:
                 if stop.is_set():
                     return
                 print("研究调度异常", type(problem).__name__, flush=True)
                 try:
-                    recover(space)
+                    if step is tick:
+                        recover(space)
                 except Exception:
                     pass  # The next round tries again.
                 stop.wait(60)
-    thread = threading.Thread(target=work, name="research", daemon=True)
-    thread.start()
-    return thread
+    threads = [threading.Thread(target=work, args=(step,), name=name_, daemon=True)
+               for step, name_ in ((tick, "research"), *([(look, "tracking")] if space.tracker else []))]
+    for thread in threads:
+        thread.start()
+    return threads

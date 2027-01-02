@@ -147,6 +147,8 @@ class Workspace:
         self.articles_first = False
         # What the administrator allows for research while nobody is connected. None leaves it off.
         self.research = None
+        # A small model on the administrator's own machine that helps tracking. None leaves it to names.
+        self.tracker = None
         require(mode in ("local","team", "cloud") and quota > 0)
         self.path, self.mode, self.quota = path, mode, quota
         self.turns, self.callers = Turns(), {}
