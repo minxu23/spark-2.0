@@ -10,7 +10,7 @@ from contextlib import closing
 from unittest.mock import patch
 
 from packages.episodes import models
-from packages.foundation import materials, research_tasks, restoration
+from packages.foundation import materials, research_tasks, restoration, tracking_model
 from packages.foundation.workspace import Workspace
 from test_cloud_episodes import CHOICE, KEY, OWNER, Server, Worker
 
@@ -421,6 +421,94 @@ class Research(Shelf):
         self.run_all(clock=lambda: later + 86_400 * 4)
         self.assertEqual(self.state(task)["refusal"], "consent")
 
+    def tracked(self, answer, **settings):
+        """A tracking task with four new materials, and a stand-in for the small model."""
+        self.space.tracker = dict(model="small")
+        self.asked = []
+
+        def related(tracker, subject, title, text, word=""):
+            self.asked.append((text, word))
+            said = answer(text)
+            if said is None:
+                raise tracking_model.Problem(502, "tracking_model")
+            return said
+        patcher = patch.object(tracking_model, "related", related)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        task = self.task(kind="tracking", question="云帆、星图", **settings)
+        task["consent"].update(usesCloudModel=False, until=task["consent"]["until"] + 86_400 * 30)
+        self.call(self.alice, "research_start", task=task)
+        for key, body in dict(n="今天 星图 发布。", m="无关。", o="StarMap 的新进展。", p="顺带提到 云帆。").items():
+            self.put(self.alice, key, body)
+        self.later = time.time() + 86_500
+        self.run_all(clock=lambda: self.later)
+        return task
+
+    def looks(self, **more):
+        with patch("builtins.print"):
+            while research_tasks.look(self.space, **(dict(clock=lambda: self.later) | more)):
+                pass
+
+    def found(self, task):
+        page = self.call(self.alice, "research_findings", id=task["id"], after=0)
+        return {one["material"]: (one["word"], one["related"]) for one in page["items"]}, page["waiting"], page["missed"]
+
+    def test_the_small_model_adds_what_names_miss_and_takes_nothing_away(self):
+        task = self.tracked(lambda text: "发布" in text or "StarMap" in text)
+        self.assertEqual(self.found(task), ({}, 4, 0))
+        self.looks()
+        self.assertEqual(self.found(task), (dict(n=("星图", True), o=("", True), p=("云帆", False)), 0, 0))
+        self.assertEqual((self.state(task)["spent"], self.space.worker.seen), (0, []))
+        self.assertEqual(self.call(self.alice, "capabilities")["research"]["trackingModel"], "small")
+        self.space.tracker = None
+        self.assertEqual(self.call(self.alice, "capabilities")["research"]["trackingModel"], "")
+        self.assertIs(research_tasks.look(self.space), False)
+
+    def test_without_an_answer_names_still_count_and_the_rest_is_told(self):
+        task = self.tracked(lambda text: None)
+        self.looks()
+        self.assertEqual(self.found(task), (dict(n=("星图", None), p=("云帆", None)), 2, 0))
+        for _ in range(2):
+            self.later += 3601
+            self.looks()
+        self.assertEqual(self.found(task)[1:], (0, 2))
+
+    def test_the_small_model_reads_only_what_the_member_still_has_and_wants(self):
+        hooks = []
+
+        def answer(text):
+            if hooks:
+                hooks.pop()()
+            return True
+        task = self.tracked(answer)
+        self.put(self.alice, "n", "换过的。", self.call(self.alice, "reader", kind="doc", id="n")["rev"])   # before it was read
+        hooks.append(lambda: self.call(self.alice, "archive", id="m", rev=self.call(self.alice, "reader", kind="doc", id="m")["rev"]))   # while it is read
+        self.looks()
+        self.assertEqual((set(self.found(task)[0]), self.found(task)[1:]), ({"n", "o", "p"}, (0, 0)))
+        read = [text for text, _ in self.asked]
+        self.assertIn("换过的。", read)
+        self.assertNotIn("今天 星图 发布。", read)
+
+    def test_a_stopped_tracking_reads_nothing_more(self):
+        task = self.tracked(lambda text: True)
+        self.call(self.alice, "research_stop", id=task["id"])
+        self.looks()
+        self.assertEqual((self.found(task), self.asked), (({}, 0, 0), []))
+
+    def test_names_are_not_lost_when_the_model_is_taken_away(self):
+        task = self.tracked(lambda text: True)
+        self.space.tracker = None
+        self.run_all(clock=lambda: self.later + 86_500)
+        self.assertEqual(self.found(task), (dict(n=("星图", None), p=("云帆", None)), 0, 2))
+
+    def test_more_than_a_day_can_hold_is_told(self):
+        with patch.object(research_tasks, "LOOKS", 1):
+            task = self.tracked(lambda text: True)
+            self.looks()
+        found, waiting, missed = self.found(task)
+        self.assertTrue({"n", "p"} <= set(found))
+        self.assertEqual((waiting, len(found) + missed), (0, 4))
+
     def test_a_restored_backup_starts_nothing(self):
         task = self.task()
         self.call(self.alice, "research_start", task=task)
@@ -466,8 +554,14 @@ class Research(Shelf):
             self.assertIsNone(session.workspace.research)
         file = self.root / "env"
         file.write_text("SPARK_PORT=18762\nSPARK_RESEARCH=1\nSPARK_RESEARCH_PRICE_USD=3,15\nOTHER=x\n")
+        small = dict(SPARK_TRACKING_URL="http://127.0.0.1:8080/v1", SPARK_TRACKING_MODEL="small-4b")
         with patch.object(manage, "SETTINGS", file):
             self.assertEqual(manage.settings(), dict(SPARK_PORT="18762", SPARK_QUOTA="100", SPARK_RESEARCH="1", SPARK_RESEARCH_PRICE_USD="3,15"))
+            file.write_text("".join(f"{key}={part}\n" for key, part in small.items()))
+            self.assertEqual(manage.settings(), dict(SPARK_PORT="18762", SPARK_QUOTA="100", **small))
+            file.write_text("SPARK_TRACKING_URL=https://example.com/v1\n")
+            with self.assertRaises(manage.Failure):
+                manage.settings()
 
     def test_the_bill_of_the_provider_counts(self):
         self.reply["cost"] = 1234
@@ -516,3 +610,55 @@ class Research(Shelf):
 del Server
 if __name__ == "__main__":
     unittest.main()
+
+
+class SmallModel(unittest.TestCase):
+    def serve(self, reply, status=200):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                self.send_response(status)
+                self.send_header("Location", "http://127.0.0.1:1/")
+                self.end_headers()
+                self.wfile.write(reply if type(reply) is bytes else json.dumps(dict(choices=[dict(message=dict(content=reply))])).encode())
+
+            def log_message(self, *_):
+                pass
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), thread.join(), server.server_close()))
+        return tracking_model.settings(dict(SPARK_TRACKING_URL=f"http://localhost:{server.server_port}/v1/", SPARK_TRACKING_MODEL="small")), seen
+
+    def test_a_clear_answer_and_nothing_else_counts(self):
+        for said, meant in (("是", True), ("否。", False), ("<think>可能是</think>\n否", False)):
+            with self.subTest(said):
+                tracker, seen = self.serve(said)
+                self.assertIs(tracking_model.related(tracker, "主题", "题目", "正文"), meant)
+                self.assertEqual((seen[0][0], seen[0][1]["model"]), ("/v1/chat/completions", "small"))
+        for said, status in (("是否不清楚", 200), (None, 200), (b"{", 200), (b"[]", 200), ("是", 500), ("是", 302), (b"x" * 200_000, 200)):
+            with self.subTest(said=str(said)[:10], status=status):
+                tracker, _ = self.serve(said, status)
+                with self.assertRaises(tracking_model.Problem):
+                    tracking_model.related(tracker, "主题", "题目", "正文")
+
+    def test_only_an_address_of_the_administrator(self):
+        def chosen(address, model="m"):
+            return tracking_model.settings(dict(SPARK_TRACKING_URL=address, SPARK_TRACKING_MODEL=model))
+        self.assertIsNone(tracking_model.settings({}))
+        for address in ("http://127.0.0.1:8080/v1", "http://10.1.2.3/v1", "http://[::1]:8080/v1", "http://192.168.1.2:1"):
+            self.assertTrue(chosen(address), address)
+        with patch("builtins.print"):
+            for address in ("http://8.8.8.8/v1", "https://127.0.0.1/v1", "http://example.com/v1", "http://169.254.169.254/v1", "http://0.0.0.0/v1", "http://a@127.0.0.1/v1", "http://127.0.0.1:x/", ""):
+                self.assertIsNone(chosen(address), address)
+            self.assertIsNone(chosen("http://127.0.0.1/v1", ""))
+
+    def test_the_part_that_is_read(self):
+        text = "头" * 3000 + "云帆" + "尾" * 3000
+        self.assertIn("云帆", tracking_model.excerpt(text, "云帆"))
+        self.assertLess(len(tracking_model.excerpt(text, "云帆")), 2200)
+        self.assertEqual(len(tracking_model.excerpt(text, "")), 1500)
+

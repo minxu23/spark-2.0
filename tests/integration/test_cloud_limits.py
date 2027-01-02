@@ -97,7 +97,8 @@ class Storage(Cloud):
                  "investment_members", "investment_tracks", "investment_updates", "investment_marks", "investment_materials",
                  "audit",  # written by the service
                  "material_feeds", "material_seen", "read_progress",  # one short row per item
-                 "material_log", "research_steps", "research_costs", "research_found",  # only the latest are kept
+                 "material_log", "research_steps", "research_costs", "research_found", "research_looks",  # only the latest are kept
+                 "research_missed",  # one number per task
                  "identity", "space", "restores", "legacy_publications", "public_sources", "public_addresses"}  # the owner's
         with self.space.transaction() as c:
             tables = {row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
