@@ -113,7 +113,7 @@ extension LibraryJobs {
                         }
                     }
                 }
-                outcome = paused ? .paused : collected.count + failures.count < topics.count ? .stopped : .done
+                outcome = paused ? .paused : collected.union(failures.keys).count < topics.count ? .stopped : .done
                 if paused { why = "YouTube 要求暂停访问。" }
                 importSummary = (Task.isCancelled ? "已停止 · " : "") + "\(name)：已收录\(collected.count - skipped) · 原来就有\(skipped) · 未完成\(failures.count)"
                 log.insert(importSummary, at: 0)

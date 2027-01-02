@@ -1195,7 +1195,8 @@ enum LocalTasks {
                 if (error as? LibraryWriter.Failure)?.pauseYouTube == true {pausedYouTube = true}
                 let reason=(error as? LibraryWriter.Failure)?.errorDescription ?? ((error as? URLError)?.code == .timedOut ? "连接超时" : "无法读取来源")
                 finish(feed,message:reason,failed:true,at:plan.now)
-                news.append((feed.id.uuidString,feed.title,reason))
+                // A source that keeps failing would push everything else out of the list.
+                if feed.failed != true { news.append((feed.id.uuidString,feed.title,reason)) }
             }
         }
         guard authorized() else {return}

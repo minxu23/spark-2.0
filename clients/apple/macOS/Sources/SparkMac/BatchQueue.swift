@@ -51,7 +51,7 @@ extension LibraryJobs {
         let cloud = paidModel(plan), paying = Self.paying(chosen)
         let entry = QueuedBatch(id: UUID().uuidString, mode: plan.mode.rawValue, sources: feeds.map(\.id),
                                 rows: Dictionary(uniqueKeysWithValues: feeds.map { feed in (feed.id.uuidString, chosen.filter { $0.0.id == feed.id }.map(\.1)) }),
-                                provider: cloud?.provider.rawValue, model: cloud?.model)
+                                provider: cloud?.provider.rawValue, model: cloud?.model, base: cloud?.base)
         board.add(entry, title: Self.runTitle(plan.mode, feeds),
                   ceiling: paying > 0 ? cloud.map { CallBudget.notice(episodes: paying, target: $0) } : nil,
                   items: chosen.map { ($0.1.id, $0.1.title) })
@@ -85,12 +85,14 @@ extension LibraryJobs {
         let board = board, id = entry.id
         guard let workspace = queueWorkspace, workspace.jobs === self, let library = workspace.local, accepts(library.location),
               let run = board.runs.first(where: { $0.id == id }), let mode = EpisodeMode(rawValue: entry.mode) else {
-            board.hold(id, note: "资料库已经换过，请重新确认。")
+            board.hold(id, note: "资料库已经换过，请移除后重新勾选。")
+            board.holdAll("前面一批没能开始，点继续再试。")
             return
         }
         let target = episodeTarget
-        if let model = entry.model, target.model != model || target.provider.rawValue != entry.provider {
-            board.hold(id, note: "节目整理的模型变了，请重新确认。")
+        if let model = entry.model, target.model != model || target.provider.rawValue != entry.provider || entry.base.map({ $0 != target.base }) == true {
+            board.hold(id, note: "节目整理的模型或接口地址变了，请移除后重新勾选。")
+            board.holdAll("前面一批没能开始，点继续再试。")
             return
         }
         readOutcomes()
@@ -101,7 +103,7 @@ extension LibraryJobs {
             for asked in entry.rows[feed.id.uuidString] ?? [] where left.contains(asked.id) {
                 guard let i = results[feed.id]?.firstIndex(where: { $0.id == asked.id }), var row = results[feed.id]?[i] else { continue }
                 // Also after a crash, which may have left the saved original without its note in the list.
-                if row.needsSummary != true, row.video != nil, mode != .link,
+                if row.needsSummary != true, row.video != nil, mode != .link, !(feed.kind == "播客" && row.short == true),
                    let original = try? LibraryWriter.latest(library.location, path: row.path),
                    row.video.map({ Subscription.ownsArchive(original, video: $0) }) == true, EpisodeWriter.pendingSummary(original) {
                     row.status = .stored
@@ -120,8 +122,6 @@ extension LibraryJobs {
             board.end(item, of: id, .failed, reason: "往期清单里已经没有这一期，请检查更新后重新勾选。", kind: "清单里没有了")
         }
         let cloud = entry.model == nil ? nil : target
-        let plan = SubscriptionPlan(feeds: feeds, rows: results.filter { entry.sources.contains($0.key) }, selected: choices, scope: [], mode: mode, target: target,
-                                    dailyTarget: mode != .link && feeds.contains { $0.isYouTube && !$0.usesEpisodeModel } ? self.target(.summary) : nil)
         let sources = Set(entry.sources), io = io
         chain = true
         board.begin(id, title: run.title, items: [])
@@ -147,7 +147,13 @@ extension LibraryJobs {
             }
             let paused = board.asksPause(id)
             if !stopped, !paused, !choices.isEmpty {
-                collect(choices, mode: mode, workspace: workspace, approval: cloud, plan: plan, prepareRSS: io.prepareRSS,
+                // Made now: what was just gone on with has changed rows and subscriptions.
+                let now = subscriptions.filter { sources.contains($0.id) }
+                let plan = SubscriptionPlan(feeds: now, rows: results.filter { sources.contains($0.key) }, selected: choices, scope: [], mode: mode,
+                                            target: episodeTarget,
+                                            dailyTarget: mode != .link && now.contains { $0.isYouTube && !$0.usesEpisodeModel } ? self.target(.summary) : nil)
+                // Only the episodes that are left say whether the paid model is still asked.
+                collect(choices, mode: mode, workspace: workspace, approval: cloud == nil ? nil : paidModel(plan), plan: plan, prepareRSS: io.prepareRSS,
                         timedSubtitles: io.timedSubtitles, video: io.video, read: io.read, sources: sources, run: id)
                 if let working = task { await working.value }
                 else { unable = importSummary.isEmpty ? "没有开始，请重新确认。" : importSummary }
