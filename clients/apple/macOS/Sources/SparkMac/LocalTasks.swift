@@ -138,7 +138,11 @@ final class FeedParser:NSObject, XMLParserDelegate {
     }
 
     private static func plainFeedBody(_ html: String) -> String {
-        html.replacingOccurrences(of:"<[^>]*>",with:" ",options:.regularExpression)
+        // The code of an embedded chart is not text of the article; removing only its tags would keep it.
+        html.replacingOccurrences(of:#"(?is)<(script|style|noscript)\b[^>]*>.*?</\1\s*>"#,with:" ",options:.regularExpression)
+            // One long paragraph cannot be translated, so the paragraphs of the page are kept.
+            .replacingOccurrences(of:#"(?i)</(p|h[1-6]|li|blockquote|div|pre|tr)\s*>|<br\s*/?>"#,with:"\n\n",options:.regularExpression)
+            .replacingOccurrences(of:"<[^>]*>",with:" ",options:.regularExpression)
     }
 
     func parser(_ parser:XMLParser,didStartElement elementName:String,namespaceURI:String?,qualifiedName:String?,attributes attrs:[String:String]) {
