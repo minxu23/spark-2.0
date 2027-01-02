@@ -502,7 +502,7 @@ extension LibraryJobs {
         busy=true
         importSummary=""
         importProgress="正在核对资料库…"
-        if plan != nil {leftChosen=selection}
+        if plan != nil {leftChosen.formUnion(selection)}
         task=Task {
             defer {busy=false;importProgress="";task=nil}
             do {
@@ -587,6 +587,7 @@ extension LibraryJobs {
                                 try Task.checkCancellation()
                             },checkpoint:{ saved in
                                 for item in saved {
+                                    self.leftChosen.remove(item.choice(feed))
                                     if let i=self.results[feed.id]?.firstIndex(where:{$0.subscriptionKey==item.subscriptionKey}) {
                                         self.results[feed.id]?[i]=item
                                     }
@@ -678,7 +679,6 @@ extension LibraryJobs {
                 }
                 importSummary=(Task.isCancelled ? "已停止 · ":"")+"已收录 \(done) · 跳过 \(skipped) · 失败 \(failed)"
                 if paused {importSummary+=" · YouTube 已暂停，保留待选 \(deferred) 期"}
-                else if !Task.isCancelled {leftChosen=[]}
                 log.insert(importSummary,at:0)
                 saveStatus()
                 let latest=try await Task {try await LocalLibrary.load(LocalLibrary.scan(fresh.location),replacing:fresh)}.value
