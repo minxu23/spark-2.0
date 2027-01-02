@@ -395,7 +395,13 @@ class Organizer internal constructor(private val library: LocalLibrary, private 
                 if (found.skipped.isNotEmpty()) words += "跳过：${found.skipped}。"
                 if (all.size > MOST_SEARCHED) words += "只看了最近的${MOST_SEARCHED}篇。"
                 val known = articles.mapTo(HashSet()) { it.id }
-                Card("", Preview("整理${articles.size}篇", words, all.filter { it.id in known }.map(::row), if (articles.isEmpty()) "没有可以整理的文章。" else null, count = articles.size, button = "开始"), plan = plan, articles = articles)
+                val device = session.batchDevice
+                val blocked = when {
+                    articles.isEmpty() -> "没有可以整理的文章。"
+                    BatchLimit.isLarge(articles.size, device) -> BatchLimit.message(device)
+                    else -> null
+                }
+                Card("", Preview("整理${articles.size}篇", words, all.filter { it.id in known }.map(::row), blocked, count = articles.size, button = "开始"), plan = plan, articles = articles)
             }
             is Plan.Report -> {
                 val picked = plan.where?.let(::hits).orEmpty()

@@ -1,0 +1,107 @@
+{
+  "task_submit": [
+    {
+      "request": "AAAAAAAA-1234-4000-8000-000000000001",
+      "action": "process",
+      "conditions": {
+        "library": "L1",
+        "episodeModel": "合成 · 甲",
+        "articleModel": "合成 · 乙"
+      },
+      "items": [
+        {
+          "video": "A_b-1234567",
+          "link": "https://video.example/watch?v=A_b-1234567",
+          "title": "合成视频",
+          "kind": "会议",
+          "source": "合成会场",
+          "published": 1790000000,
+          "id": "v:A_b-1234567"
+        },
+        {
+          "link": "https://news.example/合成?a=1&b=%2F",
+          "title": "合成文章",
+          "kind": "信息",
+          "source": "合成来源",
+          "id": "ed9d90bddc3255d6c0e8e1e3b022955f"
+        }
+      ]
+    },
+    {
+      "request": "BBBBBBBB-1234-4000-8000-000000000002",
+      "action": "collect",
+      "conditions": {
+        "library": "L1",
+        "episodeModel": "",
+        "articleModel": ""
+      },
+      "items": [
+        {
+          "audio": "9840275568c9d7990e960d9bf9bf5a17ecc0fe81916f18d8cc97a3e832febc90",
+          "feed": "https://audio.example/list.xml",
+          "link": "https://audio.example/list.xml",
+          "title": "合成音频",
+          "kind": "播客",
+          "source": "合成节目",
+          "id": "0872c002ebd72cacfb5426c4a8559fcc"
+        }
+      ]
+    }
+  ],
+  "task_status": [
+    {
+      "tasks": [
+        {
+          "request": "AAAAAAAA-1234-4000-8000-000000000001",
+          "waiting": 1,
+          "done": 1,
+          "failed": 0,
+          "isHeld": false,
+          "finished": [
+            "v:A_b-1234567"
+          ]
+        },
+        {
+          "request": "BBBBBBBB-1234-4000-8000-000000000002",
+          "waiting": 0,
+          "done": 1,
+          "failed": 0,
+          "isHeld": false,
+          "finished": [
+            "0872c002ebd72cacfb5426c4a8559fcc"
+          ]
+        }
+      ]
+    },
+    {
+      "tasks": [
+        {
+          "request": "AAAAAAAA-1234-4000-8000-000000000001",
+          "waiting": 1,
+          "done": 1,
+          "failed": 0,
+          "note": "合成条件变化",
+          "isHeld": true,
+          "finished": [
+            "v:A_b-1234567"
+          ]
+        }
+      ]
+    },
+    {
+      "tasks": [
+        {
+          "request": "AAAAAAAA-1234-4000-8000-000000000001",
+          "waiting": 0,
+          "done": 1,
+          "failed": 1,
+          "isHeld": false,
+          "isCancelled": true,
+          "finished": [
+            "v:A_b-1234567"
+          ]
+        }
+      ]
+    }
+  ]
+}

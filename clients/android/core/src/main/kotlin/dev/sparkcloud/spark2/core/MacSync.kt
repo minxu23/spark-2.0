@@ -35,7 +35,7 @@ import kotlinx.serialization.json.encodeToJsonElement
  *
  * Used from the main thread only, like the session that owns it.
  */
-class MacSync internal constructor(internal val session: MobileSession, internal val library: LocalLibrary, private val device: DeviceStore, private val transport: Transport) {
+class MacSync internal constructor(internal val session: MobileSession, internal val library: LocalLibrary, internal val device: DeviceStore, internal val transport: Transport) {
     class Kept(val id: String, val title: String, /** The names of files that stayed on the Mac. Empty for an article that was changed on both sides. */ val files: List<String>)
 
     data class State(
@@ -149,13 +149,20 @@ class MacSync internal constructor(internal val session: MobileSession, internal
     private var round: Job? = null
     private var following: Job? = null
 
-    private val folder get() = File(library.root, "Mac")
+    internal val folder get() = File(library.root, "Mac")
     private val file get() = File(folder, "pairs.json")
     private val arriving get() = File(folder, "Incoming")
 
     private val limit get() = if (contents.takesLarge) MacShare.LARGEST_THERE else MacShare.LARGEST
 
-    init { load() }
+    internal val _batches = MutableStateFlow(MacBatches())
+    val batches = _batches.asStateFlow()
+    internal var isBatchListLoaded = false
+
+    init {
+        load()
+        loadBatches()
+    }
 
     /** A phone that opens to the width of a tablet has room for files that a narrow one leaves on the Mac. */
     private var isRoomy = false
@@ -333,8 +340,10 @@ class MacSync internal constructor(internal val session: MobileSession, internal
                     take(client)
                 }
                 if (!downloadOnly) {
+                    supersede()
                     feeds(client)
                     studies(client)
+                    handOver(client)
                 }
                 // Parts of files that nobody asks for any more.
                 if (contents.stamp != null) arriving.deleteRecursively()

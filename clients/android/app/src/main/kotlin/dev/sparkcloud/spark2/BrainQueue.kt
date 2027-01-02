@@ -1,6 +1,7 @@
 package dev.sparkcloud.spark2
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -65,6 +66,7 @@ internal class QueuePosition(resume: FeedReturn? = null) {
 
 @Composable
 internal fun CollectionQueue(session: MobileSession, subscriptions: Subscriptions, feeds: List<Feed>, place: Place, position: FeedListPosition, queue: QueuePosition, close: () -> Unit) {
+    val context = LocalContext.current
     val groups = feeds.map { it to subscriptions.candidates(it) }.filter { it.second.isNotEmpty() }
     var source by queue.source
     val current = groups.firstOrNull { it.first.id == source } ?: groups.firstOrNull()
@@ -238,7 +240,12 @@ internal fun CollectionQueue(session: MobileSession, subscriptions: Subscription
             else -> {
                 Meta("只收录所选内容，未选的留在待选列表。")
                 SaveButton("确认收录（${valid.size}）", true) {
-                    if (!saving) {
+                    if (BatchLimit.isLarge(valid.size, session.batchDevice)) {
+                        place.wish.batch = BatchRequest(subscriptions.batchItems(valid.toList()), BatchTask.Action.collect) {
+                            plan = false
+                            tell(context, it)
+                        }
+                    } else if (!saving) {
                         saving = true
                         session.work {
                             try { receipt = subscriptions.collectSelected(valid) }
