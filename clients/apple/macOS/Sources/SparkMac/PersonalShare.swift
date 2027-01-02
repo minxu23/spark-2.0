@@ -67,6 +67,10 @@ import SystemConfiguration
         androidState = .off
     }
     @ObservationIgnored private(set) var catalog: PersonalCatalog?
+    /// The work on a batch. A test gives a stand-in here, so that nothing is fetched and no model is asked.
+    @ObservationIgnored var performsBatch: PersonalBatches.Perform?
+    /// What devices handed over to be done here.
+    @ObservationIgnored private(set) var batches: PersonalBatches?
     @ObservationIgnored private var identity: PersonalIdentity?
     /// How the last look through the library ended.
     @ObservationIgnored private var outcome: Result<Void, any Error>?
@@ -127,6 +131,8 @@ import SystemConfiguration
         retrying = nil
         disconnectAndroid()
         server?.stop()
+        batches?.stop()
+        batches = nil
         cable?.stop()
         cable = nil
         (server, catalog, looking, resting, link, phase, isLooking, tally) = (nil, nil, nil, nil, nil, .off, false, .init())
@@ -142,6 +148,15 @@ import SystemConfiguration
         let defaults = defaults, store = store
         catalog = PersonalCatalog(location, store: store, caches: caches, load: load, now: now, discard: discard) { articles in
             PersonalNotes.all(articles, in: ReadingJournal(location, defaults: defaults))
+        }
+        if let defaults {
+            let library = LibraryWriter.hash(location.storageID)
+            batches = try? PersonalBatches(store,
+                conditions: { PersonalBatchWork.conditions($0, defaults: defaults, library: library) },
+                perform: performsBatch ?? { await PersonalBatchWork.perform($0, $1, $2, defaults: defaults) },
+                wrote: { NotificationCenter.default.post(name: .personalWrote, object: $0.folder) })
+            batches?.keep(devices: Set(devices.devices.map(\.id)))
+            batches?.start(location)
         }
         Task {
             // Making the certificate takes a moment the first time.
@@ -354,6 +369,23 @@ import SystemConfiguration
             guard let folder, let defaults else { return .refusal(503, "feeds_unavailable") }
             do { return try .value(PersonalFeeds(location: folder, defaults: defaults).answer(change)) } catch PersonalFeeds.Problem.busy { return .refusal(503, "busy") } catch is PersonalFeeds.Problem {
                 return .refusal(503, "feeds_unavailable")
+            }
+        case .taskConditions, .taskSubmit, .taskStatus:
+            guard let batches, let folder else { return .refusal(503, "tasks_unavailable") }
+            batches.keep(devices: Set(devices.devices.map(\.id)))
+            if operation == .taskConditions { return try .value(batches.now(folder)) }
+            if operation == .taskStatus {
+                guard let ask = try? JSONDecoder().decode(BatchTask.Ask.self, from: request.body) else { return .refusal(400, "invalid_request") }
+                batches.start(folder)
+                return try .value(BatchTask.Status(tasks: batches.progress(ask.requests, of: device.id)))
+            }
+            guard let submit = try? JSONDecoder().decode(BatchTask.Submit.self, from: request.body) else { return .refusal(400, "invalid_request") }
+            do { return try .value(batches.submit(submit, from: device.id, to: folder)) } catch let problem as BatchLedger.Problem {
+                switch problem {
+                case .invalid: return .refusal(400, "invalid_request")
+                case .changed, .otherLibrary: return .refusal(409, "conditions_changed")
+                case .full: return .refusal(503, "tasks_full")
+                }
             }
         case .change, .note:
             // The first look goes on for longer than a device waits.

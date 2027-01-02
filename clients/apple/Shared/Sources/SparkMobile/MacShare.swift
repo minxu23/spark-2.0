@@ -23,6 +23,8 @@ public enum MacShare {
         case library, states, article, file, put, change, note
         case research, researchGet = "research_get", researchPut = "research_put"
         case feeds
+        /// A batch that a device hands to the Mac: where it would go, the batch itself, and how far it is.
+        case taskConditions = "task_conditions", taskSubmit = "task_submit", taskStatus = "task_status"
     }
 
     /// One subscription, as both sides need it to begin. What a person changes about it later stays on that side.

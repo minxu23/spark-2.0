@@ -598,3 +598,55 @@ struct PersonalServerTests {
 private extension PersonalCatalog {
     func forget(_ old: PersonalLedger?) { (ledger, checked) = (old, nil) }
 }
+
+extension PersonalShareTests {
+    @Test func aBatchGoesFromThePhoneToTheMacAndOnlyOnce() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try put("剪藏/甲.md", "# 甲\n\n甲的正文。\n")
+        let defaults = try #require(UserDefaults(suiteName: testSuite("personal-batch"))), location = try LibraryLocation(folder), clock = clock, asked = asked
+        let share = PersonalShare(store: store, caches: root.appendingPathComponent("Caches"), defaults: defaults, port: 0, load: Self.offline, now: { clock.now })
+        defer { share.turnOff() }
+        let done = Done()
+        share.performsBatch = { item, _, _ in
+            done.ids.append(item.id)
+            return .done
+        }
+        share.turnOn(location)
+        let mac = Reach()
+        let session = MobileSession(store: Keeper(), library: SparkMobile.LocalLibrary(phone), mac: Keeper(), send: { request, certificate, patience in
+            let operation = request.url?.lastPathComponent ?? ""
+            await asked.add(operation)
+            if mac.isOld, operation.hasPrefix("task_") {
+                return (Data(#"{"error":"unknown_operation"}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+            }
+            let answer = try await SparkTransport.send(request, certificate, patience)
+            // The Mac took it, and the phone never hears.
+            if mac.losesAnswer, operation == "task_submit" { mac.losesAnswer = false; throw ReadingProblem.lost }
+            return answer
+        }, pause: { _ in try await Task.sleep(for: .milliseconds(50)) })
+        session.openLibrary()
+        try await pair(share, session)
+        let sync = try #require(session.mac)
+        await settle(sync)
+        let items = (0..<11).map { BatchTask.Item(link: "https://example.com/\($0)", title: "合成 \($0)", kind: "信息", source: "合成来源") }
+        let seen = try #require(await sync.batchConditions())
+        #expect(seen.isCurrent && !seen.conditions.library.isEmpty)
+
+        mac.isOld = true
+        try sync.handToMac(items, .collect, seeing: seen.conditions)
+        await settle(sync)
+        #expect(sync.batches.outbox.entries.map(\.state) == [.queued] && sync.batches.problem?.contains("版本较旧") == true && done.ids.isEmpty)
+
+        (mac.isOld, mac.losesAnswer) = (false, true)
+        await settle(sync)
+        await settle(sync)
+        await settle(sync)
+        let entry = try #require(sync.batches.outbox.entries.first)
+        #expect(entry.state == .done && entry.done == 11 && sync.batches.problem == nil)
+        #expect(done.ids == items.map(\.id))
+        #expect(share.batches?.ledger.tasks.count == 1)
+    }
+
+    @MainActor final class Done { var ids = [String]() }
+    final class Reach: @unchecked Sendable { var isOld = false, losesAnswer = false }
+}
