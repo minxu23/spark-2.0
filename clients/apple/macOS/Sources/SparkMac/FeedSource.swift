@@ -202,7 +202,7 @@ enum FeedSource {
         if let list=query(url,"playlist_id") {return try await listing(url,list:list,grows:!list.hasPrefix("UU"))}
         guard let channel=query(url,"channel_id") else {return try await entries(feed,library:library)}
         // The uploads of a channel are a list of their own, and so are its longer videos.
-        let list=(feed.skipShorts==true ? "UULF":"UU")+channel.dropFirst(2)
+        let list=(feed.leavesShorts ? "UULF":"UU")+channel.dropFirst(2)
         return try await listing(url,list:list,grows:false,required:true)
     }
 

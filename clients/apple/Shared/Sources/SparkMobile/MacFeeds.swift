@@ -92,12 +92,20 @@ extension MacSync {
                 !feed.paused && contents.feeds?[feed.id.uuidString] == nil && (feed.feed != nil || feed.failure != nil) && !Self.isSecret(feed) && !isThere(known(feed))
             }
             let offered = Set(new.map(\.id))
-            // Whether short videos are skipped goes both ways. Until both have said it, the choice to skip counts.
-            let choices = own.feeds.filter { isShared($0.id) && !Self.isSecret($0) && isThere(known($0)) && $0.skipsShorts != (contents.shorts?[$0.id.uuidString] ?? false) }
+            // What a person said about short videos goes both ways, and what the kind does by itself goes nowhere.
+            // Where both said it before they ever agreed, the choice to skip counts.
+            let said = answer.feeds.reduce(into: [String: Bool]()) { found, row in
+                if let shorts = row.shorts { for address in row.addresses { found[FeedKey.of(address)] = shorts } }
+            }
+            let choices = own.feeds.filter { feed in
+                let agreed = contents.shorts?[feed.id.uuidString]
+                guard isShared(feed.id), !Self.isSecret(feed), isThere(known(feed)), let mine = feed.saidShorts, mine != agreed else { return false }
+                return agreed != nil || mine || known(feed).allSatisfy { said[$0] == nil }
+            }
             if !remove.isEmpty || !new.isEmpty || !choices.isEmpty {
                 answer = try await ask(.init(add: new.map { feed in
-                    .init(addresses: [feed.feed, feed.address].compactMap { $0 }, title: feed.title, kind: feed.kind, group: feed.group, skipsShorts: feed.skipsShorts)
-                }, remove: remove.map { $0.sorted() }, shorts: choices.isEmpty ? nil : choices.map { .init(addresses: known($0).sorted(), skips: $0.skipsShorts) }))
+                    .init(addresses: [feed.feed, feed.address].compactMap { $0 }, title: feed.title, kind: feed.kind, group: feed.group, skipsShorts: feed.leavesShorts, shortsChosen: feed.saidShorts != nil)
+                }, remove: remove.map { $0.sorted() }, shorts: choices.isEmpty ? nil : choices.map { .init(addresses: known($0).sorted(), skips: $0.leavesShorts) }))
                 // Turned off meanwhile.
                 guard contents.syncsFeeds == true else { return }
                 // The Mac may keep one to itself or not take it. It is not offered again and again.
@@ -121,8 +129,12 @@ extension MacSync {
                     }
                     // Changed on the Mac, or by this device through the request just made.
                     if chosen.insert(feed.id).inserted {
-                        if row.skipsShorts != (contents.shorts?[feed.id.uuidString] ?? false) { own.follow(feed.id, skipsShorts: row.skipsShorts) }
-                        contents.shorts = (contents.shorts ?? [:]).merging([feed.id.uuidString: row.skipsShorts]) { $1 }
+                        // An older Mac does not say what was chosen. Where it turns away from a skip that both had, that counts.
+                        let turned = row.shortsChosen == nil && !row.skipsShorts && contents.shorts?[feed.id.uuidString] == true
+                        if let shorts = row.shorts ?? (turned ? false : nil) {
+                            if shorts != contents.shorts?[feed.id.uuidString] { own.follow(feed.id, skipsShorts: shorts) }
+                            contents.shorts = (contents.shorts ?? [:]).merging([feed.id.uuidString: shorts]) { $1 }
+                        }
                     }
                     agree(feed, keys)
                 } else if contents.feedsLeft?.contains(where: { !$0.isDisjoint(with: keys) }) != true, let feed = own.bring(row) {

@@ -238,10 +238,12 @@ extension Connection {
             problem = "这个来源还有待选节目，请先处理后再更改类别。"
             return
         }
+        // Said only when the switch was moved. Saving a name must not turn what the kind does into a choice.
+        if skipsShorts != feed.leavesShorts { feed.say(shorts: skipsShorts) }
         let old = feed.title, title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { feed.title = String(title.prefix(200)) }
         if Feed.kinds.contains(kind) { feed.kind = kind }
-        (feed.group, feed.skipsShorts) = (group.trimmingCharacters(in: .whitespacesAndNewlines), skipsShorts)
+        feed.group = group.trimmingCharacters(in: .whitespacesAndNewlines)
         guard save(feed), feed.title != old else { return }
         do { try await library.rename(feed: id, to: feed.title) } catch { problem = MobileSession.message(error) }
         if let folded = session?.local?.folded, folded.names.contains(old) {
@@ -257,7 +259,7 @@ extension Connection {
         let title = new.title.trimmingCharacters(in: .whitespacesAndNewlines)
         var feed = Feed(title: String((title.isEmpty ? address.host() ?? "" : title).prefix(200)), kind: Feed.kinds.contains(new.kind) ? new.kind : "信息",
                         group: new.group.trimmingCharacters(in: .whitespacesAndNewlines), address: address.absoluteString, start: 0)
-        feed.skipsShorts = new.skipsShorts
+        if let shorts = new.shorts { feed.say(shorts: shorts) }
         (feed.isManual, feed.macManual) = (new.manual == true ? true : nil, new.manual)
         return save(feed) ? feed : nil
     }
@@ -324,8 +326,8 @@ extension Connection {
 
     /// What the Mac says about checking this one. With `offered` this device has just given it to the Mac, whose first word is not a choice.
     func follow(_ id: UUID, skipsShorts: Bool) {
-        guard var feed = feeds.first(where: { $0.id == id }), feed.skipsShorts != skipsShorts else { return }
-        feed.skipsShorts = skipsShorts
+        guard var feed = feeds.first(where: { $0.id == id }), feed.saidShorts != skipsShorts else { return }
+        feed.say(shorts: skipsShorts)
         save(feed)
     }
 
@@ -339,7 +341,7 @@ extension Connection {
 
     public func pending(_ ids: Set<UUID>? = nil) -> [Candidate] {
         feeds.filter { ids?.contains($0.id) ?? true }.flatMap { feed in
-            (feed.waiting ?? []).map { Candidate($0, feed) }
+            (feed.waiting ?? []).filter { !(feed.leavesShorts && $0.isShort) }.map { Candidate($0, feed) }
         }
     }
 
@@ -647,12 +649,12 @@ extension Connection {
             known.formUnion(stamps[place])
             // A source that changes its marks or shows more of its past brings nothing new. A day is left for time zones.
             let isOld = !isFirst && item.published.map { published in feed.since.map { published < $0.addingTimeInterval(-86_400) } ?? false } ?? false
-            if isOld || edge.map({ place > $0 }) == true || feed.skipsShorts && item.isShort { marks += stamps[place] } else { new.append((item, stamps[place])) }
+            if isOld || edge.map({ place > $0 }) == true || feed.leavesShorts && item.isShort { marks += stamps[place] } else { new.append((item, stamps[place])) }
         }
         // The rest of a long playlist: old when first seen, new when it turns up later.
         for item in found.more where old.isDisjoint(with: item.stamps) && known.isDisjoint(with: item.stamps) {
             known.formUnion(item.stamps)
-            if isFirst || feed.wholeAt == nil || feed.skipsShorts && item.isShort { marks += item.stamps } else { new.append((item, item.stamps)) }
+            if isFirst || feed.wholeAt == nil || feed.leavesShorts && item.isShort { marks += item.stamps } else { new.append((item, item.stamps)) }
         }
         // Items without a date stand where the source put them.
         if new.allSatisfy({ $0.item.published != nil }) { new.sort { $0.item.published! > $1.item.published! } }

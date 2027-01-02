@@ -33,9 +33,17 @@ public enum MacShare {
         public var addresses: [String]
         public var title, kind, group: String
         public var skipsShorts: Bool
+        /// Whether a person said so, or the kind of the source did. An older build does not tell.
+        public var shortsChosen: Bool?
+        /// What a person said about short videos there. From an older build only 「skip」 can be taken for that.
+        public var shorts: Bool? {
+            guard let shortsChosen else { return skipsShorts ? true : nil }
+            return shortsChosen ? skipsShorts : nil
+        }
         /// Only the Mac says this, and only of a source of 「信息」: it is not checked on its own there. A device follows when this changes.
         public var manual: Bool?
-        public init(addresses: [String], title: String, kind: String, group: String, skipsShorts: Bool, manual: Bool? = nil) {
+        public init(addresses: [String], title: String, kind: String, group: String, skipsShorts: Bool, shortsChosen: Bool? = nil, manual: Bool? = nil) {
+            self.shortsChosen = shortsChosen
             (self.addresses, self.title, self.kind, self.group, self.skipsShorts, self.manual) = (addresses, title, kind, group, skipsShorts, manual)
         }
     }

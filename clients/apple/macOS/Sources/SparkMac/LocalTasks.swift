@@ -21,7 +21,10 @@ struct Subscription: Identifiable,Codable,Sendable,Equatable {
     var imported:Bool?
     var boundary:FeedBoundary?
     var archiveName:String?
+    /// What a person or the list of 1.0 said about short videos. Nil until then.
     var skipShorts:Bool?
+    /// Programmes leave short videos out unless it was said otherwise.
+    var leavesShorts:Bool {skipShorts ?? (kind=="播客")}
     var legacyFolder:String?
     var priorURLs:[URL]?
     var interval:Int?
@@ -846,7 +849,9 @@ enum LocalTasks {
                 rows[i].failed=nil
                 continue
             }
-            results[rows[i].id]=status.rows
+            // Short videos that were only listed are not offered where they are skipped.
+            let leaves=rows[i].leavesShorts
+            results[rows[i].id]=status.rows.map{$0.filter{!(leaves && $0.selectable && $0.short==true)}}
             rows[i].attempted=status.attempted
             rows[i].lastChecked=status.lastChecked
             rows[i].result=status.result
