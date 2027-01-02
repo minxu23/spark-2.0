@@ -24,18 +24,19 @@ import SparkMobile
         let old = try rows()
         var rows = old
         for keys in change.remove.map({ Set($0.map(FeedKey.of)) }) { rows.removeAll { Self.isShared($0) && !keys.isDisjoint(with: $0.keys) } }
-        for choice in change.shorts ?? [] {
-            let keys = Set(choice.addresses.map(FeedKey.of))
-            for index in rows.indices where Self.isShared(rows[index]) && !keys.isDisjoint(with: rows[index].keys) {
-                rows[index].skipShorts = choice.skips
-            }
-        }
         var known = change.add.isEmpty ? [] : rows.reduce(into: Set<String>()) { $0.formUnion($1.keys) }
         for new in change.add {
             let keys = new.addresses.map(FeedKey.of)
             guard let feed = Self.feed(new), known.isDisjoint(with: keys) else { continue }
             known.formUnion(keys)
             rows.append(feed)
+        }
+        // After the additions: a choice may be about one that came just now.
+        for choice in change.shorts ?? [] {
+            let keys = Set(choice.addresses.map(FeedKey.of))
+            for index in rows.indices where Self.isShared(rows[index]) && !keys.isDisjoint(with: rows[index].keys) {
+                rows[index].skipShorts = choice.skips
+            }
         }
         if rows != old {
             // A running task compares its plan with the list.
@@ -45,7 +46,7 @@ import SparkMobile
             for jobs in open { _ = jobs.scheduledFeeds() }
         }
         return .init(feeds: rows.filter(Self.isShared).map {
-            .init(addresses: $0.addresses, title: $0.title, kind: $0.kind, group: $0.legacyGroup ?? "", skipsShorts: $0.skipShorts == true,
+            .init(addresses: $0.addresses, title: $0.title, kind: $0.kind, group: $0.legacyGroup ?? "", skipsShorts: $0.leavesShorts, shortsChosen: $0.skipShorts != nil,
                   manual: $0.kind == "信息" ? !$0.automatic : nil)
         }, gone: defaults.stringArray(forKey: key + Subscription.left) ?? [], secret: rows.count(where: \.isSecret),
                      unreadable: rows.count(where: { !$0.isSecret && !Self.isShared($0) }))
@@ -64,7 +65,7 @@ import SparkMobile
         let group = SubscriptionDesk.normalizedGroup(new.group)
         return Subscription(title: String((title.isEmpty ? url.host ?? "" : title).prefix(200)), kind: new.kind, url: url,
                             format: ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(url.host?.lowercased()) ? "youtube" : "rss",
-                            legacyGroup: group.isEmpty ? nil : group, skipShorts: new.skipsShorts ? true : nil)
+                            legacyGroup: group.isEmpty ? nil : group, skipShorts: new.shorts)
     }
 }
 
