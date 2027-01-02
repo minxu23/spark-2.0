@@ -38,7 +38,7 @@ struct ConnectedResearch: CloudResearchService {
     func researchFindings(_ id: UUID, after: Int) async throws -> CloudResearchFindings {
         try await ask("research_findings", ["id": id.uuidString, "after": after])
     }
-    func researchShelf(query: String, after: String) async throws -> ShelfPage {
+    func researchShelf(query: String, after: String) async throws -> SparkCore.ShelfPage {
         try await ask("shelf", ["query": query, "today": 0, "after": after, "owned": "mine"])
     }
 }
@@ -124,7 +124,7 @@ private struct CloudResearchDesk<Choice: View>: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(task.question.replacing("\n", with: "、")).font(.system(size: 15, weight: .medium)).lineLimit(2).textSelection(.enabled)
                 Text((task.kind == .topic ? "专题研究，" : "定期跟踪，") + task.words
-                     + (task.kind == .topic ? "。\(task.materials)篇资料，已花\(CloudResearch.dollars(task.progress.spent))，上限\(CloudResearch.dollars(task.limit))" : ""))
+                     + (task.kind == .topic ? "。\(task.materials)篇资料，\(task.spending)，上限\(CloudResearch.dollars(task.limit))" : ""))
                     .font(.system(size: 13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -198,7 +198,7 @@ private struct CloudResearchSheet: View {
 
     private var about: String {
         if model.kind == .topic { return "只用你选的资料，由你在服务上选的模型整理，写成一份带原文依据的报告。" }
-        return "每天看一次你在服务上的新资料，不花模型费用，一年后到期。" + (model.hasSmallModel ? "先按名称查找，再由服务上的小模型补查。" : "只按名称查找，换了说法的资料可能会漏掉。")
+        return "每个名称2到60个字。每天看一次你在服务上的新资料，不花模型费用，一年后到期。" + (model.hasSmallModel ? "先按名称查找，再由服务上的小模型补查。" : "只按名称查找，换了说法的资料可能会漏掉。")
     }
 
     private var materials: some View {
@@ -295,7 +295,7 @@ private struct CloudFindingsSheet: View {
             if !problem.isEmpty { Text(problem).foregroundStyle(Theme.gold) }
             if let found {
                 if let note = found.note(smallModel: model.hasSmallModel) { Text(note).font(.callout).foregroundStyle(.secondary) }
-                if found.items.isEmpty { Text("还没有发现。每天查看一次新资料。").foregroundStyle(.secondary) }
+                if found.items.isEmpty { Text(task.isOpen ? "还没有发现。每天查看一次新资料。" : "跟踪期间没有发现。").foregroundStyle(.secondary) }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(found.items) { item in

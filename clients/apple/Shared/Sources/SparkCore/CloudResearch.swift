@@ -70,6 +70,9 @@ public struct CloudResearchTask: Decodable, Sendable, Hashable, Identifiable {
 
     public var isOpen: Bool { [.waiting, .running, .paused].contains(progress.state) }
 
+    /// What a step may cost at most is counted before it is sent, and the bill takes its place afterwards. A step that was broken off has no bill.
+    public var spending: String { (progress.result == nil && progress.spent > 0 ? "已花和预留" : "已花") + CloudResearch.dollars(progress.spent) }
+
     mutating func take(_ report: ResearchProgress) { if report.follows(progress) { progress = report } }
 
     public var words: String {

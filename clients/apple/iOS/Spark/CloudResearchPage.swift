@@ -13,8 +13,8 @@ struct CloudResearchPage: View {
             if let model { CloudResearchRows(connection: connection, model: model) } else {
                 List {
                     Note(text: connection.service == .personal
-                         ? "现在连接的是自己的Mac。云端研究要连接Spark Cloud或Spark Team，关上手机和Mac也会继续。"
-                         : "还没有连接Spark Cloud或Spark Team。在“我的”里连接后，就能在这里发起研究，关上手机也会继续。").plainRow()
+                         ? "现在连接的是自己的Mac。云端研究要连接Spark Cloud或Spark Team，关上这台设备和Mac也会继续。"
+                         : "还没有连接Spark Cloud或Spark Team。在“我的”里连接后，就能在这里发起研究，关上这台设备也会继续。").plainRow()
                 }.pageList()
             }
         }
@@ -69,9 +69,6 @@ private struct CloudResearchRows: View {
         .navigationDestination(item: $following) { task in
             CloudFindingsPage(connection: connection, model: model, task: task).pageBar()
         }
-        .confirmationDialog("停止这项研究？", isPresented: Binding { ending != nil } set: { if !$0 { ending = nil } }, titleVisibility: .visible, presenting: ending) { task in
-            Button("停止", role: .destructive) { Task { await model.stop(task) } }
-        } message: { Text($0.kind == .topic ? "停止后不能接着做，已经花掉的费用不会退回。" : "停止后不再查看新资料，已有的发现会保留。") }
     }
 
     private func row(_ task: CloudResearchTask) -> some View {
@@ -80,7 +77,7 @@ private struct CloudResearchRows: View {
             Text(verbatim: task.question.replacing("\n", with: "、")).font(.callout.weight(.medium)).lineLimit(3)
             Text(simplified: task.words).font(.meta).foregroundStyle(Color.tone(task.progress.state == .refused || task.progress.state == .failed ? .warm : .muted))
             if task.kind == .topic {
-                Text(simplified: "\(task.materials)篇资料，已花\(CloudResearch.dollars(task.progress.spent))，上限\(CloudResearch.dollars(task.limit))")
+                Text(simplified: "\(task.materials)篇资料，\(task.spending)，上限\(CloudResearch.dollars(task.limit))")
                     .font(.meta).foregroundStyle(Color.tone(.muted))
             }
             StudyActions {
@@ -89,7 +86,11 @@ private struct CloudResearchRows: View {
                 }
                 if task.kind == .tracking { Button("看发现") { following = task } }
                 if task.isOpen {
+                    // On the button itself, so that an iPad points at it.
                     Button(model.stopping.contains(task.id) ? "正在停止…" : "停止") { ending = task }.disabled(model.stopping.contains(task.id))
+                        .confirmationDialog("停止这项研究？", isPresented: Binding { ending?.id == task.id } set: { if !$0 { ending = nil } }, titleVisibility: .visible) {
+                            Button("停止", role: .destructive) { Task { await model.stop(task) } }
+                        } message: { Text(task.kind == .topic ? "停止后不能接着做，已经花掉的费用不会退回。" : "停止后不再查看新资料，已有的发现会保留。") }
                 }
             }.buttonStyle(RoomyButton())
         }
@@ -101,6 +102,7 @@ private struct CloudResearchRows: View {
 private struct CloudResearchForm: View {
     @Bindable var model: CloudResearch
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var typing: Bool
 
     var body: some View {
         NavigationStack {
@@ -114,7 +116,7 @@ private struct CloudResearchForm: View {
                                 Text("定期跟踪").tag(ResearchTask.Kind.tracking)
                             }.pickerStyle(.segmented)
                         }
-                        TextField(model.kind == .topic ? "想弄清什么问题？" : "要跟踪的名称，每行一个", text: $model.question, axis: .vertical).lineLimit(3...8)
+                        TextField(model.kind == .topic ? "想弄清什么问题？" : "要跟踪的名称，每行一个", text: $model.question, axis: .vertical).lineLimit(3...8).focused($typing)
                     } footer: { Text(simplified: about).fixedSize(horizontal: false, vertical: true) }
                     if model.kind == .topic { materials }
                 }
@@ -138,7 +140,7 @@ private struct CloudResearchForm: View {
 
     private var about: String {
         if model.kind == .topic { return "只用你选的资料，由你在服务上选的模型整理，写成一份带原文依据的报告。" }
-        return "每天看一次你在服务上的新资料，不花模型费用，一年后到期。" + (model.hasSmallModel ? "先按名称查找，再由服务上的小模型补查。" : "只按名称查找，换了说法的资料可能会漏掉。")
+        return "每个名称2到60个字。每天看一次你在服务上的新资料，不花模型费用，一年后到期。" + (model.hasSmallModel ? "先按名称查找，再由服务上的小模型补查。" : "只按名称查找，换了说法的资料可能会漏掉。")
     }
 
     @ViewBuilder private var materials: some View {
@@ -176,6 +178,8 @@ private struct CloudResearchForm: View {
     }
 
     private func act() {
+        // The price and the button would stand behind the keyboard.
+        typing = false
         Task {
             if model.uncertain == nil, model.kind == .topic, model.offer?.canStart != true { await model.prepare() }
             else if await model.start() { dismiss() }
@@ -272,7 +276,7 @@ private struct CloudFindingsPage: View {
                         if let target = item.target { opened = connection.page(kind: target.kind, id: target.id, title: item.title ?? "", updated: Int(item.at)) }
                     }.disabled(item.target == nil).plainRow()
                 }
-                if found.items.isEmpty { FormWords("还没有发现。每天查看一次新资料。").plainRow() }
+                if found.items.isEmpty { FormWords(task.isOpen ? "还没有发现。每天查看一次新资料。" : "跟踪期间没有发现。").plainRow() }
             } else if problem == nil { ProgressView("正在读取…").frame(maxWidth: .infinity).plainRow() }
         }
         .pageList()

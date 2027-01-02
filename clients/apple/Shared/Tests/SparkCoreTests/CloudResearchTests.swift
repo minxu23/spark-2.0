@@ -26,7 +26,7 @@ import Testing
     @Test func samplesOfTheService() throws {
         let contract = try read()
         #expect(contract.prepared.usable == [.init(material: "a", revision: "r1")] && contract.prepared.canStart && !contract.prepared.takesLonger)
-        #expect(contract.listed.words == "正在研究，已完成1/4" && contract.listed.isOpen && contract.listed.limit == 1_000_000)
+        #expect(contract.listed.words == "正在研究，已完成1/4" && contract.listed.isOpen && contract.listed.limit == 1_000_000 && contract.listed.spending == "已花和预留0.12美元")
         let item = try #require(contract.found.items.first)
         #expect(item.target?.id == "n" && item.words == "提到“星图”" && item.related == nil)
         #expect(CloudResearch.dollars(420_001) == "0.43美元" && CloudResearch.dollars(3_000_000) == "3美元" && CloudResearch.dollars(0) == "0美元")
