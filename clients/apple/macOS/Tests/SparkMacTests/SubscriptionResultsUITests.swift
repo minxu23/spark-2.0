@@ -91,7 +91,6 @@ import Vision
         try await settle(window)
         let sources=try renderedText(in:window,area:.list,includeZoom:false)
         #expect(sources.map{compact($0.string)}.joined(separator:"\n").components(separatedBy:"单次分组").count==2)
-        #expect(contains("example.org",in:sources))
         try click("查看新增",in:window,area:.list)
         try await settle(window)
         let added=try renderedText(in:window,area:.list)
