@@ -78,10 +78,10 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
         call<Inbox.EpisodeOffer>(Operation.PREVIEW, mapOf("video" to JsonPrimitive(video), "allowAudio" to JsonPrimitive(false)))
             .also { if (it.video != video || it.allowAudio) throw ReadingProblem(Kind.UNREADABLE) }
 
-    suspend fun submitEpisode(request: String, offer: Inbox.EpisodeOffer): String {
-        val fields = mutableMapOf("request" to JsonPrimitive(request), "video" to JsonPrimitive(offer.video),
+    suspend fun submitEpisode(request: String, video: String, model: String?): String {
+        val fields = mutableMapOf("request" to JsonPrimitive(request), "video" to JsonPrimitive(video),
             "allowAudio" to JsonPrimitive(false))
-        offer.ownModel?.let { fields["model"] = JsonPrimitive(it) }
+        model?.let { fields["model"] = JsonPrimitive(it) }
         return call<JobReceipt>(Operation.SUBMIT, fields).id.takeIf(String::isNotBlank)
             ?: throw ReadingProblem(Kind.UNREADABLE)
     }

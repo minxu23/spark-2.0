@@ -42,6 +42,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Episodes
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.ReaderPage
+import dev.sparkcloud.spark2.core.BatchLimit
+import dev.sparkcloud.spark2.core.BatchTask
+import dev.sparkcloud.spark2.core.batchItems
 import dev.sparkcloud.spark2.core.ResourceKind
 import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.Transcript
@@ -247,11 +250,26 @@ class PlanWish {
     var plan by mutableStateOf<Episodes.Plan?>(null)
     var started: () -> Unit = {}
 
-    /** Counts first. [ids] is asked for only when a model is there. */
+    internal var batch by mutableStateOf<BatchRequest?>(null)
+    var handed by mutableStateOf<String?>(null)
+
     fun ask(session: MobileSession, place: Place, started: () -> Unit = {}, ids: suspend () -> List<String>) {
         val episodes = session.episodes ?: return
         this.started = started
-        episodes.withModel(place) { session.work { plan = episodes.plan(ids()) } }
+        session.work {
+            val selected = ids()
+            if (BatchLimit.isLarge(selected.size, session.batchDevice)) {
+                val articles = episodes.plan(selected).articles.map { it.id }
+                if (BatchLimit.isLarge(articles.size, session.batchDevice)) {
+                    batch = BatchRequest(session.batchItems(articles), BatchTask.Action.process, articles) {
+                        handed = it
+                        started()
+                    }
+                    return@work
+                }
+            }
+            episodes.withModel(place) { session.work { plan = episodes.plan(selected) } }
+        }
     }
 }
 
@@ -259,6 +277,10 @@ class PlanWish {
 fun PlanQuestion(wish: PlanWish) {
     val session = session
     val episodes = session.episodes ?: return
+    wish.handed?.let { message ->
+        Question({ wish.handed = null }, { PlainButton("好") { wish.handed = null } },
+            title = { Text("批量任务") }, text = { Text(message) })
+    }
     wish.plan?.let { found -> PlanQuestion(episodes, found, { wish.plan = null }) { wish.started(); session.work { episodes.start(found.articles) } } }
 }
 

@@ -61,6 +61,7 @@ fun ServiceTasksScreen(service: Connection, place: Place) {
         }
     }) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item { ServiceBatchSection(service) }
             item {
                 Meta("${service.service.title} · 最近 100 个任务")
                 LazyRow {

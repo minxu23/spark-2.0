@@ -35,7 +35,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     private var selection = false
     private val confirmations = Mutex()
     /** Preserve exactly the feed entry that was previewed. The same stamp may be reused for edited text. */
-    class Candidate internal constructor(val source: String, private val entry: FeedItem) {
+    class Candidate internal constructor(val source: String, internal val entry: FeedItem) {
         val stamp get() = entry.stamp
         // Do not restore a checkmark onto changed content with the same feed GUID.
         val selectionKey get() = fingerprint((source.length.toString() + ":" + source + entry.toString()).toByteArray())
@@ -67,6 +67,10 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     suspend fun collectSelected(chosen: Set<Candidate>): List<Collected> = collectSnapshot(chosen.toList())
 
     private suspend fun collectSnapshot(chosen: List<Candidate>): List<Collected> = confirmations.withLock {
+        if (BatchLimit.isLarge(chosen.size, session.batchDevice)) {
+            _state.update { it.copy(problem = BatchLimit.message(session.batchDevice)) }
+            return@withLock emptyList()
+        }
         withContext(NonCancellable) {
             val added = mutableListOf<Collected>()
             for (choice in chosen) {
@@ -320,6 +324,10 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
 
     /** A deliberate selection never starts automatic episode processing. */
     suspend fun collect(entries: List<Entry>, id: String): CollectionResult = confirmations.withLock {
+        if (BatchLimit.isLarge(entries.size, session.batchDevice)) {
+            _state.update { it.copy(problem = BatchLimit.message(session.batchDevice)) }
+            return@withLock CollectionResult(emptyList(), 0, entries.size, emptySet())
+        }
         forgetProblem()
         val articles = mutableListOf<String>()
         val taken = mutableSetOf<String>()

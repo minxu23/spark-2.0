@@ -59,6 +59,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.sparkcloud.spark2.core.BatchLimit
+import dev.sparkcloud.spark2.core.BatchTask
+import dev.sparkcloud.spark2.core.batchItems
 import dev.sparkcloud.spark2.core.Feed
 import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.MobileSession
@@ -367,6 +370,14 @@ private fun CatalogueScreen(session: MobileSession, subscriptions: Subscriptions
                     val connection = session.current.value ?: return
                     if (!connection.isLocal || page.collecting) return
                     val picks = catalogue.entries.filter { it.id in page.chosen }
+                    if (BatchLimit.isLarge(picks.size, session.batchDevice)) {
+                        place.wish.batch = BatchRequest(subscriptions.batchItems(picks, id),
+                            if (process) BatchTask.Action.process else BatchTask.Action.collect) {
+                            page.message = it
+                            page.chosen = emptySet()
+                        }
+                        return
+                    }
                     page.collecting = true
                     page.message = null
                     session.work {

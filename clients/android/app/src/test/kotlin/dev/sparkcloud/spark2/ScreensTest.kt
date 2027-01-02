@@ -53,6 +53,11 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.sparkcloud.spark2.core.ReadingProblem
+import dev.sparkcloud.spark2.core.ServiceMode
+import dev.sparkcloud.spark2.core.ServiceOutbox
+import dev.sparkcloud.spark2.core.ServiceRoute
+import dev.sparkcloud.spark2.core.Transport
 import dev.sparkcloud.spark2.core.Bilingual
 import dev.sparkcloud.spark2.core.Clip
 import dev.sparkcloud.spark2.core.ShelfFilter
@@ -90,12 +95,20 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /** The real app, with keys in memory because there is no key store here. */
-class TrialApp : SparkApp() {
+open class TrialApp : SparkApp() {
     val service = TrialService()
-    override val transport = service
+    override val transport: Transport = service
     var feedRound = 1
+    var includeBatchVideo = false
     val videoReply = CompletableDeferred<String>()
     override val feedReader = dev.sparkcloud.spark2.core.WebLoader { address, _ ->
+        if (address.startsWith("https://batch.example/feed/")) {
+            val items = (1..address.substringAfterLast('/').toInt()).joinToString("") {
+                val video = if (includeBatchVideo && it == 1) "<yt:videoId>fixture0001</yt:videoId>" else ""
+                """<item><title>合成条目$it</title><link>https://batch.example/item/$it</link>$video</item>"""
+            }
+            return@WebLoader """<rss version="2.0" xmlns:yt="urn:synthetic"><channel><title>合成清单</title>$items</channel></rss>""".toByteArray()
+        }
         if (address.contains("/oembed?")) return@WebLoader when {
             address.endsWith("fixture0001") -> videoReply.await().toByteArray()
             address.endsWith("fixture0002") -> """{"title":"第二个视频","author_name":"第二个频道"}""".toByteArray()
@@ -126,6 +139,35 @@ class TrialApp : SparkApp() {
         private val all = mutableMapOf<String, String>()
         override fun key(name: String) = all[name]
         override fun set(name: String, key: String): Boolean { if (key.isEmpty()) all.remove(name) else all[name] = key; return true }
+    }
+}
+
+/** The Mac answers the model question but is offline for sync, so cancellation stays visible. */
+class BatchTrialApp : TrialApp() {
+    override val macDevices = object : DeviceStore {
+        override fun load() = SavedDevice(ServiceMode.PERSONAL, ServiceRoute(listOf("https://mac.example"), "ab".repeat(32)), "synthetic")
+        override fun save(device: SavedDevice) = false
+        override fun clear() = false
+    }
+    @Volatile var offline = false
+    val operations = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    override val transport = Transport { message ->
+        val op = message.url.substringAfterLast('/')
+        operations.add(op)
+        when {
+            op == "task_conditions" -> Transport.Reply(200, """{"library":"sample","episodeModel":"合成节目模型","articleModel":"合成文章模型"}""")
+            message.url.startsWith("https://mac.example/") -> throw ReadingProblem(ReadingProblem.Kind.UNREACHABLE)
+            op == "capabilities" -> Transport.Reply(200, JSONObject(service.send(message).body)
+                .put("episode", true).put("taskExecution", true).toString())
+            op == "jobs" -> Transport.Reply(200, """{"items":[]}""")
+            op == "preview" -> {
+                if (offline) throw ReadingProblem(ReadingProblem.Kind.UNREACHABLE)
+                val video = JSONObject(message.body).getString("video")
+                Transport.Reply(200, """{"video":"$video","allowAudio":false,"result":"private","paidModel":true,"modelCost":0,"audioUploadBytes":0,"remaining":5,"payer":"member","model":"sample"}""")
+            }
+            op == "submit" -> Transport.Reply(200, """{"id":"sample-job","state":"queued"}""")
+            else -> service.send(message)
+        }
     }
 }
 
@@ -1071,6 +1113,111 @@ let x = 1
         screen.onNodeWithText("已收").assertIsDisplayed()
         screen.onNodeWithText("收进书架 1 项").assertIsDisplayed()
         screen.onNodeWithText("收进书架 · 1").assertDoesNotExist()
+    }
+
+    private fun batchCatalogue(count: Int, limit: Int, process: Boolean = true) {
+        val pages = java.util.concurrent.atomic.AtomicInteger()
+        val models = java.util.concurrent.atomic.AtomicInteger()
+        claude { models.incrementAndGet(); "合成小结" }
+        screen.runOnUiThread {
+            val clipper = app.session.openLibrary()!!.clipper!!
+            clipper.javaClass.getDeclaredField("reader").apply { isAccessible = true }
+                .set(clipper, PageReader { pages.incrementAndGet(); PageReader.Page("合成条目", long) })
+            assertNull(app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.ANTHROPIC, "claude-sonnet-5-6"), "synthetic"))
+        }
+        openSubscriptionDetail("https://batch.example/feed/$count", "合成清单")
+        screen.onNodeWithText("挑选收录").performScrollTo().performClick()
+        waitFor("全选未收的 $count 项")
+        screen.onNodeWithText("全选未收的 $count 项").performClick()
+        val library = app.session.library!!
+        val before = runBlocking { library.size().count }
+        screen.onNodeWithText(if (process) "收录并整理" else "收进书架 · $count").performClick()
+        if (count <= limit) {
+            waitFor("收进书架 $count 项")
+            screen.onNodeWithText("交给别处处理").assertDoesNotExist()
+            assertEquals(before + count, runBlocking { library.size().count })
+        } else {
+            waitFor("已选 $count 项。一次超过 $limit 项，这台设备不自己做。")
+            screen.onNodeWithText("交给别处处理").assertIsDisplayed()
+            assertEquals(before, runBlocking { library.size().count })
+            assertEquals(0, pages.get())
+            assertEquals(0, models.get())
+            assertTrue(app.session.mac!!.batches.value.outbox.entries.isEmpty())
+            assertTrue(app.session.serviceBatches.outbox.items.isEmpty())
+        }
+    }
+
+    @Test fun phoneCollectsTenHere() { start(); batchCatalogue(10, 10, process = false) }
+
+    @Test @Config(qualifiers = "zh-rCN-sw750dp-w750dp-h832dp-xhdpi")
+    fun openFoldStillAsksAtEleven() { start(); batchCatalogue(11, 10); shot("batch-fold-confirm") }
+
+    @Test @Config(qualifiers = "zh-rCN-sw390dp-w844dp-h390dp-land-xhdpi")
+    fun landscapePhoneStillAsksAtEleven() { start(); batchCatalogue(11, 10, process = false); shot("batch-landscape-confirm") }
+
+    @Test @Config(qualifiers = "zh-rCN-sw800dp-w1200dp-h800dp-land-xhdpi")
+    fun wideTabletCollectsThirtyHere() { start(); batchCatalogue(30, 30, process = false) }
+
+    @Test @Config(qualifiers = "zh-rCN-sw800dp-w1200dp-h800dp-land-xhdpi")
+    fun wideTabletAsksAtThirtyOne() { start(); batchCatalogue(31, 30); shot("batch-tablet-confirm") }
+
+    @Test @Config(application = BatchTrialApp::class)
+    fun phoneAsksBeforeElevenAndCanCancelOnMacPage() {
+        start()
+        batchCatalogue(11, 10)
+        waitFor("合成文章模型")
+        shot("batch-mac-confirm")
+        val operations = (app as BatchTrialApp).operations
+        assertTrue("task_conditions" in operations && "task_submit" !in operations)
+        screen.onNodeWithText("交给 Mac 收录并整理").performScrollTo().performClick()
+        waitFor("已交给 Mac，进度在「我的 → Mac」")
+        repeat(3) {
+            screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+            screen.waitForIdle()
+        }
+        screen.onNodeWithText("我的 Mac").performScrollTo().performClick()
+        screen.onNodeWithText("交给 Mac 的批量任务").performScrollTo().assertIsDisplayed()
+        screen.onNodeWithText("11 项 · 收录并整理").performScrollTo().assertIsDisplayed()
+        shot("batch-mac-queue")
+        screen.onNodeWithText("取消这批").performScrollTo().performClick()
+        waitFor("正在停止，连上 Mac 后生效")
+        screen.onNodeWithText("移除").performScrollTo().performClick()
+        waitFor("交给 Mac 的批量任务", gone = true)
+    }
+
+    @Test @Config(application = BatchTrialApp::class)
+    fun serviceExcludesArticlesAndResumesQueuedVideoOnReturn() {
+        start()
+        pair()
+        screen.runOnUiThread { app.session.librarySync.value!!.turn(false) }
+        val trial = app as BatchTrialApp
+        trial.includeBatchVideo = true
+        batchCatalogue(11, 10)
+        screen.onNodeWithText("Spark Team").performClick()
+        waitFor("这台服务只接收 YouTube 视频。10 项文章或纯声音节目不会交出。")
+        waitFor("翻译和小结用上面的模型")
+        shot("batch-service-confirm")
+        val operations = trial.operations
+        assertTrue("preview" in operations && "submit" !in operations)
+        trial.offline = true
+        screen.onNodeWithText("交给服务收录并整理").performScrollTo().performClick()
+        waitFor("1 项已排队交给Spark Team")
+        val queue = app.session.serviceBatches
+        wait { !queue.isSending && queue.outbox.items.size == 1 }
+        repeat(3) {
+            screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+            screen.waitForIdle()
+        }
+        screen.onNodeWithText("任务中心").performScrollTo().performClick()
+        waitFor("1 项在这台设备上等待交出")
+        screen.onNodeWithText("现在交出").assertExists()
+        screen.onNodeWithText("移除排队的").assertExists()
+        shot("batch-service-queue")
+        screen.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        trial.offline = false
+        screen.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        wait { queue.outbox.items.single().state == ServiceOutbox.State.sent }
+        assertEquals(1, operations.count { it == "submit" })
     }
 
     @Test fun catalogueReadsThePageBeforeAskingToOrganizeIt() {
