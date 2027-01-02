@@ -373,7 +373,13 @@ struct FeedSource: Sendable {
         var body: [String: Any] = ["browseId": "VL" + id], pages = 0, stalled = false
         repeat {
             try Task.checkCancellation()
-            let answer = try await ask("browse", body), known = items.count, before = rows
+            let answer: [String: Any], known = items.count, before = rows
+            do { answer = try await ask("browse", body) }
+            // What the earlier pages named still counts.
+            catch let error as URLError where pages > 0 && error.code != .cancelled {
+                stalled = true
+                break
+            }
             if pages == 0 {
                 name = ((answer["metadata"] as? [String: Any])?["playlistMetadataRenderer"] as? [String: Any])?["title"] as? String ?? ""
             }

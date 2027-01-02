@@ -25,7 +25,9 @@ extension LibraryJobs {
                 && FeedParser.Entry.day(row.published) == nil
             let fresh = row.waiting || (isOpen && (undated || (nothingSaved && row.uncertain != true && row.extra != true && isRecent(row))))
             // What the automatic subtitles will fetch stays for them. A link would keep them from it for good.
-            return fresh && !feed.eligible(row, now: now)
+            // One that the list alone names has no date to go by, so a link would keep it from the subtitles too.
+            let awaitsSubtitles = row.extra == true && feed.automatic && feed.captionsSince != nil
+            return fresh && !awaitsSubtitles && !feed.eligible(row, now: now)
         }
         // What was on the shelf once does not come back by itself, also when it was moved to the trash and the
         // source left it out for a while.

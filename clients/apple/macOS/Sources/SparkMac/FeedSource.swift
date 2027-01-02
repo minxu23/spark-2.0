@@ -233,7 +233,8 @@ enum FeedSource {
             if !listed.isCut {for i in entries.indices {entries[i].wholeRead=true}}
         } catch {
             try Task.checkCancellation()
-            if required || feedFailure != nil {throw error}
+            // A limit set by YouTube stops the other lists too.
+            if required || feedFailure != nil || (error as? LibraryWriter.Failure)?.pauseYouTube == true {throw error}
         }
         return entries
     }
@@ -246,12 +247,17 @@ enum FeedSource {
                 config.timeoutIntervalForResource=50
                 config.httpShouldSetCookies=false
                 config.urlCredentialStorage=nil
-                let session=URLSession(configuration:config)
-                defer {session.finishTasksAndInvalidate()}
-                let (data,response)=try await session.data(for:request)
+                let session=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
+                defer {session.invalidateAndCancel()}
+                let (stream,response)=try await session.bytes(for:request)
                 let status=(response as? HTTPURLResponse)?.statusCode ?? 0
                 if [401,403,429].contains(status) {throw YouTubeCaptions.failure("检查频道","HTTP Error \(status)")}
-                guard status==200,data.count<8_000_000 else {throw URLError(.badServerResponse)}
+                guard status==200 else {throw URLError(.badServerResponse)}
+                var data=Data()
+                for try await byte in stream {
+                    guard data.count<8_000_000 else {throw URLError(.dataLengthExceedsMaximum)}
+                    data.append(byte)
+                }
                 return data
             }
         }
